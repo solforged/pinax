@@ -8,6 +8,7 @@ use pinax_protocol::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
@@ -96,6 +97,7 @@ pub fn run_server(
     store: LibraryStore,
     bind: &str,
     web_dir: Option<PathBuf>,
+    allowed_hosts: &[String],
     host: String,
 ) -> Result<(), String> {
     let mut library = store
@@ -134,12 +136,18 @@ pub fn run_server(
         }
 
         let is_read = matches!(method, Method::Get | Method::Head);
-        let resp = if url.starts_with("/api/v1/") {
+        let requested_host = header_value(&request, "Host");
+        let resp = if !is_allowed_host(requested_host, allowed_hosts) {
+            ApiResponse::error(
+                403,
+                format!(
+                    "host '{0}' is not allowed; to use this name, restart with --allow-host {0}",
+                    requested_host.map_or("", host_name)
+                ),
+            )
+        } else if url.starts_with("/api/v1/") {
             if is_read
-                || is_same_origin(
-                    header_value(&request, "Origin"),
-                    header_value(&request, "Host"),
-                )
+                || is_same_origin(header_value(&request, "Origin"), requested_host)
             {
                 dispatch_api(
                     &mut library,
@@ -181,6 +189,27 @@ fn header_value<'a>(request: &'a Request, name: &'static str) -> Option<&'a str>
         .iter()
         .find(|h| h.field.equiv(name))
         .map(|h| h.value.as_str())
+}
+
+/// Strips the port, and the brackets around an IPv6 address, from a `Host` header.
+fn host_name(host: &str) -> &str {
+    if let Some(rest) = host.strip_prefix('[') {
+        return rest.split_once(']').map_or(rest, |(ip, _)| ip);
+    }
+    host.split_once(':').map_or(host, |(name, _)| name)
+}
+
+/// Stops DNS rebinding, where a site points its own domain at this machine and so becomes
+/// same-origin with it. That needs a domain name, so addresses and `localhost` are always safe.
+fn is_allowed_host(host: Option<&str>, allowed_hosts: &[String]) -> bool {
+    let Some(name) = host.map(host_name) else {
+        return false;
+    };
+    name.parse::<IpAddr>().is_ok()
+        || name.eq_ignore_ascii_case("localhost")
+        || allowed_hosts
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(name))
 }
 
 /// Browsers send `Origin` with every write, so one that differs from `Host` came from another
@@ -690,6 +719,33 @@ mod tests {
         );
         let state = store.load().unwrap();
         (store, state)
+    }
+
+    #[test]
+    fn only_addresses_localhost_and_allowed_names_are_served() {
+        let allowed = ["desk.tailnet.ts.net".to_owned()];
+        for host in [
+            "127.0.0.1:4324",
+            "100.101.102.103:4324",
+            "[::1]:4324",
+            "[::1]",
+            "localhost:4325",
+            "desk.tailnet.ts.net",
+            "Desk.Tailnet.ts.net:4324",
+        ] {
+            assert!(is_allowed_host(Some(host), &allowed), "{host}");
+        }
+        for host in [
+            "evil.example:4324",
+            "desk.tailnet.ts.net.evil.example",
+            "127.0.0.1.evil.example:4324",
+            "localhost.evil.example",
+            "other.tailnet.ts.net",
+            "",
+        ] {
+            assert!(!is_allowed_host(Some(host), &allowed), "{host}");
+        }
+        assert!(!is_allowed_host(None, &allowed));
     }
 
     #[test]
