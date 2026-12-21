@@ -75,6 +75,10 @@ enum Commands {
         /// Optional directory of built web assets (defaults to ./web/dist when present).
         #[arg(long)]
         web_dir: Option<PathBuf>,
+        /// Host name the reader may be opened under, e.g. a Tailscale name (repeatable).
+        /// IP addresses and localhost always work.
+        #[arg(long = "allow-host", value_name = "NAME", value_parser = parse_host_name)]
+        allowed_hosts: Vec<String>,
     },
     /// Validate all loaded documents, overlays, anchors, protocol links, and spoiler horizons.
     Validate {
@@ -159,6 +163,18 @@ enum Commands {
     },
 }
 
+fn parse_host_name(raw: &str) -> Result<String, String> {
+    let valid = !raw.is_empty()
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'));
+    if valid {
+        Ok(raw.to_owned())
+    } else {
+        Err("expected a bare host name such as desk.tailnet.ts.net, without scheme or port".into())
+    }
+}
+
 fn build_horizon(
     doc: Option<&str>,
     ord: Option<u32>,
@@ -217,12 +233,17 @@ fn main() -> ExitCode {
         };
     }
 
-    if let Commands::Serve { bind, web_dir } = cli.command {
+    if let Commands::Serve {
+        bind,
+        web_dir,
+        allowed_hosts,
+    } = cli.command
+    {
         let resolved_web_dir = web_dir.or_else(|| {
             let candidate = PathBuf::from("web/dist");
             candidate.is_dir().then_some(candidate)
         });
-        return match serve::run_server(store, &bind, resolved_web_dir, host) {
+        return match serve::run_server(store, &bind, resolved_web_dir, &allowed_hosts, host) {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("pinax serve: {err}");

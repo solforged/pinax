@@ -22,3 +22,5 @@ nix develop -c bash -c 'cd web && bun install && bun run typecheck && bun run bu
 nix develop -c cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-id my-book --edition-id my-ed
 nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```
+
+The server answers to IP addresses and `localhost`. To open the reader under another name, such as a Tailscale one, pass it with `--allow-host <name>`.
