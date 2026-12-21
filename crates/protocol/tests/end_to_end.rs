@@ -3,7 +3,7 @@ use pinax_protocol::{
     DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind,
     NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef,
     TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover,
-    resolve_node, resolve_passage, resolve_rail, validate_library,
+    resolve_node, resolve_passage, resolve_rail, search_work, validate_library,
 };
 use std::path::PathBuf;
 
@@ -261,6 +261,29 @@ fn reading_gate_holds_for_wiki_pages_and_more_trusted_overlays() {
     let open = resolve_node(&library, &zosima_id, &HorizonCursor::Unrestricted).unwrap();
     assert_eq!(open.summary, "SPOILER wiki description");
     assert!(quotes_page(HorizonCursor::Unrestricted));
+}
+
+#[test]
+fn search_counts_matches_past_the_cursor_without_quoting_them() {
+    let library = load_fixture_store().load().unwrap();
+    // "Zosima" appears in the paragraphs at ord 3 and ord 5.
+    let search = |horizon: &HorizonCursor, limit| {
+        let found = search_work(&library, "brothers-karamazov", "zosima", horizon, limit).unwrap();
+        let ords: Vec<u32> = found.blocks.iter().map(|b| b.ord).collect();
+        (ords, found.later_blocks)
+    };
+    let reading_at = |ord| HorizonCursor::ReadingOrder {
+        doc_id: "brothers-karamazov".into(),
+        ord,
+    };
+
+    assert_eq!(search(&reading_at(1), 30), (vec![], 2));
+    assert_eq!(search(&reading_at(3), 30), (vec![3], 1));
+    assert_eq!(search(&reading_at(5), 30), (vec![3, 5], 0));
+    assert_eq!(search(&HorizonCursor::Unrestricted, 30), (vec![3, 5], 0));
+    // A full page is a limit on what is shown, not evidence of more further on.
+    assert_eq!(search(&reading_at(5), 1), (vec![3], 0));
+    assert_eq!(search(&reading_at(3), 1), (vec![3], 1));
 }
 
 #[test]

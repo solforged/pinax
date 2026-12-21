@@ -291,7 +291,7 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
   `;
 
   if (!query.trim()) {
-    return `${inputHtml}<p class="rail-empty">Type a character, patronymic, place, or phrase to search across all chapters and codex entries.</p>`;
+    return `${inputHtml}<p class="rail-empty">Type a character, patronymic, place, or phrase to search the text and codex up to your current horizon.</p>`;
   }
 
   if (!results) {
@@ -314,9 +314,15 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
           .join("")}</section>`
       : "";
 
+  const later = results.later_blocks;
+  const laterHtml =
+    later > 0
+      ? `<div class="codex-locked-banner">${later} ${later === 1 ? "match" : "matches"} further on</div>`
+      : "";
+
   const blocksHtml =
     results.blocks.length === 0
-      ? `<p class="rail-empty">No text matches for “${escapeHtml(query)}”.</p>`
+      ? `<p class="rail-empty">No text matches for “${escapeHtml(query)}”${later > 0 ? " so far" : ""}.</p>`
       : `<section class="rail-section"><h3 class="rail-heading">Passages <span class="rail-count">${results.blocks.length}</span></h3>${results.blocks
           .map(
             (b) => `
@@ -329,5 +335,5 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
           )
           .join("")}</section>`;
 
-  return `${inputHtml}${nodesHtml}${blocksHtml}`;
+  return `${inputHtml}${nodesHtml}${blocksHtml}${laterHtml}`;
 }

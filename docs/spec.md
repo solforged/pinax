@@ -221,6 +221,8 @@ Folding all logs in `(ts, host, line_order)` order yields deterministic state ac
   - `notes`: user highlights, crystallized Q&As, and matched `~/wiki` notes anchored to the visible range.
 - `resolve_passage(work_id, locator, window)` → `PassageView` returning the target block plus `window` surrounding blocks before and after.
 
+Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
+
 ## 9. Strict deterministic validation rules
 
 An overlay fails validation if any of the following hold:
