@@ -1,8 +1,9 @@
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::model::{
-    Block, DualKeyAnchor, EdgeKind, HistoricalDate, HorizonFacet, LibraryState, Node, NodeId,
-    NodeKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
+    AnchorRole, Block, DocManifest, DualKeyAnchor, EdgeKind, HistoricalDate, HorizonFacet,
+    LibraryState, Node, NodeId, NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus,
+    SourceRef, TimeSpan, UserEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -727,4 +728,213 @@ pub fn resolve_rail(
         passages,
         notes,
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkSummary {
+    pub work_id: String,
+    pub edition_id: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub language: String,
+    pub block_count: usize,
+    pub outline: Vec<OutlineEntry>,
+    pub progress: Option<ProgressState>,
+    pub has_reading_horizons: bool,
+    pub has_historical_eras: bool,
+    pub era_dates: Vec<HistoricalDate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlaySummary {
+    pub overlay_id: String,
+    pub kind: OverlayKind,
+    pub target_works: Vec<String>,
+    pub provenance: Provenance,
+    pub status: ReviewStatus,
+    pub node_count: usize,
+    pub anchor_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibraryOverview {
+    pub docs: Vec<WorkSummary>,
+    pub overlays: Vec<OverlaySummary>,
+    pub wiki_page_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockSpanView {
+    pub id: String,
+    pub start_byte: usize,
+    pub end_byte: usize,
+    pub start_utf16: usize,
+    pub end_utf16: usize,
+    pub target: NodeId,
+    pub role: AnchorRole,
+    pub provenance: Provenance,
+    pub curated_wiki: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocView {
+    pub manifest: DocManifest,
+    pub blocks: Vec<Block>,
+    pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
+    pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
+    pub has_reading_horizons: bool,
+    pub era_dates: Vec<HistoricalDate>,
+}
+
+/// Converts a valid UTF-8 byte index into its UTF-16 code-unit offset for JS/DOM slicing.
+pub fn utf8_byte_to_utf16(text: &str, byte_idx: usize) -> Option<usize> {
+    if byte_idx <= text.len() && text.is_char_boundary(byte_idx) {
+        Some(text[..byte_idx].encode_utf16().count())
+    } else {
+        None
+    }
+}
+
+/// Summarizes all loaded works, overlays, reading progress, and available horizon axes.
+pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
+    let folded = fold_events(&library.events);
+    let mut docs = Vec::with_capacity(library.docs.len());
+
+    for doc in library.docs.values() {
+        let (has_reading_horizons, era_dates) = collect_work_horizon_axes(library, doc.work_id());
+        docs.push(WorkSummary {
+            work_id: doc.manifest.work_id.clone(),
+            edition_id: doc.manifest.edition_id.clone(),
+            title: doc.manifest.title.clone(),
+            authors: doc.manifest.authors.clone(),
+            language: doc.manifest.language.clone(),
+            block_count: doc.blocks.len(),
+            outline: doc.manifest.outline.clone(),
+            progress: folded.progress.get(doc.work_id()).cloned(),
+            has_reading_horizons,
+            has_historical_eras: !era_dates.is_empty(),
+            era_dates,
+        });
+    }
+
+    let overlays = library
+        .overlays
+        .values()
+        .map(|ov| OverlaySummary {
+            overlay_id: ov.manifest.overlay_id.clone(),
+            kind: ov.manifest.kind,
+            target_works: ov.manifest.target_works.clone(),
+            provenance: ov.manifest.provenance,
+            status: ov.manifest.status,
+            node_count: ov.nodes.len(),
+            anchor_count: ov.anchors.len(),
+        })
+        .collect();
+
+    LibraryOverview {
+        docs,
+        overlays,
+        wiki_page_count: library.wiki_pages.len(),
+    }
+}
+
+/// Builds a reader-ready document bundle with UTF-16-aligned hover spans and highlights per block.
+pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView> {
+    let doc = library.docs.get(work_id)?;
+    let folded = fold_events(&library.events);
+
+    let mut spans_by_block: BTreeMap<String, Vec<BlockSpanView>> = BTreeMap::new();
+    for overlay in library.overlays.values() {
+        for span in &overlay.anchors {
+            if span.anchor.doc_id != work_id {
+                continue;
+            }
+            let Some(block) = doc.block_by_id(&span.anchor.block_id) else {
+                continue;
+            };
+            let (Some(start_utf16), Some(end_utf16)) = (
+                utf8_byte_to_utf16(&block.text, span.anchor.start),
+                utf8_byte_to_utf16(&block.text, span.anchor.end),
+            ) else {
+                continue;
+            };
+
+            let resolved = resolve_node(library, &span.target, &HorizonCursor::Unrestricted);
+            let effective_prov = resolved
+                .as_ref()
+                .map(|c| c.provenance)
+                .unwrap_or(span.provenance);
+            let curated_wiki = resolved
+                .as_ref()
+                .is_some_and(|c| c.wiki_path.is_some());
+
+            spans_by_block
+                .entry(block.id.clone())
+                .or_default()
+                .push(BlockSpanView {
+                    id: span.id.clone(),
+                    start_byte: span.anchor.start,
+                    end_byte: span.anchor.end,
+                    start_utf16,
+                    end_utf16,
+                    target: span.target.clone(),
+                    role: span.role,
+                    provenance: effective_prov,
+                    curated_wiki,
+                });
+        }
+    }
+
+    for spans in spans_by_block.values_mut() {
+        spans.sort_by(|a, b| {
+            a.start_byte
+                .cmp(&b.start_byte)
+                .then_with(|| (a.end_byte - a.start_byte).cmp(&(b.end_byte - b.start_byte)))
+        });
+    }
+
+    let mut highlights_by_block: BTreeMap<String, Vec<HighlightState>> = BTreeMap::new();
+    for hl in folded.highlights {
+        if hl.anchor.doc_id == work_id {
+            highlights_by_block
+                .entry(hl.anchor.block_id.clone())
+                .or_default()
+                .push(hl);
+        }
+    }
+
+    let (has_reading_horizons, era_dates) = collect_work_horizon_axes(library, work_id);
+
+    Some(DocView {
+        manifest: doc.manifest.clone(),
+        blocks: doc.blocks.clone(),
+        spans_by_block,
+        highlights_by_block,
+        has_reading_horizons,
+        era_dates,
+    })
+}
+
+fn collect_work_horizon_axes(library: &LibraryState, work_id: &str) -> (bool, Vec<HistoricalDate>) {
+    let mut has_reading = false;
+    let mut eras = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        let targets_work = overlay.manifest.target_works.is_empty()
+            || overlay.manifest.target_works.iter().any(|w| w == work_id)
+            || overlay.anchors.iter().any(|a| a.anchor.doc_id == work_id);
+        if !targets_work {
+            continue;
+        }
+        for node in &overlay.nodes {
+            for h in &node.horizons {
+                match h {
+                    HorizonFacet::ReadingOrder { .. } => has_reading = true,
+                    HorizonFacet::HistoricalEra { at, .. } => {
+                        eras.insert(*at);
+                    }
+                }
+            }
+        }
+    }
+    (has_reading, eras.into_iter().collect())
 }

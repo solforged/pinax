@@ -1,0 +1,689 @@
+use chrono::Utc;
+use pinax_protocol::{
+    DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MnemeCard,
+    MnemeCardKind, NodeId, SCHEMA_VERSION, TextQuoteSelector, UserEvent, resolve_doc_view,
+    resolve_hover, resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
+    validate_library,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use tiny_http::{Header, Method, Response, Server, StatusCode};
+
+#[derive(Clone, Debug)]
+pub struct ApiResponse {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+}
+
+impl ApiResponse {
+    fn json<T: Serialize>(status: u16, value: &T) -> Self {
+        let body = serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec());
+        Self {
+            status,
+            content_type: "application/json; charset=utf-8",
+            body,
+        }
+    }
+
+    fn error(status: u16, message: impl Into<String>) -> Self {
+        Self::json(
+            status,
+            &serde_json::json!({ "error": message.into() }),
+        )
+    }
+
+    fn bytes(status: u16, content_type: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            status,
+            content_type,
+            body,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct HighlightReq {
+    doc_id: String,
+    block_id: String,
+    start_byte: usize,
+    end_byte: usize,
+    note: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct CrystallizeReq {
+    doc_id: String,
+    block_id: String,
+    start_byte: usize,
+    end_byte: usize,
+    question: String,
+    answer: String,
+    model: Option<String>,
+    target_node: Option<NodeId>,
+}
+
+#[derive(Deserialize)]
+struct ProgressReq {
+    doc_id: String,
+    block_id: String,
+    ord: u32,
+}
+
+#[derive(Deserialize)]
+struct PromoteWikiReq {
+    node_id: NodeId,
+}
+
+#[derive(Deserialize)]
+struct CaptureCardReq {
+    deck_id: String,
+    deck_title: String,
+    card_id: String,
+    kind: MnemeCardKind,
+    source: String,
+    prompt: String,
+    answer: String,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+pub fn run_server(
+    store: LibraryStore,
+    bind: &str,
+    web_dir: Option<PathBuf>,
+    host: String,
+) -> Result<(), String> {
+    let mut library = store
+        .load()
+        .map_err(|e| format!("failed to load library: {e}"))?;
+
+    let server = Server::http(bind).map_err(|e| format!("failed to bind {bind}: {e}"))?;
+    println!("pinax serve listening on http://{bind}");
+    println!(
+        "  library: {} ({} docs, {} overlays, {} wiki pages)",
+        store.library_root().display(),
+        library.docs.len(),
+        library.overlays.len(),
+        library.wiki_pages.len()
+    );
+    if let Some(ref wd) = web_dir {
+        println!("  web assets: {}", wd.display());
+    }
+
+    for mut request in server.incoming_requests() {
+        let method = request.method().clone();
+        let url = request.url().to_owned();
+        let mut body_bytes = Vec::new();
+        if matches!(method, Method::Post | Method::Put | Method::Patch) {
+            let _ = request.as_reader().read_to_end(&mut body_bytes);
+        }
+
+        let resp = if method == Method::Options {
+            ApiResponse::bytes(204, "text/plain; charset=utf-8", Vec::new())
+        } else if url.starts_with("/api/v1/") {
+            dispatch_api(
+                &mut library,
+                &store,
+                &host,
+                method.as_str(),
+                &url,
+                &body_bytes,
+            )
+        } else if matches!(method, Method::Get | Method::Head) {
+            let mut r = serve_static(web_dir.as_deref(), &url);
+            if method == Method::Head {
+                r.body.clear();
+            }
+            r
+        } else {
+            ApiResponse::error(405, "method not allowed")
+        };
+
+        let mut http_resp = Response::from_data(resp.body)
+            .with_status_code(StatusCode(resp.status))
+            .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap())
+            .with_header(Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap())
+            .with_header(
+                Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS").unwrap(),
+            )
+            .with_header(
+                Header::from_bytes("Access-Control-Allow-Headers", "Content-Type").unwrap(),
+            );
+        if url.starts_with("/api/v1/") {
+            http_resp =
+                http_resp.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+        }
+        let _ = request.respond(http_resp);
+    }
+
+    Ok(())
+}
+
+/// Pure/in-process HTTP router for `/api/v1/*` so every endpoint can be tested without sockets.
+pub fn dispatch_api(
+    library: &mut LibraryState,
+    store: &LibraryStore,
+    host: &str,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> ApiResponse {
+    let (raw_path, raw_query) = match target.split_once('?') {
+        Some((p, q)) => (p, q),
+        None => (target, ""),
+    };
+    let query = parse_query(raw_query);
+
+    match (method, raw_path) {
+        ("GET", "/api/v1/health") => ApiResponse::json(
+            200,
+            &serde_json::json!({
+                "status": "ok",
+                "docs": library.docs.len(),
+                "overlays": library.overlays.len(),
+                "wiki_pages": library.wiki_pages.len(),
+                "wiki_configured": store.wiki_root().is_some(),
+            }),
+        ),
+        ("GET", "/api/v1/library") => ApiResponse::json(200, &resolve_library_overview(library)),
+        ("GET", "/api/v1/validate") => ApiResponse::json(200, &validate_library(library)),
+        ("GET", p) if p.starts_with("/api/v1/docs/") => {
+            let work_id = percent_decode(&p["/api/v1/docs/".len()..]);
+            match resolve_doc_view(library, &work_id) {
+                Some(view) => ApiResponse::json(200, &view),
+                None => ApiResponse::error(404, format!("work '{work_id}' not found")),
+            }
+        }
+        ("GET", "/api/v1/hover") => {
+            let Some(doc) = query.get("doc") else {
+                return ApiResponse::error(400, "missing 'doc' query parameter");
+            };
+            let Some(block) = query.get("block") else {
+                return ApiResponse::error(400, "missing 'block' query parameter");
+            };
+            let Some(offset) = query.get("offset").and_then(|s| s.parse::<usize>().ok()) else {
+                return ApiResponse::error(400, "missing or invalid 'offset' query parameter");
+            };
+            let horizon = match parse_horizon(&query, Some(doc)) {
+                Ok(h) => h,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let cards = resolve_hover(library, doc, block, offset, &horizon);
+            ApiResponse::json(200, &cards)
+        }
+        ("GET", p) if p.starts_with("/api/v1/nodes/") => {
+            let raw_id = percent_decode(&p["/api/v1/nodes/".len()..]);
+            let node_id = match raw_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let horizon = match parse_horizon(&query, query.get("doc").map(String::as_str)) {
+                Ok(h) => h,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            match resolve_node(library, &node_id, &horizon) {
+                Some(card) => ApiResponse::json(200, &card),
+                None => ApiResponse::error(404, format!("node '{node_id}' not found")),
+            }
+        }
+        ("GET", "/api/v1/rail") => {
+            let Some(doc) = query.get("doc") else {
+                return ApiResponse::error(400, "missing 'doc' query parameter");
+            };
+            let Some(start) = query.get("start").and_then(|s| s.parse::<u32>().ok()) else {
+                return ApiResponse::error(400, "missing or invalid 'start' query parameter");
+            };
+            let Some(end) = query.get("end").and_then(|s| s.parse::<u32>().ok()) else {
+                return ApiResponse::error(400, "missing or invalid 'end' query parameter");
+            };
+            let horizon = match parse_horizon(&query, Some(doc)) {
+                Ok(h) => h,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            match resolve_rail(library, doc, start, end, &horizon) {
+                Some(rail) => ApiResponse::json(200, &rail),
+                None => ApiResponse::error(404, format!("work '{doc}' not found")),
+            }
+        }
+        ("GET", "/api/v1/passage") => {
+            let Some(work) = query.get("work") else {
+                return ApiResponse::error(400, "missing 'work' query parameter");
+            };
+            let Some(locator) = query.get("locator") else {
+                return ApiResponse::error(400, "missing 'locator' query parameter");
+            };
+            let window = query
+                .get("window")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            match resolve_passage(library, work, locator, window) {
+                Some(pv) => ApiResponse::json(200, &pv),
+                None => ApiResponse::error(404, format!("passage '{work}#{locator}' not found")),
+            }
+        }
+        ("POST", "/api/v1/reload") => match store.load() {
+            Ok(fresh) => {
+                *library = fresh;
+                ApiResponse::json(200, &resolve_library_overview(library))
+            }
+            Err(err) => ApiResponse::error(500, format!("reload failed: {err}")),
+        },
+        ("POST", "/api/v1/events/highlight") => {
+            let req: HighlightReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let anchor = match build_verified_anchor(
+                library,
+                &req.doc_id,
+                &req.block_id,
+                req.start_byte,
+                req.end_byte,
+            ) {
+                Ok(a) => a,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let now = Utc::now();
+            let id = format!("hl-{}", now.timestamp_millis());
+            let event = UserEvent::Highlight {
+                schema: SCHEMA_VERSION,
+                ts: now,
+                host: host.to_owned(),
+                id: id.clone(),
+                anchor,
+                note: req.note,
+                tags: req.tags,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write highlight: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(201, &serde_json::json!({ "ok": true, "id": id }))
+        }
+        ("POST", "/api/v1/events/crystallize") => {
+            let req: CrystallizeReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let anchor = match build_verified_anchor(
+                library,
+                &req.doc_id,
+                &req.block_id,
+                req.start_byte,
+                req.end_byte,
+            ) {
+                Ok(a) => a,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let now = Utc::now();
+            let id = format!("cr-{}", now.timestamp_millis());
+            let event = UserEvent::Crystallize {
+                schema: SCHEMA_VERSION,
+                ts: now,
+                host: host.to_owned(),
+                id: id.clone(),
+                anchor,
+                question: req.question,
+                answer: req.answer,
+                model: req.model,
+                target_node: req.target_node,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write crystallization: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(201, &serde_json::json!({ "ok": true, "id": id }))
+        }
+        ("POST", "/api/v1/events/progress") => {
+            let req: ProgressReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let event = UserEvent::Progress {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                doc_id: req.doc_id,
+                block_id: req.block_id,
+                ord: req.ord,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write progress: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(200, &serde_json::json!({ "ok": true }))
+        }
+        ("POST", "/api/v1/promote-wiki") => {
+            let req: PromoteWikiReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let found = library.overlays.values().find_map(|ov| {
+                ov.nodes.iter().find(|n| n.id == req.node_id).map(|n| {
+                    let body = n.body_file.as_ref().and_then(|p| ov.bodies.get(p));
+                    (n.clone(), body.cloned())
+                })
+            });
+            let Some((node, body_text)) = found else {
+                return ApiResponse::error(404, format!("node '{}' not found in overlays", req.node_id));
+            };
+            match store.promote_node_to_wiki(&node, body_text.as_deref(), Utc::now()) {
+                Ok(path) => {
+                    if let Ok(fresh) = store.load() {
+                        *library = fresh;
+                    }
+                    ApiResponse::json(
+                        201,
+                        &serde_json::json!({ "ok": true, "path": path.display().to_string() }),
+                    )
+                }
+                Err(err) => ApiResponse::error(409, format!("promotion failed: {err}")),
+            }
+        }
+        ("POST", "/api/v1/capture-card") => {
+            let req: CaptureCardReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let now = Utc::now();
+            let card = MnemeCard {
+                id: req.card_id,
+                kind: req.kind,
+                tags: req.tags,
+                source: Some(req.source),
+                prompt: req.prompt,
+                code: None,
+                code_lang: None,
+                answer: req.answer,
+                notes: None,
+                created_at: now,
+                suspended: false,
+            };
+            match store.capture_mneme_card(&req.deck_id, &req.deck_title, None, card, now) {
+                Ok(path) => {
+                    if let Ok(fresh) = store.load() {
+                        *library = fresh;
+                    }
+                    ApiResponse::json(
+                        201,
+                        &serde_json::json!({ "ok": true, "path": path.display().to_string() }),
+                    )
+                }
+                Err(err) => ApiResponse::error(409, format!("card capture failed: {err}")),
+            }
+        }
+        _ => ApiResponse::error(404, format!("unknown route {method} {raw_path}")),
+    }
+}
+
+fn build_verified_anchor(
+    library: &LibraryState,
+    doc_id: &str,
+    block_id: &str,
+    start: usize,
+    end: usize,
+) -> Result<DualKeyAnchor, String> {
+    let doc = library
+        .docs
+        .get(doc_id)
+        .ok_or_else(|| format!("doc '{doc_id}' not found"))?;
+    let block = doc
+        .block_by_id(block_id)
+        .ok_or_else(|| format!("block '{block_id}' not found in '{doc_id}'"))?;
+    if start >= end
+        || end > block.text.len()
+        || !block.text.is_char_boundary(start)
+        || !block.text.is_char_boundary(end)
+    {
+        return Err(format!(
+            "invalid UTF-8 byte range [{start}..{end}] for block '{block_id}'"
+        ));
+    }
+    let exact = block.text[start..end].to_owned();
+    let prefix = take_tail_chars(&block.text[..start], 24);
+    let suffix = take_head_chars(&block.text[end..], 24);
+    Ok(DualKeyAnchor {
+        doc_id: doc_id.to_owned(),
+        edition_id: doc.manifest.edition_id.clone(),
+        block_id: block_id.to_owned(),
+        start,
+        end,
+        quote: TextQuoteSelector {
+            exact,
+            prefix,
+            suffix,
+        },
+        cite_hint: Some(block.section_id.clone()),
+    })
+}
+
+fn take_tail_chars(s: &str, n: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let start = chars.len().saturating_sub(n);
+    chars[start..].iter().collect()
+}
+
+fn take_head_chars(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+fn parse_horizon(
+    query: &BTreeMap<String, String>,
+    doc_id: Option<&str>,
+) -> Result<HorizonCursor, String> {
+    if let Some(ord_str) = query.get("horizon_ord") {
+        let ord = ord_str
+            .parse::<u32>()
+            .map_err(|_| format!("invalid horizon_ord '{ord_str}'"))?;
+        let doc = doc_id.ok_or_else(|| "horizon_ord requires 'doc' parameter".to_owned())?;
+        return Ok(HorizonCursor::ReadingOrder {
+            doc_id: doc.to_owned(),
+            ord,
+        });
+    }
+    if let Some(era_str) = query.get("horizon_era") {
+        let date = era_str.parse::<HistoricalDate>()?;
+        return Ok(HorizonCursor::HistoricalEra(date));
+    }
+    Ok(HorizonCursor::Unrestricted)
+}
+
+fn parse_query(raw: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = match pair.split_once('=') {
+            Some((k, v)) => (percent_decode(k), percent_decode(v)),
+            None => (percent_decode(pair), String::new()),
+        };
+        if !k.is_empty() {
+            out.insert(k, v);
+        }
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn serve_static(web_dir: Option<&Path>, url: &str) -> ApiResponse {
+    let Some(root) = web_dir else {
+        return ApiResponse::bytes(
+            200,
+            "text/plain; charset=utf-8",
+            b"pinax API server running (pass --web-dir <dist> to serve the reader UI)\n".to_vec(),
+        );
+    };
+    let clean_path = url.split('?').next().unwrap_or("/");
+    let rel = clean_path.trim_start_matches('/');
+    let rel = if rel.is_empty() { "index.html" } else { rel };
+
+    // Reject directory traversal components.
+    let candidate = Path::new(rel);
+    if candidate.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return ApiResponse::error(403, "forbidden path");
+    }
+
+    let full = root.join(candidate);
+    let target = if full.is_file() {
+        full
+    } else if !rel.contains('.') {
+        // SPA history fallback for extensionless client routes.
+        root.join("index.html")
+    } else {
+        return ApiResponse::error(404, "asset not found");
+    };
+
+    match fs::read(&target) {
+        Ok(bytes) => ApiResponse::bytes(200, mime_for(&target), bytes),
+        Err(_) => ApiResponse::error(404, "asset not found"),
+    }
+}
+
+fn mime_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "application/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "json" => "application/json; charset=utf-8",
+        "webmanifest" => "application/manifest+json; charset=utf-8",
+        "woff2" => "font/woff2",
+        "png" => "image/png",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    }
+
+    fn load_fixtures() -> (LibraryStore, LibraryState) {
+        let root = fixture_root();
+        let store = LibraryStore::new(
+            root.join("fixtures/library"),
+            Some(root.join("fixtures/wiki")),
+            "test-host".into(),
+        );
+        let state = store.load().unwrap();
+        (store, state)
+    }
+
+    #[test]
+    fn api_routes_serve_library_doc_hover_node_rail_and_passage() {
+        let (store, mut lib) = load_fixtures();
+
+        let overview = dispatch_api(&mut lib, &store, "test", "GET", "/api/v1/library", b"");
+        assert_eq!(overview.status, 200);
+        let ov_json: serde_json::Value = serde_json::from_slice(&overview.body).unwrap();
+        assert_eq!(ov_json["docs"].as_array().unwrap().len(), 3);
+
+        let doc = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/docs/kolakowski-main-currents-v1",
+            b"",
+        );
+        assert_eq!(doc.status, 200);
+        let doc_json: serde_json::Value = serde_json::from_slice(&doc.body).unwrap();
+        assert_eq!(doc_json["spans_by_block"]["ch06.p001"].as_array().unwrap().len(), 3);
+
+        // Percent-encoded work-scoped node with spoiler gating at Book I Ch 1 (ord 1).
+        let gated = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/nodes/work%3Abrothers-karamazov%2Fzosima?doc=brothers-karamazov&horizon_ord=1",
+            b"",
+        );
+        assert_eq!(gated.status, 200);
+        let gated_json: serde_json::Value = serde_json::from_slice(&gated.body).unwrap();
+        assert_eq!(gated_json["spoiler_gated"], true);
+
+        // Rail over Kołakowski blocks 1..=2 returns 2 sorted events + Marx excerpts + curated wiki.
+        let rail = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/rail?doc=kolakowski-main-currents-v1&start=1&end=2",
+            b"",
+        );
+        assert_eq!(rail.status, 200);
+        let rail_json: serde_json::Value = serde_json::from_slice(&rail.body).unwrap();
+        assert_eq!(rail_json["events"].as_array().unwrap().len(), 2);
+        assert!(rail_json["passages"].as_array().unwrap().len() >= 2);
+
+        // Passage transclusion with URL-encoded space ("Thesis+XI").
+        let passage = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/passage?work=marx-theses-on-feuerbach&locator=Thesis+XI&window=0",
+            b"",
+        );
+        assert_eq!(passage.status, 200);
+        let p_json: serde_json::Value = serde_json::from_slice(&passage.body).unwrap();
+        assert_eq!(p_json["target_block_id"], "th11");
+    }
+}

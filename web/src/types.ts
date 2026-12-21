@@ -1,0 +1,195 @@
+export type Provenance = "generated" | "grounded" | "curated";
+export type ReviewStatus = "draft" | "reviewed" | "stable";
+export type NodeKind = "entity" | "concept" | "event" | "work" | "passage";
+export type BlockKind =
+  | "heading"
+  | "paragraph"
+  | "blockquote"
+  | "verse"
+  | "footnote"
+  | "figure"
+  | "table";
+export type MnemeCardKind = "concept" | "code" | "cloze" | "review";
+
+export interface OutlineEntry {
+  id: string;
+  level: number;
+  label: string;
+  title: string;
+  start_ord: number;
+}
+
+export interface ProgressState {
+  doc_id: string;
+  block_id: string;
+  ord: number;
+}
+
+export interface WorkSummary {
+  work_id: string;
+  edition_id: string;
+  title: string;
+  authors: string[];
+  language: string;
+  block_count: number;
+  outline: OutlineEntry[];
+  progress: ProgressState | null;
+  has_reading_horizons: boolean;
+  has_historical_eras: boolean;
+  era_dates: string[];
+}
+
+export interface OverlaySummary {
+  overlay_id: string;
+  kind: string;
+  target_works: string[];
+  provenance: Provenance;
+  status: ReviewStatus;
+  node_count: number;
+  anchor_count: number;
+}
+
+export interface LibraryOverview {
+  docs: WorkSummary[];
+  overlays: OverlaySummary[];
+  wiki_page_count: number;
+}
+
+export interface InlineMark {
+  kind: "italic" | "bold" | "small_caps" | "code" | "superscript";
+  start: number;
+  end: number;
+}
+
+export interface Block {
+  id: string;
+  ord: number;
+  section_id: string;
+  kind: BlockKind;
+  text: string;
+  inline_marks?: InlineMark[];
+  cite?: string | null;
+  page_milestone?: string | null;
+  asset_ref?: string | null;
+}
+
+export interface DocManifest {
+  schema: number;
+  work_id: string;
+  edition_id: string;
+  title: string;
+  authors: string[];
+  language: string;
+  source_format: string;
+  source_sha256: string;
+  canonical_cite_scheme?: string | null;
+  outline: OutlineEntry[];
+}
+
+export interface BlockSpanView {
+  id: string;
+  start_byte: number;
+  end_byte: number;
+  start_utf16: number;
+  end_utf16: number;
+  target: string;
+  role: string;
+  provenance: Provenance;
+  curated_wiki: boolean;
+}
+
+export interface HighlightState {
+  id: string;
+  anchor: {
+    doc_id: string;
+    edition_id: string;
+    block_id: string;
+    start: number;
+    end: number;
+    quote: { exact: string; prefix: string; suffix: string };
+  };
+  note: string | null;
+  tags: string[];
+}
+
+export interface DocView {
+  manifest: DocManifest;
+  blocks: Block[];
+  spans_by_block: Record<string, BlockSpanView[]>;
+  highlights_by_block: Record<string, HighlightState[]>;
+  has_reading_horizons: boolean;
+  era_dates: string[];
+}
+
+export interface TimeSpan {
+  start: string;
+  end?: string | null;
+  precision: string;
+  display: string;
+}
+
+export interface ResolvedCard {
+  node_id: string;
+  kind: NodeKind;
+  label: string;
+  aliases: string[];
+  time_span: TimeSpan | null;
+  summary: string;
+  body: string | null;
+  provenance: Provenance;
+  status: ReviewStatus;
+  spoiler_gated: boolean;
+  wiki_path: string | null;
+  sources: Array<{ doc_id?: string; block_id?: string; ref?: string; title?: string }>;
+}
+
+export interface PassageView {
+  work_id: string;
+  edition_id: string;
+  title: string;
+  target_block_id: string;
+  blocks: Block[];
+}
+
+export interface RailEvent {
+  node_id: string;
+  label: string;
+  time_span: TimeSpan;
+  summary: string;
+  provenance: Provenance;
+  linked_from_blocks: string[];
+}
+
+export interface RailPassage {
+  surface: string;
+  work_id: string;
+  locator: string;
+  excerpt: string | null;
+  source_node_id: string;
+}
+
+export type RailNote =
+  | { kind: "wiki"; rel_path: string; title: string; description: string; node_id: string }
+  | { kind: "highlight"; id: string; block_id: string; quote: string; note: string | null; tags: string[] }
+  | {
+      kind: "crystallized";
+      id: string;
+      block_id: string;
+      question: string;
+      answer: string;
+      model: string | null;
+    };
+
+export interface RailView {
+  doc_id: string;
+  start_ord: number;
+  end_ord: number;
+  events: RailEvent[];
+  passages: RailPassage[];
+  notes: RailNote[];
+}
+
+export type HorizonParam =
+  | { mode: "unrestricted" }
+  | { mode: "reading_order"; ord: number }
+  | { mode: "historical_era"; era: string };
