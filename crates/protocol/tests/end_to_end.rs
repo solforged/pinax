@@ -327,7 +327,11 @@ fn finishing_chapters_only_moves_the_mark_forward() {
 
     move_mark(&mut library, 40, "bk01.ch01.p001", MarkMove::Advance);
     move_mark(&mut library, 50, "gone-from-this-edition", MarkMove::Set);
+    // Finishing the same chapter again is not a move, so it does not count as reading on.
+    move_mark(&mut library, 55, "bk01.ch01.p001", MarkMove::Advance);
     assert_eq!(read_to(&library), at("bk01.ch01.p001", Some("bk01.ch01")));
+    let mark = resolve_reading_position(&library, BK, None).unwrap().read_to.unwrap();
+    assert_eq!(mark.marked_at.to_rfc3339(), "2026-12-22T09:40:00+00:00");
 }
 
 #[test]

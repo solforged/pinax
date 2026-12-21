@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { renderCatalogue } from "./catalogue";
 import { escapeHtml } from "./markdown";
 import { type RailTab, renderRailPanel } from "./rail";
 import { renderDocument } from "./reader";
@@ -16,7 +17,6 @@ import type {
 } from "./types";
 
 interface AppState {
-  library: LibraryOverview | null;
   doc: DocView | null;
   horizon: HorizonParam;
   visibleRange: [number, number];
@@ -33,7 +33,6 @@ interface AppState {
 }
 
 const state: AppState = {
-  library: null,
   doc: null,
   horizon: { mode: "unrestricted" },
   visibleRange: [0, 0],
@@ -48,19 +47,18 @@ const state: AppState = {
   cleanupReader: null,
 };
 
+/** Where the reader was in each chapter left this session, by the chapter's URL hash. */
+const places = new Map<string, number>();
+
 const root = document.querySelector<HTMLElement>("#app")!;
+root.dataset.view = "library";
 root.innerHTML = `
   <header class="topbar">
-    <div class="brand">
-      <button type="button" id="toc-toggle" class="ctrl-btn" title="Toggle table of contents">Contents</button>
-      <span class="brand-mark">PINAX</span>
-      <span class="brand-sub" id="status-sub">Loading library…</span>
-    </div>
+    <span class="brand-mark">PINAX</span>
+    <a class="ctrl-btn" id="library-link" href="#library">Library</a>
+    <button type="button" id="toc-toggle" class="ctrl-btn" title="Toggle table of contents">Contents</button>
+    <div class="here" id="here"></div>
     <div class="controls">
-      <label class="ctrl-group">
-        <span class="ctrl-label">Work</span>
-        <select id="work-select" class="ctrl-select"></select>
-      </label>
       <label class="ctrl-group">
         <span class="ctrl-label">Read to</span>
         <select id="mark-select" class="ctrl-select" title="Moves on when you finish a chapter"></select>
@@ -69,9 +67,10 @@ root.innerHTML = `
         <span class="ctrl-label">Show</span>
         <select id="horizon-select" class="ctrl-select"></select>
       </label>
-      <button type="button" id="reload-btn" class="ctrl-btn" title="Reload library and ~/wiki from disk">Reload</button>
     </div>
+    <button type="button" id="reload-btn" class="ctrl-btn" title="Reload library and ~/wiki from disk">Reload</button>
   </header>
+  <main class="library" id="library"><p>Loading library…</p></main>
   <main class="desk has-toc" id="desk">
     <aside class="toc-col" id="toc-col" aria-label="Table of contents"></aside>
     <article class="reader-col" id="reader-col"></article>
@@ -87,8 +86,8 @@ root.innerHTML = `
 const deskEl = document.querySelector<HTMLElement>("#desk")!;
 const tocToggle = document.querySelector<HTMLButtonElement>("#toc-toggle")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
-const statusSub = document.querySelector<HTMLElement>("#status-sub")!;
-const workSelect = document.querySelector<HTMLSelectElement>("#work-select")!;
+const libraryEl = document.querySelector<HTMLElement>("#library")!;
+const hereEl = document.querySelector<HTMLElement>("#here")!;
 const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
 const markNotice = document.querySelector<HTMLElement>("#mark-notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
@@ -141,7 +140,7 @@ function drawRail(): void {
         if (state.doc.active_section === sectionId || !state.doc.active_section) {
           focusBlock(blockId);
         } else {
-          void openWork(state.doc.manifest.work_id, sectionId, blockId);
+          void openWork(state.doc.manifest.work_id, sectionId, { focus: blockId });
         }
       },
       onFocusBlock: (blockId) => focusBlock(blockId),
@@ -467,22 +466,39 @@ async function jumpToPassage(workId: string, locator: string): Promise<void> {
     const pv = await api.getPassage(workId, locator, 0);
     const target = pv.blocks.find((b) => b.id === pv.target_block_id) ?? pv.blocks[0];
     if (target) {
-      await openWork(workId, target.section_id, target.id);
+      await openWork(workId, target.section_id, { focus: target.id });
       return;
     }
   } catch {
     // Fallback to opening work directly.
   }
-  await openWork(workId, undefined, locator);
+  await openWork(workId, undefined, { focus: locator });
+}
+
+function hashOf(doc: DocView): string {
+  const work = `#read/${doc.manifest.work_id}`;
+  return doc.active_section ? `${work}/${doc.active_section}` : work;
+}
+
+function rememberPlace(): void {
+  if (state.doc && root.dataset.view === "read") places.set(hashOf(state.doc), window.scrollY);
+}
+
+interface OpenOptions {
+  /** Block or section to scroll to. */
+  focus?: string;
+  /** Return to where the reader was in the chapter instead of its start. */
+  resume?: boolean;
+  endFinishesChapter?: boolean;
 }
 
 async function openWork(
   workId: string,
   sectionId?: string,
-  focusLocator?: string,
   // A followed link is a look at a passage, not a read-through, even if it lands on the last line.
-  endFinishesChapter = !focusLocator,
+  { focus, resume = false, endFinishesChapter = !focus }: OpenOptions = {},
 ): Promise<void> {
+  rememberPlace();
   tooltips.clearAll();
   selectionBar.hidden = true;
   if (state.cleanupReader) {
@@ -495,7 +511,17 @@ async function openWork(
   const doc = await api.getDoc(workId, sectionId);
   state.doc = doc;
   state.endFinishesChapter = endFinishesChapter;
-  workSelect.value = workId;
+  root.dataset.view = "read";
+
+  const hash = hashOf(doc);
+  if (location.hash === `#read/${workId}`) {
+    // The catalogue links to a book; which chapter that means is only known now.
+    history.replaceState(null, "", hash);
+  } else if (location.hash !== hash) {
+    history.pushState(null, "", hash);
+  }
+  const chapter = doc.manifest.outline.find((entry) => entry.id === doc.active_section)?.label;
+  hereEl.innerHTML = `<b>${escapeHtml(doc.manifest.title)}</b>${chapter ? `<span>${escapeHtml(chapter)}</span>` : ""}`;
 
   const before = state.horizon;
   populateHorizonOptions(doc, sameWork ? horizonSelect.value : undefined);
@@ -511,7 +537,6 @@ async function openWork(
     onVisibleRangeChanged: (startOrd, endOrd) => scheduleRailSync(startOrd, endOrd),
     onNavigateSection: (nextSec) => {
       void openWork(doc.manifest.work_id, nextSec);
-      window.scrollTo({ top: 0, behavior: "smooth" });
     },
     onSectionFinished: async (section, how) => {
       if (how === "end_on_screen" && !state.endFinishesChapter) return;
@@ -521,52 +546,82 @@ async function openWork(
   });
   drawMark(doc);
 
-  if (!focusLocator) {
-    window.scrollTo({ top: 0 });
+  if (!focus) {
+    window.scrollTo({ top: resume ? (places.get(hash) ?? 0) : 0 });
   }
   await syncRailAndCodex();
   // Going back keeps the list, so opening a hit does not drop the ones after it.
   if (!sameWork || movedOn) await refreshSearch();
 
-  if (focusLocator) {
-    window.setTimeout(() => focusBlock(focusLocator), 60);
+  if (focus) {
+    window.setTimeout(() => focusBlock(focus), 60);
   }
 }
 
 async function refreshCurrentDoc(): Promise<void> {
   if (!state.doc) return;
-  await openWork(
-    state.doc.manifest.work_id,
-    state.doc.active_section ?? undefined,
-    undefined,
-    state.endFinishesChapter,
-  );
+  await openWork(state.doc.manifest.work_id, state.doc.active_section ?? undefined, {
+    resume: true,
+    endFinishesChapter: state.endFinishesChapter,
+  });
 }
 
-function showLibraryStatus(lib: LibraryOverview): void {
-  const unplaced = lib.unplaced.length > 0 ? ` · ${lib.unplaced.length} unplaced` : "";
-  statusSub.textContent = `${lib.docs.length} ${lib.docs.length === 1 ? "work" : "works"} · ${lib.overlays.length} overlays · ${lib.wiki_page_count} wiki${unplaced}`;
-  statusSub.title = lib.unplaced
-    .map((u) => `No unique match in ${u.doc_id}: “${u.quote}” (${u.origin})`)
-    .join("\n");
+function showLibrary(library: LibraryOverview): void {
+  rememberPlace();
+  tooltips.clearAll();
+  hideMarkNotice();
+  selectionBar.hidden = true;
+  renderCatalogue(libraryEl, library);
+  root.dataset.view = "library";
+  window.scrollTo({ top: 0 });
+}
+
+/** Shows what the URL names: `#read/<work>/<section>`, `#read/<work>`, or else the library. */
+async function route(): Promise<void> {
+  const asked = location.hash;
+  const library = await api.getLibrary();
+  if (location.hash !== asked) return;
+
+  const [, workId, sectionId] = /^#read\/([^/]+)(?:\/(.+))?$/.exec(asked) ?? [];
+  const work = library.docs.find((doc) => doc.work_id === workId);
+  if (!work) {
+    showLibrary(library);
+    return;
+  }
+
+  const section = work.outline.find((entry) => entry.id === sectionId)?.id;
+  const open = state.doc;
+  if (open?.manifest.work_id !== work.work_id) {
+    state.searchQuery = "";
+    state.searchResults = null;
+  } else if (!section || section === open.active_section) {
+    // Still loaded, so coming back from the library picks up where the reader left off.
+    rememberPlace();
+    root.dataset.view = "read";
+    state.endFinishesChapter = true;
+    history.replaceState(null, "", hashOf(open));
+    window.scrollTo({ top: places.get(hashOf(open)) ?? 0 });
+    return;
+  }
+  await openWork(work.work_id, section, { resume: true });
+}
+
+function showLocation(): void {
+  route().catch((err: unknown) => {
+    root.dataset.view = "library";
+    libraryEl.innerHTML = `<h1>Library</h1><p>Could not reach the pinax server: ${escapeHtml(String(err))}</p>`;
+  });
 }
 
 async function refreshAll(): Promise<void> {
-  const lib = await api.reload();
-  state.library = lib;
-  showLibraryStatus(lib);
-  await refreshCurrentDoc();
+  const library = await api.reload();
+  if (root.dataset.view === "library") showLibrary(library);
+  else await refreshCurrentDoc();
 }
 
 tocToggle.addEventListener("click", () => {
   state.tocOpen = !state.tocOpen;
   deskEl.classList.toggle("has-toc", state.tocOpen);
-});
-
-workSelect.addEventListener("change", () => {
-  state.searchQuery = "";
-  state.searchResults = null;
-  void openWork(workSelect.value);
 });
 
 markSelect.addEventListener("change", () => {
@@ -591,7 +646,7 @@ reloadBtn.addEventListener("click", () => {
 document.addEventListener("keydown", (ev) => {
   const tag = (ev.target as HTMLElement | null)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-  if (!state.doc) return;
+  if (!state.doc || root.dataset.view !== "read") return;
   if (ev.key === "[" && state.doc.prev_section) {
     void openWork(state.doc.manifest.work_id, state.doc.prev_section);
   } else if (ev.key === "]" && state.doc.next_section) {
@@ -599,31 +654,9 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-async function boot(): Promise<void> {
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
-  }
-  try {
-    const lib = await api.getLibrary();
-    state.library = lib;
-    showLibraryStatus(lib);
-    workSelect.innerHTML = lib.docs
-      .map(
-        (d) =>
-          `<option value="${escapeHtml(d.work_id)}">${escapeHtml(d.title)}</option>`,
-      )
-      .join("");
-
-    const initial =
-      lib.docs.find((d) => d.work_id === "crime-and-punishment")?.work_id ??
-      lib.docs.find((d) => d.work_id === "kolakowski-main-currents-v1")?.work_id ??
-      lib.docs[0]?.work_id;
-    if (initial) {
-      await openWork(initial);
-    }
-  } catch (err) {
-    readerCol.innerHTML = `<p class="rail-empty">Could not reach pinax server: ${escapeHtml(String(err))}</p>`;
-  }
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
-
-void boot();
+history.scrollRestoration = "manual"; // `places` does this, once the chapter has loaded.
+window.addEventListener("hashchange", showLocation);
+showLocation();
