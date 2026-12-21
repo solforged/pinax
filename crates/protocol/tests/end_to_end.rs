@@ -496,6 +496,11 @@ fn promote_wiki_and_capture_mneme_card_roundtrip_on_disk() {
         created_at: now,
         suspended: false,
     };
+    // A deck id is a file name, so it must not climb out of `decks/`.
+    let escaped = store.capture_mneme_card("../escaped", "Escaped", None, card.clone(), now);
+    assert!(escaped.is_err());
+    assert!(!wiki_dir.join("escaped.json").exists());
+
     let deck_path = store
         .capture_mneme_card(
             "kolakowski-v1",

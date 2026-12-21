@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use tiny_http::{Header, Method, Response, Server, StatusCode};
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 #[derive(Clone, Debug)]
 pub struct ApiResponse {
@@ -133,18 +133,26 @@ pub fn run_server(
             let _ = request.as_reader().read_to_end(&mut body_bytes);
         }
 
-        let resp = if method == Method::Options {
-            ApiResponse::bytes(204, "text/plain; charset=utf-8", Vec::new())
-        } else if url.starts_with("/api/v1/") {
-            dispatch_api(
-                &mut library,
-                &store,
-                &host,
-                method.as_str(),
-                &url,
-                &body_bytes,
-            )
-        } else if matches!(method, Method::Get | Method::Head) {
+        let is_read = matches!(method, Method::Get | Method::Head);
+        let resp = if url.starts_with("/api/v1/") {
+            if is_read
+                || is_same_origin(
+                    header_value(&request, "Origin"),
+                    header_value(&request, "Host"),
+                )
+            {
+                dispatch_api(
+                    &mut library,
+                    &store,
+                    &host,
+                    method.as_str(),
+                    &url,
+                    &body_bytes,
+                )
+            } else {
+                ApiResponse::error(403, "cross-origin writes are not allowed")
+            }
+        } else if is_read {
             let mut r = serve_static(web_dir.as_deref(), &url);
             if method == Method::Head {
                 r.body.clear();
@@ -156,14 +164,7 @@ pub fn run_server(
 
         let mut http_resp = Response::from_data(resp.body)
             .with_status_code(StatusCode(resp.status))
-            .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap())
-            .with_header(Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap())
-            .with_header(
-                Header::from_bytes("Access-Control-Allow-Methods", "GET, POST, OPTIONS").unwrap(),
-            )
-            .with_header(
-                Header::from_bytes("Access-Control-Allow-Headers", "Content-Type").unwrap(),
-            );
+            .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap());
         if url.starts_with("/api/v1/") {
             http_resp =
                 http_resp.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
@@ -172,6 +173,26 @@ pub fn run_server(
     }
 
     Ok(())
+}
+
+fn header_value<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.as_str())
+}
+
+/// Browsers send `Origin` with every write, so one that differs from `Host` came from another
+/// site's page. Requests without it come from non-browser clients such as curl.
+fn is_same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
+    let Some(origin) = origin else {
+        return true;
+    };
+    match (origin.split_once("://"), host) {
+        (Some((_, authority)), Some(host)) => authority.eq_ignore_ascii_case(host),
+        _ => false,
+    }
 }
 
 /// Pure/in-process HTTP router for `/api/v1/*` so every endpoint can be tested without sockets.
@@ -669,6 +690,23 @@ mod tests {
         );
         let state = store.load().unwrap();
         (store, state)
+    }
+
+    #[test]
+    fn writes_are_accepted_only_from_the_same_origin() {
+        let host = Some("127.0.0.1:4324");
+        assert!(is_same_origin(None, host));
+        assert!(is_same_origin(Some("http://127.0.0.1:4324"), host));
+        // Behind a TLS proxy such as `tailscale serve`, the scheme differs but the host matches.
+        assert!(is_same_origin(
+            Some("https://desk.tailnet.ts.net"),
+            Some("desk.tailnet.ts.net")
+        ));
+
+        assert!(!is_same_origin(Some("https://example.com"), host));
+        assert!(!is_same_origin(Some("http://127.0.0.1:9999"), host));
+        assert!(!is_same_origin(Some("null"), host));
+        assert!(!is_same_origin(Some("http://127.0.0.1:4324"), None));
     }
 
     #[test]

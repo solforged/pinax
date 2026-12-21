@@ -197,7 +197,7 @@ Promoting a node to `~/wiki` emits an OKF v0.3 page under `entities/<slug>.md` o
 
 ### 6.3 Mneme v1 drill interop
 
-Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schema: 1`) with `source` set to `passage:<work_id>#<block_id>` and card kinds `concept`, `cloze`, or `review`. Review ratings append to `reviews/<host>-YYYY-MM.jsonl` using Mneme's exact `op: "review"` / `op: "undo"` tagged union.
+Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schema: 1`, where `deck_id` is a Mneme slug of lowercase ASCII letters, digits, `-`, and `_`) with `source` set to `passage:<work_id>#<block_id>` and card kinds `concept`, `cloze`, or `review`. Review ratings append to `reviews/<host>-YYYY-MM.jsonl` using Mneme's exact `op: "review"` / `op: "undo"` tagged union.
 
 ## 7. Personal event logs (`events/<host>-YYYY-MM.jsonl`)
 

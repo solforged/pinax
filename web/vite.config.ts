@@ -5,7 +5,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 4325,
     proxy: {
-      "/api": "http://127.0.0.1:4324",
+      // Keep the browser's Host header: the server rejects writes whose Origin differs from it.
+      "/api": { target: "http://127.0.0.1:4324", changeOrigin: false },
     },
   },
   build: {
