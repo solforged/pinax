@@ -4,7 +4,7 @@ use crate::model::{
 };
 use crate::reanchor::safe_slice;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -216,7 +216,6 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             validate_node_horizons(
                 &scope,
                 node,
-                &overlay.manifest.target_works,
                 library,
                 &known_nodes,
                 &known_wiki,
@@ -374,18 +373,12 @@ fn validate_markdown_links(
 fn validate_node_horizons(
     scope: &str,
     node: &crate::model::Node,
-    target_works: &[String],
     library: &LibraryState,
     known_nodes: &BTreeSet<NodeId>,
     known_wiki: &BTreeSet<&str>,
     report: &mut ValidationReport,
 ) {
-    let primary_doc = match &node.id {
-        NodeId::WorkScoped { work, .. } => library.docs.get(work),
-        _ => target_works.first().and_then(|w| library.docs.get(w)),
-    };
-
-    let mut prev_ord: Option<u32> = None;
+    let mut prev_ords: BTreeMap<&str, u32> = BTreeMap::new();
     for (idx, facet) in node.horizons.iter().enumerate() {
         let f_scope = format!("{scope}:node:{}:horizon[{idx}]", node.id);
         validate_markdown_links(
@@ -401,10 +394,30 @@ fn validate_node_horizons(
         }
 
         if let HorizonFacet::ReadingOrder {
-            reveal_at, sources, ..
+            work_id,
+            reveal_at,
+            sources,
+            ..
         } = facet
-            && let Some(doc) = primary_doc
         {
+            if let NodeId::WorkScoped { work, .. } = &node.id
+                && work != work_id
+            {
+                report.error(
+                    &f_scope,
+                    format!(
+                        "reading_order horizon gates work '{work_id}', but the node is scoped to '{work}'"
+                    ),
+                );
+                continue;
+            }
+            let Some(doc) = library.docs.get(work_id) else {
+                report.warn(
+                    &f_scope,
+                    format!("reading_order horizon targets unloaded work '{work_id}'"),
+                );
+                continue;
+            };
             let Some((reveal_start, reveal_end)) = doc.marker_ord_bounds(reveal_at) else {
                 report.error(
                     &f_scope,
@@ -416,7 +429,7 @@ fn validate_node_horizons(
                 );
                 continue;
             };
-            if let Some(prev) = prev_ord
+            if let Some(prev) = prev_ords.insert(work_id, reveal_start)
                 && reveal_start <= prev
             {
                 report.error(
@@ -427,7 +440,6 @@ fn validate_node_horizons(
                     ),
                 );
             }
-            prev_ord = Some(reveal_start);
 
             // Spoiler leak check: facet citations must not point past the horizon's upper bound.
             for src in sources {

@@ -266,17 +266,12 @@ pub fn resolve_hover(
     out
 }
 
-/// Resolves one `NodeId` through the epistemic cascade (`curated` > `grounded` > `generated`)
-/// and active `HorizonCursor`.
-pub fn resolve_node(
-    library: &LibraryState,
-    node_id: &NodeId,
-    horizon: &HorizonCursor,
-) -> Option<ResolvedCard> {
-    let folded = fold_events(&library.events);
+/// One overlay's definition of a node, with its loaded Markdown body.
+type NodeLayer<'a> = (&'a Node, Option<&'a String>);
 
-    // Gather all overlay definitions of this node, highest trust first.
-    let mut candidates: Vec<(&Node, Option<&String>)> = Vec::new();
+/// Gathers all overlay definitions of a node, highest trust first.
+fn node_layers<'a>(library: &'a LibraryState, node_id: &NodeId) -> Vec<NodeLayer<'a>> {
+    let mut layers: Vec<NodeLayer<'a>> = Vec::new();
     for overlay in library.overlays.values() {
         for node in &overlay.nodes {
             if &node.id == node_id {
@@ -284,22 +279,133 @@ pub fn resolve_node(
                     .body_file
                     .as_ref()
                     .and_then(|path| overlay.bodies.get(path));
-                candidates.push((node, body));
+                layers.push((node, body));
             }
         }
     }
-    candidates.sort_by(|(a, _), (b, _)| {
+    layers.sort_by(|(a, _), (b, _)| {
         b.provenance
             .cmp(&a.provenance)
             .then_with(|| b.status.cmp(&a.status))
     });
+    layers
+}
 
-    let primary = candidates.first().copied();
+/// What the reading cursor allows a node to say. Text without a reveal point (wiki pages, base
+/// summaries, facet-less overlays) could spoil anything, so it is only shown when `Open`.
+#[derive(Clone, Copy)]
+enum ReadingGate<'a> {
+    Open,
+    Revealed {
+        node: &'a Node,
+        facet: &'a HorizonFacet,
+    },
+    Hidden {
+        node: &'a Node,
+    },
+}
+
+/// Gates a node by the most trusted layer with reading-order facets for the work being read.
+fn reading_gate<'a>(
+    library: &LibraryState,
+    node_id: &NodeId,
+    layers: &[NodeLayer<'a>],
+    horizon: &HorizonCursor,
+) -> ReadingGate<'a> {
+    let HorizonCursor::ReadingOrder { doc_id, ord } = horizon else {
+        return ReadingGate::Open;
+    };
+    let gates_work = |facet: &HorizonFacet| {
+        matches!(facet, HorizonFacet::ReadingOrder { work_id, .. } if work_id == doc_id)
+    };
+
+    if let Some(&(node, _)) = layers
+        .iter()
+        .find(|(node, _)| node.horizons.iter().any(gates_work))
+    {
+        let doc = library.docs.get(doc_id);
+        return node
+            .horizons
+            .iter()
+            .filter_map(|facet| match facet {
+                HorizonFacet::ReadingOrder {
+                    work_id, reveal_at, ..
+                } if work_id == doc_id => {
+                    let revealed_ord = doc?.ord_of_marker(reveal_at)?;
+                    (revealed_ord <= *ord).then_some((revealed_ord, facet))
+                }
+                _ => None,
+            })
+            .max_by_key(|(revealed_ord, _)| *revealed_ord)
+            .map_or(ReadingGate::Hidden { node }, |(_, facet)| {
+                ReadingGate::Revealed { node, facet }
+            });
+    }
+
+    // Facets for other works say nothing about this one, so shared nodes stay open. A node scoped
+    // to another work belongs to a story whose reading position is unknown here, so it stays hidden.
+    if matches!(node_id, NodeId::WorkScoped { work, .. } if work != doc_id)
+        && let Some(&(node, _)) = layers.iter().find(|(node, _)| {
+            node.horizons
+                .iter()
+                .any(|facet| matches!(facet, HorizonFacet::ReadingOrder { .. }))
+        })
+    {
+        return ReadingGate::Hidden { node };
+    }
+    ReadingGate::Open
+}
+
+/// Selects the latest `historical_era` facet at or before a historical cursor.
+fn era_facet<'a>(node: &'a Node, horizon: &HorizonCursor) -> Option<&'a HorizonFacet> {
+    let HorizonCursor::HistoricalEra(cursor_date) = horizon else {
+        return None;
+    };
+    node.horizons
+        .iter()
+        .filter_map(|facet| match facet {
+            HorizonFacet::HistoricalEra { at, .. } if at <= cursor_date => Some((*at, facet)),
+            _ => None,
+        })
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, facet)| facet)
+}
+
+/// Resolves one `NodeId` through the active `HorizonCursor`, then the epistemic cascade
+/// (`curated` > `grounded` > `generated`).
+pub fn resolve_node(
+    library: &LibraryState,
+    node_id: &NodeId,
+    horizon: &HorizonCursor,
+) -> Option<ResolvedCard> {
+    let folded = fold_events(&library.events);
+
+    let layers = node_layers(library, node_id);
+    let primary = layers.first().copied();
     let wiki = find_matching_wiki(library, node_id, primary.map(|(n, _)| n));
     let user_override = folded.overrides.get(node_id);
 
     if primary.is_none() && wiki.is_none() && user_override.is_none() {
         return None;
+    }
+
+    let gate = reading_gate(library, node_id, &layers, horizon);
+    if let ReadingGate::Hidden { node } = gate {
+        return Some(ResolvedCard {
+            node_id: node_id.clone(),
+            kind: node.kind,
+            label: node.label.clone(),
+            aliases: Vec::new(),
+            time_span: None,
+            summary: "Not yet introduced at this point in the text.".to_owned(),
+            body: None,
+            provenance: node.provenance,
+            status: node.status,
+            spoiler_gated: true,
+            wiki_path: None,
+            links: Vec::new(),
+            sources: Vec::new(),
+        });
     }
 
     // Merge metadata across layers so curated wiki notes preserve dates/aliases from overlays.
@@ -317,7 +423,7 @@ pub fn resolve_node(
         .unwrap_or_else(|| node_id.to_string());
 
     let mut aliases = BTreeSet::new();
-    for (n, _) in &candidates {
+    for (n, _) in &layers {
         for a in &n.aliases {
             aliases.insert(a.clone());
         }
@@ -328,12 +434,16 @@ pub fn resolve_node(
         }
     }
 
-    let time_span = candidates.iter().find_map(|(n, _)| n.time_span.clone());
+    let time_span = layers.iter().find_map(|(n, _)| n.time_span.clone());
     let mut sources: Vec<SourceRef> = Vec::new();
-    for (n, _) in &candidates {
-        for s in &n.sources {
-            if !sources.contains(s) {
-                sources.push(s.clone());
+    if let ReadingGate::Revealed { facet, .. } = gate {
+        sources.extend_from_slice(facet.sources());
+    } else {
+        for (n, _) in &layers {
+            for s in &n.sources {
+                if !sources.contains(s) {
+                    sources.push(s.clone());
+                }
             }
         }
     }
@@ -342,14 +452,21 @@ pub fn resolve_node(
         .map(|w| w.rel_path.clone())
         .or_else(|| folded.promoted_wiki.get(node_id).cloned());
 
-    // Select active summary/body/provenance by epistemic cascade + horizon gating.
-    let mut spoiler_gated = false;
+    // Select active summary/body/provenance. An override is the reader's own wording for this
+    // node, so it outranks a revealed facet; every other layer yields to the facet.
     let (summary, body, provenance, status) = if let Some(ov) = user_override {
         (
             ov.summary.clone(),
             ov.body.clone(),
             Provenance::Curated,
             ov.status,
+        )
+    } else if let ReadingGate::Revealed { node, facet } = gate {
+        (
+            facet.summary().to_owned(),
+            facet.body().map(str::to_owned),
+            node.provenance,
+            node.status,
         )
     } else if let Some(w) = wiki {
         let sum = if !w.description.trim().is_empty() {
@@ -374,29 +491,24 @@ pub fn resolve_node(
         )
     } else {
         let (node, body_opt) = primary.unwrap();
-        match select_horizon_content(library, node, body_opt.map(String::as_str), horizon) {
-            HorizonSelection::Facet {
-                summary,
-                body,
-                sources: facet_sources,
-            } => {
-                for s in facet_sources {
-                    if !sources.contains(&s) {
-                        sources.push(s);
+        match era_facet(node, horizon) {
+            Some(facet) => {
+                for s in facet.sources() {
+                    if !sources.contains(s) {
+                        sources.push(s.clone());
                     }
                 }
-                (summary, body, node.provenance, node.status)
-            }
-            HorizonSelection::HiddenSpoiler => {
-                spoiler_gated = true;
                 (
-                    "Not yet introduced at this point in the text.".to_owned(),
-                    None,
+                    facet.summary().to_owned(),
+                    facet
+                        .body()
+                        .map(str::to_owned)
+                        .or_else(|| body_opt.cloned()),
                     node.provenance,
                     node.status,
                 )
             }
-            HorizonSelection::Base => (
+            None => (
                 node.summary.clone(),
                 body_opt.cloned(),
                 node.provenance,
@@ -429,96 +541,11 @@ pub fn resolve_node(
         body,
         provenance,
         status,
-        spoiler_gated,
+        spoiler_gated: false,
         wiki_path,
         links,
         sources,
     })
-}
-
-enum HorizonSelection {
-    Base,
-    HiddenSpoiler,
-    Facet {
-        summary: String,
-        body: Option<String>,
-        sources: Vec<SourceRef>,
-    },
-}
-
-fn select_horizon_content(
-    library: &LibraryState,
-    node: &Node,
-    base_body: Option<&str>,
-    horizon: &HorizonCursor,
-) -> HorizonSelection {
-    match horizon {
-        HorizonCursor::Unrestricted => HorizonSelection::Base,
-        HorizonCursor::ReadingOrder { doc_id, ord } => {
-            let reading_facets: Vec<&HorizonFacet> = node
-                .horizons
-                .iter()
-                .filter(|f| matches!(f, HorizonFacet::ReadingOrder { .. }))
-                .collect();
-            if reading_facets.is_empty() {
-                return HorizonSelection::Base;
-            }
-            let Some(doc) = library.docs.get(doc_id) else {
-                return HorizonSelection::Base;
-            };
-            let mut best: Option<(u32, &HorizonFacet)> = None;
-            for facet in reading_facets {
-                if let HorizonFacet::ReadingOrder { reveal_at, .. } = facet
-                    && let Some(reveal_ord) = doc.ord_of_marker(reveal_at)
-                    && reveal_ord <= *ord
-                    && best.is_none_or(|(b_ord, _)| reveal_ord >= b_ord)
-                {
-                    best = Some((reveal_ord, facet));
-                }
-            }
-            match best {
-                Some((_, facet)) => HorizonSelection::Facet {
-                    summary: facet.summary().to_owned(),
-                    body: facet
-                        .body()
-                        .map(str::to_owned)
-                        .or_else(|| base_body.map(str::to_owned)),
-                    sources: facet.sources().to_vec(),
-                },
-                None => HorizonSelection::HiddenSpoiler,
-            }
-        }
-        HorizonCursor::HistoricalEra(cursor_date) => {
-            let era_facets: Vec<&HorizonFacet> = node
-                .horizons
-                .iter()
-                .filter(|f| matches!(f, HorizonFacet::HistoricalEra { .. }))
-                .collect();
-            if era_facets.is_empty() {
-                return HorizonSelection::Base;
-            }
-            let mut best: Option<(HistoricalDate, &HorizonFacet)> = None;
-            for facet in era_facets {
-                if let HorizonFacet::HistoricalEra { at, .. } = facet
-                    && at <= cursor_date
-                    && best.is_none_or(|(b_date, _)| *at >= b_date)
-                {
-                    best = Some((*at, facet));
-                }
-            }
-            match best {
-                Some((_, facet)) => HorizonSelection::Facet {
-                    summary: facet.summary().to_owned(),
-                    body: facet
-                        .body()
-                        .map(str::to_owned)
-                        .or_else(|| base_body.map(str::to_owned)),
-                    sources: facet.sources().to_vec(),
-                },
-                None => HorizonSelection::Base,
-            }
-        }
-    }
 }
 
 fn find_matching_wiki<'a>(
@@ -681,7 +708,10 @@ pub fn resolve_rail(
                     }
                 }
             }
-            if let Some(ref rel_path) = card.wiki_path
+            // The note prints the page's own text, which has no reveal point.
+            let gate = reading_gate(library, nid, &node_layers(library, nid), horizon);
+            if let ReadingGate::Open = gate
+                && let Some(rel_path) = &card.wiki_path
                 && seen_wiki.insert(rel_path.clone())
                 && let Some(page) = library.wiki_pages.iter().find(|p| &p.rel_path == rel_path)
             {
@@ -1216,15 +1246,16 @@ fn collect_work_horizon_axes(library: &LibraryState, work_id: &str) -> (bool, Ve
         let targets_work = overlay.manifest.target_works.is_empty()
             || overlay.manifest.target_works.iter().any(|w| w == work_id)
             || overlay.anchors.iter().any(|a| a.anchor.doc_id == work_id);
-        if !targets_work {
-            continue;
-        }
         for node in &overlay.nodes {
             for h in &node.horizons {
                 match h {
-                    HorizonFacet::ReadingOrder { .. } => has_reading = true,
+                    HorizonFacet::ReadingOrder { work_id: gated, .. } => {
+                        has_reading |= gated == work_id;
+                    }
                     HorizonFacet::HistoricalEra { at, .. } => {
-                        eras.insert(*at);
+                        if targets_work {
+                            eras.insert(*at);
+                        }
                     }
                 }
             }

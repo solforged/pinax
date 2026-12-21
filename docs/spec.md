@@ -138,13 +138,15 @@ Node IDs use a tagged string grammar parsed at the boundary:
 
 A facet is tagged by axis so invalid combinations are unrepresentable:
 
-- `reading_order`: `{ "axis": "reading_order", "reveal_at": "<block_or_section_id>", "summary": "...", "body": "..." }`
+- `reading_order`: `{ "axis": "reading_order", "work_id": "<work_id>", "reveal_at": "<block_or_section_id>", "summary": "...", "body": "..." }`, where `reveal_at` is a marker inside `work_id`
 - `historical_era`: `{ "axis": "historical_era", "at": "<HistoricalDate>", "summary": "...", "body": "..." }`
 
-When resolving at a reading cursor `ord` inside a work:
-- Only `reading_order` facets whose `reveal_at` resolves to `block.ord <= cursor_ord` are visible.
-- The visible facet with the greatest `reveal_at` ordinal becomes the active card summary/body (falling back to the base `summary` when no reading-order facets exist).
-- If a node has reading-order facets and *none* have been revealed yet at `cursor_ord`, the resolver hides future spoiler text and returns a minimal spoiler-safe stub (`label` + `"Not yet introduced at this point in the text."`).
+Gating runs before the precedence stack (§6.1), so no layer can bypass it. When resolving at a reading cursor `ord` inside a work `W`:
+- Only `reading_order` facets whose `work_id` is `W` apply, taken from the most trusted overlay that defines any for the node.
+- Only facets whose `reveal_at` resolves to `block.ord <= cursor_ord` are visible.
+- The visible facet with the greatest `reveal_at` ordinal supplies the card's summary, body, and sources. A facet without a `body` shows none; the base body is never substituted. Label, aliases, and dates have no reveal point of their own and appear once the node is introduced.
+- If *none* have been revealed yet at `cursor_ord`, the resolver returns a minimal spoiler-safe stub: `label` + `"Not yet introduced at this point in the text."`, with no aliases, dates, links, sources, or wiki path.
+- If the node has no facets for `W`, the precedence stack applies unchanged, except that a `work:` node scoped to a different work with reading-order facets returns the stub, because the reading position in that work is unknown.
 
 When resolving at a historical cursor date `D`:
 - Visible `historical_era` facets satisfy `facet.at <= D`, choosing the latest applicable facet.
@@ -172,7 +174,9 @@ Resolving a `NodeId` merges available layers in strict order:
 2. **Grounded (`grounded`):** Overlays with `provenance: "grounded"` (local reference packs or primary-source library overlays).
 3. **Generated (`generated`):** Book-compiled overlays (`draft` or `reviewed`), visibly tagged with provenance and sources.
 
-Lower-precedence layers remain accessible as secondary context (for example, a `~/wiki` curated card can still surface book-specific reading-order horizons or historical dates from an underlying overlay without being overwritten).
+Lower-precedence layers remain accessible as secondary context (for example, a `~/wiki` curated card can still surface historical dates from an underlying overlay without being overwritten).
+
+At a reading cursor, wiki pages and base summaries have no reveal point, so a revealed reading-order facet (§5.4) replaces them. The card keeps its `wiki_path`, and the page's own text returns once the horizon is unrestricted. A `node_override` still outranks a revealed facet, but not the not-yet-introduced stub.
 
 ### 6.2 OKF v0.3 wiki promotion
 
@@ -221,4 +225,4 @@ An overlay fails validation if any of the following hold:
 4. Any inline `passage:` link points to a loaded work with a nonexistent locator (`block_id`, `cite`, or `section_id`).
 5. Any `Edge` references a missing `from` or `to` `NodeId`.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
-7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its target work, is out of reading order, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
+7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).

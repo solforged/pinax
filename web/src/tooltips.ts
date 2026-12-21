@@ -185,7 +185,7 @@ export class TooltipStack {
     el.className = `tooltip-card prov-${card.provenance}${pin ? " is-pinned" : ""}${card.spoiler_gated ? " is-gated" : ""}`;
     el.dataset.depth = String(depth);
 
-    const provLabel = card.wiki_path
+    const provLabel = card.provenance === "curated" && card.wiki_path
       ? `curated · ${card.wiki_path}`
       : `${card.provenance} · ${card.status}`;
 

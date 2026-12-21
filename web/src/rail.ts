@@ -258,7 +258,7 @@ function renderCodexBody(
           <article class="rail-card codex-card">
             <div class="rail-card-head">
               <button type="button" class="rail-trigger rail-card-title" data-node-id="${escapeHtml(card.node_id)}">${escapeHtml(card.label)}</button>
-              <span class="tt-pill tt-prov-${card.provenance}">${escapeHtml(card.wiki_path ? "~/wiki" : card.provenance)}</span>
+              <span class="tt-pill tt-prov-${card.provenance}">${escapeHtml(card.provenance === "curated" && card.wiki_path ? "~/wiki" : card.provenance)}</span>
             </div>
             ${
               card.aliases.length > 0
