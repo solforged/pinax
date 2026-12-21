@@ -1,0 +1,450 @@
+use crate::links::{InlineLink, extract_links};
+use crate::model::{
+    HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
+};
+use crate::reanchor::safe_slice;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidationIssue {
+    pub severity: Severity,
+    pub scope: String,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidationReport {
+    pub issues: Vec<ValidationIssue>,
+}
+
+impl ValidationReport {
+    pub fn errors(&self) -> usize {
+        self.issues
+            .iter()
+            .filter(|i| i.severity == Severity::Error)
+            .count()
+    }
+
+    pub fn warnings(&self) -> usize {
+        self.issues
+            .iter()
+            .filter(|i| i.severity == Severity::Warning)
+            .count()
+    }
+
+    pub fn is_ok(&self) -> bool {
+        self.errors() == 0
+    }
+
+    fn error(&mut self, scope: impl Into<String>, message: impl Into<String>) {
+        self.issues.push(ValidationIssue {
+            severity: Severity::Error,
+            scope: scope.into(),
+            message: message.into(),
+        });
+    }
+
+    fn warn(&mut self, scope: impl Into<String>, message: impl Into<String>) {
+        self.issues.push(ValidationIssue {
+            severity: Severity::Warning,
+            scope: scope.into(),
+            message: message.into(),
+        });
+    }
+}
+
+/// Runs all deterministic v1 protocol and anti-slop invariants across a loaded library.
+pub fn validate_library(library: &LibraryState) -> ValidationReport {
+    let mut report = ValidationReport::default();
+
+    // 1. Validate canonical documents.
+    for (key, doc) in &library.docs {
+        let scope = format!("doc:{key}");
+        if doc.manifest.schema != SCHEMA_VERSION {
+            report.error(
+                &scope,
+                format!(
+                    "unsupported schema version {} (expected {SCHEMA_VERSION})",
+                    doc.manifest.schema
+                ),
+            );
+        }
+        if !is_valid_id(&doc.manifest.work_id) {
+            report.error(&scope, format!("invalid work_id '{}'", doc.manifest.work_id));
+        }
+        if !is_valid_id(&doc.manifest.edition_id) {
+            report.error(
+                &scope,
+                format!("invalid edition_id '{}'", doc.manifest.edition_id),
+            );
+        }
+
+        let mut seen_blocks = BTreeSet::new();
+        let mut expected_ord: Option<u32> = None;
+        for block in &doc.blocks {
+            if !is_valid_id(&block.id) {
+                report.error(&scope, format!("invalid block id '{}'", block.id));
+            }
+            if !seen_blocks.insert(block.id.as_str()) {
+                report.error(&scope, format!("duplicate block id '{}'", block.id));
+            }
+            if let Some(prev) = expected_ord
+                && block.ord <= prev
+            {
+                report.error(
+                    &scope,
+                    format!(
+                        "non-monotonic block ord {} after {} at block '{}'",
+                        block.ord, prev, block.id
+                    ),
+                );
+            }
+            expected_ord = Some(block.ord);
+
+            for mark in &block.inline_marks {
+                if safe_slice(&block.text, mark.start, mark.end).is_none() {
+                    report.error(
+                        &scope,
+                        format!(
+                            "inline mark [{}..{}] out of UTF-8 bounds in block '{}'",
+                            mark.start, mark.end, block.id
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    // Collect known canonical NodeIds across overlays and wiki pages for cross-reference checks.
+    let mut known_nodes: BTreeSet<NodeId> = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        for node in &overlay.nodes {
+            known_nodes.insert(node.id.clone());
+        }
+    }
+    for page in &library.wiki_pages {
+        if let Some(ref id) = page.x_pinax_id {
+            known_nodes.insert(id.clone());
+        }
+    }
+
+    let known_wiki: BTreeSet<&str> = library
+        .wiki_pages
+        .iter()
+        .map(|p| p.rel_path.as_str())
+        .collect();
+
+    // 2. Validate overlays.
+    for (key, overlay) in &library.overlays {
+        let scope = format!("overlay:{key}");
+        if overlay.manifest.schema != SCHEMA_VERSION {
+            report.error(
+                &scope,
+                format!(
+                    "unsupported overlay schema version {} (expected {SCHEMA_VERSION})",
+                    overlay.manifest.schema
+                ),
+            );
+        }
+        if !is_valid_id(&overlay.manifest.overlay_id) {
+            report.error(
+                &scope,
+                format!("invalid overlay_id '{}'", overlay.manifest.overlay_id),
+            );
+        }
+
+        let mut seen_nodes = BTreeSet::new();
+        for node in &overlay.nodes {
+            if !seen_nodes.insert(node.id.clone()) {
+                report.error(
+                    &scope,
+                    format!("duplicate node '{}' inside overlay", node.id),
+                );
+            }
+            if let Some(ref ts) = node.time_span
+                && let Some(end) = ts.end
+                && end < ts.start
+            {
+                report.error(
+                    &scope,
+                    format!(
+                        "node '{}' has time_span end ({end}) before start ({})",
+                        node.id, ts.start
+                    ),
+                );
+            }
+            if let Some(ref bf) = node.body_file
+                && !overlay.bodies.contains_key(bf)
+            {
+                report.error(
+                    &scope,
+                    format!("node '{}' references missing body_file '{bf}'", node.id),
+                );
+            }
+
+            // Validate protocol links in summary, body, and horizons.
+            validate_markdown_links(
+                &node.summary,
+                &format!("{scope}:node:{}", node.id),
+                library,
+                &known_nodes,
+                &known_wiki,
+                &mut report,
+            );
+            if let Some(ref bf) = node.body_file
+                && let Some(body) = overlay.bodies.get(bf)
+            {
+                validate_markdown_links(
+                    body,
+                    &format!("{scope}:node:{}:body", node.id),
+                    library,
+                    &known_nodes,
+                    &known_wiki,
+                    &mut report,
+                );
+            }
+
+            // Validate reading-order horizon ordering and zero spoiler leaks.
+            validate_node_horizons(
+                &scope,
+                node,
+                &overlay.manifest.target_works,
+                library,
+                &known_nodes,
+                &known_wiki,
+                &mut report,
+            );
+        }
+
+        // Validate edges.
+        for edge in &overlay.edges {
+            if !known_nodes.contains(&edge.from) {
+                report.error(&scope, format!("edge references unknown node '{}'", edge.from));
+            }
+            if !known_nodes.contains(&edge.to) {
+                report.error(&scope, format!("edge references unknown node '{}'", edge.to));
+            }
+            if let Some(ref ev) = edge.evidence {
+                validate_anchor(&format!("{scope}:edge"), ev, library, &mut report);
+            }
+        }
+
+        // Validate span anchors.
+        let mut seen_anchor_ids = BTreeSet::new();
+        for span in &overlay.anchors {
+            if !seen_anchor_ids.insert(span.id.as_str()) {
+                report.error(&scope, format!("duplicate anchor id '{}'", span.id));
+            }
+            if !known_nodes.contains(&span.target) {
+                report.error(
+                    &scope,
+                    format!(
+                        "anchor '{}' targets unknown node '{}'",
+                        span.id, span.target
+                    ),
+                );
+            }
+            validate_anchor(
+                &format!("{scope}:anchor:{}", span.id),
+                &span.anchor,
+                library,
+                &mut report,
+            );
+        }
+    }
+
+    report
+}
+
+fn validate_anchor(
+    scope: &str,
+    anchor: &crate::model::DualKeyAnchor,
+    library: &LibraryState,
+    report: &mut ValidationReport,
+) {
+    let Some(doc) = library.docs.get(&anchor.doc_id) else {
+        report.warn(
+            scope,
+            format!("target doc '{}' is not loaded in library", anchor.doc_id),
+        );
+        return;
+    };
+    let Some(block) = doc.block_by_id(&anchor.block_id) else {
+        report.error(
+            scope,
+            format!(
+                "block '{}' not found in doc '{}'",
+                anchor.block_id, anchor.doc_id
+            ),
+        );
+        return;
+    };
+    let Some(actual) = safe_slice(&block.text, anchor.start, anchor.end) else {
+        report.error(
+            scope,
+            format!(
+                "byte range [{}..{}] invalid for UTF-8 block '{}' (len {})",
+                anchor.start,
+                anchor.end,
+                block.id,
+                block.text.len()
+            ),
+        );
+        return;
+    };
+    if actual != anchor.quote.exact {
+        report.error(
+            scope,
+            format!(
+                "quote mismatch at {}[{}..{}]: expected '{}', found '{}'",
+                block.id, anchor.start, anchor.end, anchor.quote.exact, actual
+            ),
+        );
+    }
+}
+
+fn validate_markdown_links(
+    markdown: &str,
+    scope: &str,
+    library: &LibraryState,
+    known_nodes: &BTreeSet<NodeId>,
+    known_wiki: &BTreeSet<&str>,
+    report: &mut ValidationReport,
+) {
+    let parsed = match extract_links(markdown) {
+        Ok(links) => links,
+        Err(errs) => {
+            for err in errs {
+                report.error(scope, err.to_string());
+            }
+            return;
+        }
+    };
+    for pl in parsed {
+        match pl.link {
+            InlineLink::Node { node_id } => {
+                if !known_nodes.contains(&node_id) {
+                    report.error(
+                        scope,
+                        format!("broken inline node link '{}' ({})", pl.raw_uri, pl.surface),
+                    );
+                }
+            }
+            InlineLink::Passage { work_id, locator } => {
+                if let Some(doc) = library.docs.get(&work_id) {
+                    if doc.resolve_locator(&locator).is_none() {
+                        report.error(
+                            scope,
+                            format!(
+                                "broken passage link '{}': locator '{}' not found in '{}'",
+                                pl.raw_uri, locator, work_id
+                            ),
+                        );
+                    }
+                } else {
+                    report.warn(
+                        scope,
+                        format!(
+                            "passage link '{}' targets unloaded work '{}'",
+                            pl.raw_uri, work_id
+                        ),
+                    );
+                }
+            }
+            InlineLink::Wiki { rel_path } => {
+                if !known_wiki.is_empty() && !known_wiki.contains(rel_path.as_str()) {
+                    report.error(
+                        scope,
+                        format!("broken wiki link '{}': page not found in wiki", pl.raw_uri),
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn validate_node_horizons(
+    scope: &str,
+    node: &crate::model::Node,
+    target_works: &[String],
+    library: &LibraryState,
+    known_nodes: &BTreeSet<NodeId>,
+    known_wiki: &BTreeSet<&str>,
+    report: &mut ValidationReport,
+) {
+    let primary_doc = match &node.id {
+        NodeId::WorkScoped { work, .. } => library.docs.get(work),
+        _ => target_works.first().and_then(|w| library.docs.get(w)),
+    };
+
+    let mut prev_ord: Option<u32> = None;
+    for (idx, facet) in node.horizons.iter().enumerate() {
+        let f_scope = format!("{scope}:node:{}:horizon[{idx}]", node.id);
+        validate_markdown_links(
+            facet.summary(),
+            &f_scope,
+            library,
+            known_nodes,
+            known_wiki,
+            report,
+        );
+        if let Some(body) = facet.body() {
+            validate_markdown_links(body, &f_scope, library, known_nodes, known_wiki, report);
+        }
+
+        if let HorizonFacet::ReadingOrder {
+            reveal_at, sources, ..
+        } = facet
+            && let Some(doc) = primary_doc
+        {
+            let Some((reveal_start, reveal_end)) = doc.marker_ord_bounds(reveal_at) else {
+                report.error(
+                    &f_scope,
+                    format!(
+                        "reveal_at marker '{}' not found in work '{}'",
+                        reveal_at,
+                        doc.work_id()
+                    ),
+                );
+                continue;
+            };
+            if let Some(prev) = prev_ord
+                && reveal_start <= prev
+            {
+                report.error(
+                    &f_scope,
+                    format!(
+                        "reading_order horizon '{}' (ord {reveal_start}) is not strictly after previous horizon (ord {prev})",
+                        reveal_at
+                    ),
+                );
+            }
+            prev_ord = Some(reveal_start);
+
+            // Spoiler leak check: facet citations must not point past the horizon's upper bound.
+            for src in sources {
+                if let SourceRef::Passage { doc_id, block_id } = src
+                    && doc_id == doc.work_id()
+                    && let Some(blk) = doc.block_by_id(block_id)
+                    && blk.ord > reveal_end
+                {
+                    report.error(
+                        &f_scope,
+                        format!(
+                            "spoiler leak: facet revealed at '{reveal_at}' (max ord {reveal_end}) cites later block '{block_id}' (ord {})",
+                            blk.ord
+                        ),
+                    );
+                }
+            }
+        }
+    }
+}

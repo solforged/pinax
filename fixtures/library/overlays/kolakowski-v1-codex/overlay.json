@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "overlay_id": "kolakowski-v1-codex",
+  "kind": "codex",
+  "target_works": ["kolakowski-main-currents-v1", "marx-theses-on-feuerbach"],
+  "provenance": "generated",
+  "status": "reviewed",
+  "compiler": {
+    "pipeline_version": "0.1.0",
+    "models": ["fixture-seed"],
+    "refpacks": ["wikidata-subset"]
+  }
+}

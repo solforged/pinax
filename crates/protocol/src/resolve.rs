@@ -1,0 +1,730 @@
+use crate::interop::OkfPage;
+use crate::links::{InlineLink, ParsedLink, extract_links};
+use crate::model::{
+    Block, DualKeyAnchor, EdgeKind, HistoricalDate, HorizonFacet, LibraryState, Node, NodeId,
+    NodeKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressState {
+    pub doc_id: String,
+    pub block_id: String,
+    pub ord: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HighlightState {
+    pub id: String,
+    pub anchor: DualKeyAnchor,
+    pub note: Option<String>,
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrystallizedNote {
+    pub id: String,
+    pub anchor: DualKeyAnchor,
+    pub question: String,
+    pub answer: String,
+    pub model: Option<String>,
+    pub target_node: Option<NodeId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeOverrideState {
+    pub node_id: NodeId,
+    pub summary: String,
+    pub body: Option<String>,
+    pub status: ReviewStatus,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoldedEvents {
+    pub progress: BTreeMap<String, ProgressState>,
+    pub highlights: Vec<HighlightState>,
+    pub crystallized: Vec<CrystallizedNote>,
+    pub overrides: BTreeMap<NodeId, NodeOverrideState>,
+    pub promoted_wiki: BTreeMap<NodeId, String>,
+}
+
+/// Deterministic fold over append-only per-host `UserEvent` logs.
+pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
+    let mut indexed: Vec<(usize, &UserEvent)> = events.iter().enumerate().collect();
+    indexed.sort_by(|(ia, a), (ib, b)| {
+        a.ts()
+            .cmp(&b.ts())
+            .then_with(|| a.host().cmp(b.host()))
+            .then_with(|| ia.cmp(ib))
+    });
+
+    let mut state = FoldedEvents::default();
+    for (_, ev) in indexed {
+        match ev {
+            UserEvent::Progress {
+                doc_id,
+                block_id,
+                ord,
+                ..
+            } => {
+                state.progress.insert(
+                    doc_id.clone(),
+                    ProgressState {
+                        doc_id: doc_id.clone(),
+                        block_id: block_id.clone(),
+                        ord: *ord,
+                    },
+                );
+            }
+            UserEvent::Highlight {
+                id,
+                anchor,
+                note,
+                tags,
+                ..
+            } => {
+                state.highlights.push(HighlightState {
+                    id: id.clone(),
+                    anchor: anchor.clone(),
+                    note: note.clone(),
+                    tags: tags.clone(),
+                });
+            }
+            UserEvent::NodeOverride {
+                node_id,
+                summary,
+                body,
+                status,
+                ..
+            } => {
+                state.overrides.insert(
+                    node_id.clone(),
+                    NodeOverrideState {
+                        node_id: node_id.clone(),
+                        summary: summary.clone(),
+                        body: body.clone(),
+                        status: *status,
+                    },
+                );
+            }
+            UserEvent::Crystallize {
+                id,
+                anchor,
+                question,
+                answer,
+                model,
+                target_node,
+                ..
+            } => {
+                state.crystallized.push(CrystallizedNote {
+                    id: id.clone(),
+                    anchor: anchor.clone(),
+                    question: question.clone(),
+                    answer: answer.clone(),
+                    model: model.clone(),
+                    target_node: target_node.clone(),
+                });
+            }
+            UserEvent::PromoteWiki {
+                node_id, rel_path, ..
+            } => {
+                state
+                    .promoted_wiki
+                    .insert(node_id.clone(), rel_path.clone());
+            }
+            UserEvent::Bookmark { .. } | UserEvent::CaptureCard { .. } => {}
+        }
+    }
+    state
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HorizonCursor {
+    /// Reading-order position inside a specific work (gates spoilers past `ord`).
+    ReadingOrder { doc_id: String, ord: u32 },
+    /// Historical date cursor (gates era-scoped conceptual facets past `date`).
+    HistoricalEra(HistoricalDate),
+    /// Show full base entry without horizon gating.
+    Unrestricted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedCard {
+    pub node_id: NodeId,
+    pub kind: NodeKind,
+    pub label: String,
+    pub aliases: Vec<String>,
+    pub time_span: Option<TimeSpan>,
+    pub summary: String,
+    pub body: Option<String>,
+    pub provenance: Provenance,
+    pub status: ReviewStatus,
+    pub spoiler_gated: bool,
+    pub wiki_path: Option<String>,
+    pub links: Vec<ParsedLink>,
+    pub sources: Vec<SourceRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassageView {
+    pub work_id: String,
+    pub edition_id: String,
+    pub title: String,
+    pub target_block_id: String,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RailEvent {
+    pub node_id: NodeId,
+    pub label: String,
+    pub time_span: TimeSpan,
+    pub summary: String,
+    pub provenance: Provenance,
+    pub linked_from_blocks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RailPassage {
+    pub surface: String,
+    pub work_id: String,
+    pub locator: String,
+    pub excerpt: Option<String>,
+    pub source_node_id: NodeId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RailNote {
+    Wiki {
+        rel_path: String,
+        title: String,
+        description: String,
+        node_id: NodeId,
+    },
+    Highlight {
+        id: String,
+        block_id: String,
+        quote: String,
+        note: Option<String>,
+        tags: Vec<String>,
+    },
+    Crystallized {
+        id: String,
+        block_id: String,
+        question: String,
+        answer: String,
+        model: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RailView {
+    pub doc_id: String,
+    pub start_ord: u32,
+    pub end_ord: u32,
+    pub events: Vec<RailEvent>,
+    pub passages: Vec<RailPassage>,
+    pub notes: Vec<RailNote>,
+}
+
+/// Resolves hover cards for all spans covering byte `offset` in `(doc_id, block_id)`,
+/// ordered shortest span first, then highest provenance.
+pub fn resolve_hover(
+    library: &LibraryState,
+    doc_id: &str,
+    block_id: &str,
+    offset: usize,
+    horizon: &HorizonCursor,
+) -> Vec<ResolvedCard> {
+    let mut hits: Vec<(usize, Provenance, &NodeId)> = Vec::new();
+    for overlay in library.overlays.values() {
+        for span in &overlay.anchors {
+            if span.anchor.doc_id == doc_id
+                && span.anchor.block_id == block_id
+                && span.anchor.start <= offset
+                && offset < span.anchor.end
+            {
+                let width = span.anchor.end - span.anchor.start;
+                hits.push((width, span.provenance, &span.target));
+            }
+        }
+    }
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (_, _, target) in hits {
+        if seen.insert(target.clone())
+            && let Some(card) = resolve_node(library, target, horizon)
+        {
+            out.push(card);
+        }
+    }
+    out
+}
+
+/// Resolves one `NodeId` through the epistemic cascade (`curated` > `grounded` > `generated`)
+/// and active `HorizonCursor`.
+pub fn resolve_node(
+    library: &LibraryState,
+    node_id: &NodeId,
+    horizon: &HorizonCursor,
+) -> Option<ResolvedCard> {
+    let folded = fold_events(&library.events);
+
+    // Gather all overlay definitions of this node, highest trust first.
+    let mut candidates: Vec<(&Node, Option<&String>)> = Vec::new();
+    for overlay in library.overlays.values() {
+        for node in &overlay.nodes {
+            if &node.id == node_id {
+                let body = node
+                    .body_file
+                    .as_ref()
+                    .and_then(|path| overlay.bodies.get(path));
+                candidates.push((node, body));
+            }
+        }
+    }
+    candidates.sort_by(|(a, _), (b, _)| {
+        b.provenance
+            .cmp(&a.provenance)
+            .then_with(|| b.status.cmp(&a.status))
+    });
+
+    let primary = candidates.first().copied();
+    let wiki = find_matching_wiki(library, node_id, primary.map(|(n, _)| n));
+    let user_override = folded.overrides.get(node_id);
+
+    if primary.is_none() && wiki.is_none() && user_override.is_none() {
+        return None;
+    }
+
+    // Merge metadata across layers so curated wiki notes preserve dates/aliases from overlays.
+    let kind = primary.map(|(n, _)| n.kind).unwrap_or_else(|| {
+        wiki.map(|w| match w.doc_type.as_str() {
+            "concept" => NodeKind::Concept,
+            _ => NodeKind::Entity,
+        })
+        .unwrap_or(NodeKind::Entity)
+    });
+
+    let label = wiki
+        .map(|w| w.title.clone())
+        .or_else(|| primary.map(|(n, _)| n.label.clone()))
+        .unwrap_or_else(|| node_id.to_string());
+
+    let mut aliases = BTreeSet::new();
+    for (n, _) in &candidates {
+        for a in &n.aliases {
+            aliases.insert(a.clone());
+        }
+    }
+    if let Some(w) = wiki {
+        for a in &w.aliases {
+            aliases.insert(a.clone());
+        }
+    }
+
+    let time_span = candidates.iter().find_map(|(n, _)| n.time_span.clone());
+    let mut sources: Vec<SourceRef> = Vec::new();
+    for (n, _) in &candidates {
+        for s in &n.sources {
+            if !sources.contains(s) {
+                sources.push(s.clone());
+            }
+        }
+    }
+
+    let wiki_path = wiki
+        .map(|w| w.rel_path.clone())
+        .or_else(|| folded.promoted_wiki.get(node_id).cloned());
+
+    // Select active summary/body/provenance by epistemic cascade + horizon gating.
+    let mut spoiler_gated = false;
+    let (summary, body, provenance, status) = if let Some(ov) = user_override {
+        (
+            ov.summary.clone(),
+            ov.body.clone(),
+            Provenance::Curated,
+            ov.status,
+        )
+    } else if let Some(w) = wiki {
+        let sum = if !w.description.trim().is_empty() {
+            w.description.clone()
+        } else {
+            w.first_paragraph().unwrap_or_default()
+        };
+        let status = match w.status.as_str() {
+            "stable" => ReviewStatus::Stable,
+            "reviewed" => ReviewStatus::Reviewed,
+            _ => ReviewStatus::Draft,
+        };
+        (
+            sum,
+            if w.body.trim().is_empty() {
+                None
+            } else {
+                Some(w.body.clone())
+            },
+            Provenance::Curated,
+            status,
+        )
+    } else {
+        let (node, body_opt) = primary.unwrap();
+        match select_horizon_content(library, node, body_opt.map(String::as_str), horizon) {
+            HorizonSelection::Facet {
+                summary,
+                body,
+                sources: facet_sources,
+            } => {
+                for s in facet_sources {
+                    if !sources.contains(&s) {
+                        sources.push(s);
+                    }
+                }
+                (summary, body, node.provenance, node.status)
+            }
+            HorizonSelection::HiddenSpoiler => {
+                spoiler_gated = true;
+                (
+                    "Not yet introduced at this point in the text.".to_owned(),
+                    None,
+                    node.provenance,
+                    node.status,
+                )
+            }
+            HorizonSelection::Base => (
+                node.summary.clone(),
+                body_opt.cloned(),
+                node.provenance,
+                node.status,
+            ),
+        }
+    };
+
+    let mut links = Vec::new();
+    if let Ok(parsed) = extract_links(&summary) {
+        links.extend(parsed);
+    }
+    if let Some(ref b) = body
+        && let Ok(parsed) = extract_links(b)
+    {
+        for link in parsed {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+    }
+
+    Some(ResolvedCard {
+        node_id: node_id.clone(),
+        kind,
+        label,
+        aliases: aliases.into_iter().collect(),
+        time_span,
+        summary,
+        body,
+        provenance,
+        status,
+        spoiler_gated,
+        wiki_path,
+        links,
+        sources,
+    })
+}
+
+enum HorizonSelection {
+    Base,
+    HiddenSpoiler,
+    Facet {
+        summary: String,
+        body: Option<String>,
+        sources: Vec<SourceRef>,
+    },
+}
+
+fn select_horizon_content(
+    library: &LibraryState,
+    node: &Node,
+    base_body: Option<&str>,
+    horizon: &HorizonCursor,
+) -> HorizonSelection {
+    match horizon {
+        HorizonCursor::Unrestricted => HorizonSelection::Base,
+        HorizonCursor::ReadingOrder { doc_id, ord } => {
+            let reading_facets: Vec<&HorizonFacet> = node
+                .horizons
+                .iter()
+                .filter(|f| matches!(f, HorizonFacet::ReadingOrder { .. }))
+                .collect();
+            if reading_facets.is_empty() {
+                return HorizonSelection::Base;
+            }
+            let Some(doc) = library.docs.get(doc_id) else {
+                return HorizonSelection::Base;
+            };
+            let mut best: Option<(u32, &HorizonFacet)> = None;
+            for facet in reading_facets {
+                if let HorizonFacet::ReadingOrder { reveal_at, .. } = facet
+                    && let Some(reveal_ord) = doc.ord_of_marker(reveal_at)
+                    && reveal_ord <= *ord
+                    && best.is_none_or(|(b_ord, _)| reveal_ord >= b_ord)
+                {
+                    best = Some((reveal_ord, facet));
+                }
+            }
+            match best {
+                Some((_, facet)) => HorizonSelection::Facet {
+                    summary: facet.summary().to_owned(),
+                    body: facet
+                        .body()
+                        .map(str::to_owned)
+                        .or_else(|| base_body.map(str::to_owned)),
+                    sources: facet.sources().to_vec(),
+                },
+                None => HorizonSelection::HiddenSpoiler,
+            }
+        }
+        HorizonCursor::HistoricalEra(cursor_date) => {
+            let era_facets: Vec<&HorizonFacet> = node
+                .horizons
+                .iter()
+                .filter(|f| matches!(f, HorizonFacet::HistoricalEra { .. }))
+                .collect();
+            if era_facets.is_empty() {
+                return HorizonSelection::Base;
+            }
+            let mut best: Option<(HistoricalDate, &HorizonFacet)> = None;
+            for facet in era_facets {
+                if let HorizonFacet::HistoricalEra { at, .. } = facet
+                    && at <= cursor_date
+                    && best.is_none_or(|(b_date, _)| *at >= b_date)
+                {
+                    best = Some((*at, facet));
+                }
+            }
+            match best {
+                Some((_, facet)) => HorizonSelection::Facet {
+                    summary: facet.summary().to_owned(),
+                    body: facet
+                        .body()
+                        .map(str::to_owned)
+                        .or_else(|| base_body.map(str::to_owned)),
+                    sources: facet.sources().to_vec(),
+                },
+                None => HorizonSelection::Base,
+            }
+        }
+    }
+}
+
+fn find_matching_wiki<'a>(
+    library: &'a LibraryState,
+    node_id: &NodeId,
+    node: Option<&Node>,
+) -> Option<&'a OkfPage> {
+    // 1. Explicit canonical ID match via OKF `x-pinax-id`.
+    if let Some(page) = library
+        .wiki_pages
+        .iter()
+        .find(|p| p.x_pinax_id.as_ref() == Some(node_id))
+    {
+        return Some(page);
+    }
+    // 2. Unambiguous case-insensitive label/alias match against OKF title/aliases.
+    let node = node?;
+    let mut keys: Vec<String> = Vec::with_capacity(1 + node.aliases.len());
+    keys.push(node.label.to_lowercase());
+    for a in &node.aliases {
+        keys.push(a.to_lowercase());
+    }
+    let matches: Vec<&OkfPage> = library
+        .wiki_pages
+        .iter()
+        .filter(|p| {
+            keys.iter().any(|k| {
+                p.title.to_lowercase() == *k || p.aliases.iter().any(|a| a.to_lowercase() == *k)
+            })
+        })
+        .collect();
+    if matches.len() == 1 {
+        Some(matches[0])
+    } else {
+        None
+    }
+}
+
+/// Resolves a canonical passage and `window` blocks before/after from any loaded work.
+pub fn resolve_passage(
+    library: &LibraryState,
+    work_id: &str,
+    locator: &str,
+    window: usize,
+) -> Option<PassageView> {
+    let doc = library.docs.get(work_id)?;
+    let target = doc.resolve_locator(locator)?;
+    let idx = doc.blocks.iter().position(|b| b.id == target.id)?;
+    let lo = idx.saturating_sub(window);
+    let hi = (idx + window + 1).min(doc.blocks.len());
+    Some(PassageView {
+        work_id: doc.manifest.work_id.clone(),
+        edition_id: doc.manifest.edition_id.clone(),
+        title: doc.manifest.title.clone(),
+        target_block_id: target.id.clone(),
+        blocks: doc.blocks[lo..hi].to_vec(),
+    })
+}
+
+/// Resolves the viewport-synced companion rail for visible blocks `[start_ord, end_ord]`.
+pub fn resolve_rail(
+    library: &LibraryState,
+    doc_id: &str,
+    start_ord: u32,
+    end_ord: u32,
+    horizon: &HorizonCursor,
+) -> Option<RailView> {
+    let doc = library.docs.get(doc_id)?;
+    let visible_blocks: BTreeSet<&str> = doc
+        .blocks
+        .iter()
+        .filter(|b| b.ord >= start_ord && b.ord <= end_ord)
+        .map(|b| b.id.as_str())
+        .collect();
+
+    // Map anchored NodeId -> list of visible block IDs where it appears.
+    let mut anchored_nodes: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
+    for overlay in library.overlays.values() {
+        for span in &overlay.anchors {
+            if span.anchor.doc_id == doc_id && visible_blocks.contains(span.anchor.block_id.as_str())
+            {
+                anchored_nodes
+                    .entry(span.target.clone())
+                    .or_default()
+                    .insert(span.anchor.block_id.clone());
+            }
+        }
+    }
+
+    // Collect directly anchored Event nodes + 1-hop related Event nodes.
+    let mut event_sources: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
+    for (nid, blocks) in &anchored_nodes {
+        event_sources
+            .entry(nid.clone())
+            .or_default()
+            .extend(blocks.iter().cloned());
+        for overlay in library.overlays.values() {
+            for edge in &overlay.edges {
+                let neighbor = if &edge.from == nid {
+                    Some(&edge.to)
+                } else if &edge.to == nid && matches!(edge.kind, EdgeKind::ContemporaryWith) {
+                    Some(&edge.from)
+                } else {
+                    None
+                };
+                if let Some(nb) = neighbor {
+                    event_sources
+                        .entry(nb.clone())
+                        .or_default()
+                        .extend(blocks.iter().cloned());
+                }
+            }
+        }
+    }
+
+    let mut events = Vec::new();
+    for (nid, blocks) in event_sources {
+        if let Some(card) = resolve_node(library, &nid, horizon)
+            && card.kind == NodeKind::Event
+            && let Some(ts) = card.time_span
+        {
+            events.push(RailEvent {
+                node_id: card.node_id,
+                label: card.label,
+                time_span: ts,
+                summary: card.summary,
+                provenance: card.provenance,
+                linked_from_blocks: blocks.into_iter().collect(),
+            });
+        }
+    }
+    events.sort_by(|a, b| {
+        a.time_span
+            .start
+            .cmp(&b.time_span.start)
+            .then_with(|| a.node_id.cmp(&b.node_id))
+    });
+
+    // Collect cross-work passage peeks from anchored nodes' inline links and cited works.
+    let mut passages = Vec::new();
+    let mut seen_passages = BTreeSet::new();
+    let mut notes = Vec::new();
+    let mut seen_wiki = BTreeSet::new();
+
+    for nid in anchored_nodes.keys() {
+        if let Some(card) = resolve_node(library, nid, horizon) {
+            for pl in &card.links {
+                if let InlineLink::Passage { work_id, locator } = &pl.link {
+                    let key = (work_id.clone(), locator.clone());
+                    if seen_passages.insert(key) {
+                        let excerpt = resolve_passage(library, work_id, locator, 0)
+                            .and_then(|pv| pv.blocks.into_iter().next().map(|b| b.text));
+                        passages.push(RailPassage {
+                            surface: pl.surface.clone(),
+                            work_id: work_id.clone(),
+                            locator: locator.clone(),
+                            excerpt,
+                            source_node_id: nid.clone(),
+                        });
+                    }
+                }
+            }
+            if let Some(ref rel_path) = card.wiki_path
+                && seen_wiki.insert(rel_path.clone())
+                && let Some(page) = library.wiki_pages.iter().find(|p| &p.rel_path == rel_path)
+            {
+                notes.push(RailNote::Wiki {
+                    rel_path: page.rel_path.clone(),
+                    title: page.title.clone(),
+                    description: page.description.clone(),
+                    node_id: nid.clone(),
+                });
+            }
+        }
+    }
+
+    // Add user highlights and crystallized Q&As inside the visible range.
+    let folded = fold_events(&library.events);
+    for hl in folded.highlights {
+        if hl.anchor.doc_id == doc_id && visible_blocks.contains(hl.anchor.block_id.as_str()) {
+            notes.push(RailNote::Highlight {
+                id: hl.id,
+                block_id: hl.anchor.block_id,
+                quote: hl.anchor.quote.exact,
+                note: hl.note,
+                tags: hl.tags,
+            });
+        }
+    }
+    for cr in folded.crystallized {
+        if cr.anchor.doc_id == doc_id && visible_blocks.contains(cr.anchor.block_id.as_str()) {
+            notes.push(RailNote::Crystallized {
+                id: cr.id,
+                block_id: cr.anchor.block_id,
+                question: cr.question,
+                answer: cr.answer,
+                model: cr.model,
+            });
+        }
+    }
+
+    Some(RailView {
+        doc_id: doc_id.to_owned(),
+        start_ord,
+        end_ord,
+        events,
+        passages,
+        notes,
+    })
+}

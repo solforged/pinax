@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "work_id": "brothers-karamazov",
+  "edition_id": "garnett-fixture",
+  "title": "The Brothers Karamazov (Study Fixture)",
+  "authors": ["Fyodor Dostoyevsky"],
+  "language": "en",
+  "source_format": "epub",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+  "canonical_cite_scheme": "book.chapter",
+  "outline": [
+    { "id": "bk01.ch01", "level": 1, "label": "I.1", "title": "Fyodor Pavlovich Karamazov", "start_ord": 0 },
+    { "id": "bk01.ch04", "level": 1, "label": "I.4", "title": "The Third Son, Alyosha", "start_ord": 2 },
+    { "id": "bk04.ch01", "level": 1, "label": "IV.1", "title": "Father Ferapont", "start_ord": 4 }
+  ]
+}

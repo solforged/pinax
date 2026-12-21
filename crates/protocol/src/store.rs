@@ -1,0 +1,370 @@
+use crate::interop::{
+    InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, parse_okf_page,
+    render_promoted_okf_page,
+};
+use crate::model::{
+    Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
+    SCHEMA_VERSION, SpanAnchor, UserEvent,
+};
+use chrono::{DateTime, Utc};
+use serde::de::DeserializeOwned;
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum StoreError {
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("JSON parse error in {path}: {source}")]
+    Json {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("JSONL parse error in {path}:{line}: {source}")]
+    Jsonl {
+        path: PathBuf,
+        line: usize,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("interop error: {0}")]
+    Interop(#[from] InteropError),
+    #[error("target file already exists: {0}")]
+    AlreadyExists(PathBuf),
+}
+
+/// Thin filesystem boundary over a Pinax library directory and optional OKF/Mneme wiki vault.
+#[derive(Clone, Debug)]
+pub struct LibraryStore {
+    library_root: PathBuf,
+    wiki_root: Option<PathBuf>,
+    host: String,
+}
+
+impl LibraryStore {
+    pub fn new(library_root: PathBuf, wiki_root: Option<PathBuf>, host: String) -> Self {
+        Self {
+            library_root,
+            wiki_root,
+            host,
+        }
+    }
+
+    pub fn library_root(&self) -> &Path {
+        &self.library_root
+    }
+
+    pub fn wiki_root(&self) -> Option<&Path> {
+        self.wiki_root.as_deref()
+    }
+
+    pub fn load(&self) -> Result<LibraryState, StoreError> {
+        let mut state = LibraryState::default();
+
+        // 1. Load canonical documents under docs/<dir>/
+        let docs_dir = self.library_root.join("docs");
+        if docs_dir.exists() {
+            for entry in sorted_dir_entries(&docs_dir)? {
+                if !entry.is_dir() {
+                    continue;
+                }
+                let doc = load_doc(&entry)?;
+                state.docs.insert(doc.manifest.work_id.clone(), doc);
+            }
+        }
+
+        // 2. Load overlays under overlays/<dir>/
+        let overlays_dir = self.library_root.join("overlays");
+        if overlays_dir.exists() {
+            for entry in sorted_dir_entries(&overlays_dir)? {
+                if !entry.is_dir() {
+                    continue;
+                }
+                let overlay = load_overlay(&entry)?;
+                state
+                    .overlays
+                    .insert(overlay.manifest.overlay_id.clone(), overlay);
+            }
+        }
+
+        // 3. Load append-only reading event logs under events/*.jsonl
+        let events_dir = self.library_root.join("events");
+        if events_dir.exists() {
+            for entry in sorted_dir_entries(&events_dir)? {
+                if entry.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+                    let evs: Vec<UserEvent> = read_jsonl(&entry)?;
+                    state.events.extend(evs);
+                }
+            }
+        }
+
+        // 4. Load optional curated OKF wiki pages from entities/ and concepts/
+        if let Some(ref wiki) = self.wiki_root {
+            state.wiki_pages = load_wiki_pages(wiki)?;
+        }
+
+        Ok(state)
+    }
+
+    /// Loads a single document bundle directory directly (useful for re-anchoring against an alternate edition).
+    pub fn load_doc_dir(dir: &Path) -> Result<CanonicalDoc, StoreError> {
+        load_doc(dir)
+    }
+
+    /// Appends one `UserEvent` to `events/<host>-YYYY-MM.jsonl`.
+    pub fn append_event(&self, event: &UserEvent) -> Result<PathBuf, StoreError> {
+        let dir = self.library_root.join("events");
+        fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        let filename = format!("{}-{}.jsonl", self.host, event.ts().format("%Y-%m"));
+        let path = dir.join(filename);
+        let mut line = serde_json::to_string(event).map_err(|source| StoreError::Json {
+            path: path.clone(),
+            source,
+        })?;
+        line.push('\n');
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|source| StoreError::Io {
+                path: path.clone(),
+                source,
+            })?;
+        file.write_all(line.as_bytes())
+            .map_err(|source| StoreError::Io {
+                path: path.clone(),
+                source,
+            })?;
+        Ok(path)
+    }
+
+    /// Explicitly promotes a node into `~/wiki/(entities|concepts)/<slug>.md` (never overwrites existing files).
+    pub fn promote_node_to_wiki(
+        &self,
+        node: &Node,
+        body_text: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<PathBuf, StoreError> {
+        let wiki = self.wiki_root.as_ref().ok_or_else(|| StoreError::Io {
+            path: PathBuf::from("<wiki>"),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "wiki root not configured"),
+        })?;
+        let (rel_path, content) = render_promoted_okf_page(node, body_text, now)?;
+        let full = wiki.join(&rel_path);
+        if full.exists() {
+            return Err(StoreError::AlreadyExists(full));
+        }
+        if let Some(parent) = full.parent() {
+            fs::create_dir_all(parent).map_err(|source| StoreError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        fs::write(&full, content).map_err(|source| StoreError::Io {
+            path: full.clone(),
+            source,
+        })?;
+        self.append_event(&UserEvent::PromoteWiki {
+            schema: SCHEMA_VERSION,
+            ts: now,
+            host: self.host.clone(),
+            node_id: node.id.clone(),
+            rel_path,
+        })?;
+        Ok(full)
+    }
+
+    /// Captures an opt-in study card directly into Mneme's `decks/<deck_id>.json`.
+    pub fn capture_mneme_card(
+        &self,
+        deck_id: &str,
+        deck_title: &str,
+        deck_source: Option<&str>,
+        card: MnemeCard,
+        now: DateTime<Utc>,
+    ) -> Result<PathBuf, StoreError> {
+        let wiki = self.wiki_root.as_ref().ok_or_else(|| StoreError::Io {
+            path: PathBuf::from("<wiki>"),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "wiki root not configured"),
+        })?;
+        let decks_dir = wiki.join("decks");
+        fs::create_dir_all(&decks_dir).map_err(|source| StoreError::Io {
+            path: decks_dir.clone(),
+            source,
+        })?;
+        let path = decks_dir.join(format!("{deck_id}.json"));
+        let mut deck = if path.exists() {
+            read_json::<MnemeDeck>(&path)?
+        } else {
+            MnemeDeck {
+                schema: SCHEMA_VERSION,
+                id: deck_id.to_owned(),
+                title: deck_title.to_owned(),
+                description: format!("Captured study cards for {deck_title}."),
+                source: deck_source.map(str::to_owned),
+                cards: Vec::new(),
+            }
+        };
+
+        let card_id = card.id.clone();
+        let locator = card.source.clone().unwrap_or_default();
+        capture_card_into_deck(&mut deck, card)?;
+
+        let mut json = serde_json::to_string_pretty(&deck).map_err(|source| StoreError::Json {
+            path: path.clone(),
+            source,
+        })?;
+        json.push('\n');
+        fs::write(&path, json).map_err(|source| StoreError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        self.append_event(&UserEvent::CaptureCard {
+            schema: SCHEMA_VERSION,
+            ts: now,
+            host: self.host.clone(),
+            deck_id: deck_id.to_owned(),
+            card_id,
+            source_locator: locator,
+        })?;
+        Ok(path)
+    }
+}
+
+fn load_doc(dir: &Path) -> Result<CanonicalDoc, StoreError> {
+    let manifest: DocManifest = read_json(&dir.join("doc.json"))?;
+    let blocks: Vec<Block> = read_jsonl(&dir.join("blocks.jsonl"))?;
+    Ok(CanonicalDoc { manifest, blocks })
+}
+
+fn load_overlay(dir: &Path) -> Result<OverlayBundle, StoreError> {
+    let manifest: OverlayManifest = read_json(&dir.join("overlay.json"))?;
+    let nodes: Vec<Node> = read_jsonl_optional(&dir.join("nodes.jsonl"))?;
+    let edges: Vec<Edge> = read_jsonl_optional(&dir.join("edges.jsonl"))?;
+    let anchors: Vec<SpanAnchor> = read_jsonl_optional(&dir.join("anchors.jsonl"))?;
+
+    let mut bodies = BTreeMap::new();
+    let bodies_dir = dir.join("bodies");
+    if bodies_dir.exists() {
+        for path in sorted_dir_entries(&bodies_dir)? {
+            if path.is_file() {
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let rel = format!("bodies/{name}");
+                let text = fs::read_to_string(&path).map_err(|source| StoreError::Io {
+                    path: path.clone(),
+                    source,
+                })?;
+                bodies.insert(rel, text);
+            }
+        }
+    }
+
+    Ok(OverlayBundle {
+        manifest,
+        nodes,
+        edges,
+        anchors,
+        bodies,
+    })
+}
+
+fn load_wiki_pages(wiki_root: &Path) -> Result<Vec<OkfPage>, StoreError> {
+    let mut pages = Vec::new();
+    for bucket in ["entities", "concepts"] {
+        let dir = wiki_root.join(bucket);
+        if !dir.exists() {
+            continue;
+        }
+        for path in sorted_dir_entries(&dir)? {
+            if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                continue;
+            }
+            let file_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if file_name == "index.md" || file_name == "log.md" {
+                continue;
+            }
+            let raw = fs::read_to_string(&path).map_err(|source| StoreError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let rel = format!("{bucket}/{file_name}");
+            if let Some(page) = parse_okf_page(&rel, &raw)? {
+                pages.push(page);
+            }
+        }
+    }
+    Ok(pages)
+}
+
+fn sorted_dir_entries(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    let mut paths = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|source| StoreError::Io {
+        path: dir.to_path_buf(),
+        source,
+    })? {
+        let entry = entry.map_err(|source| StoreError::Io {
+            path: dir.to_path_buf(),
+            source,
+        })?;
+        paths.push(entry.path());
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, StoreError> {
+    let raw = fs::read_to_string(path).map_err(|source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    serde_json::from_str(&raw).map_err(|source| StoreError::Json {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn read_jsonl_optional<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, StoreError> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    read_jsonl(path)
+}
+
+fn read_jsonl<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, StoreError> {
+    let raw = fs::read_to_string(path).map_err(|source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut out = Vec::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let item = serde_json::from_str(trimmed).map_err(|source| StoreError::Jsonl {
+            path: path.to_path_buf(),
+            line: idx + 1,
+            source,
+        })?;
+        out.push(item);
+    }
+    Ok(out)
+}

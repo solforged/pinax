@@ -1,0 +1,344 @@
+use chrono::Utc;
+use clap::{Parser, Subcommand, ValueEnum};
+use pinax_protocol::{
+    HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
+    reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
+};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(
+    name = "pinax",
+    about = "Standoff annotation, reference-web, and selective-study protocol CLI"
+)]
+struct Cli {
+    /// Path to the Pinax library root directory (containing docs/, overlays/, events/).
+    #[arg(long, global = true, default_value = ".")]
+    library: PathBuf,
+
+    /// Optional path to an OKF v0.3 + Mneme wiki vault (e.g. ~/wiki).
+    #[arg(long, global = true)]
+    wiki: Option<PathBuf>,
+
+    /// Host identifier recorded on appended event log lines.
+    #[arg(long, global = true, default_value = "local")]
+    host: String,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliCardKind {
+    Concept,
+    Code,
+    Cloze,
+    Review,
+}
+
+impl From<CliCardKind> for MnemeCardKind {
+    fn from(value: CliCardKind) -> Self {
+        match value {
+            CliCardKind::Concept => Self::Concept,
+            CliCardKind::Code => Self::Code,
+            CliCardKind::Cloze => Self::Cloze,
+            CliCardKind::Review => Self::Review,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Validate all loaded documents, overlays, anchors, protocol links, and spoiler horizons.
+    Validate {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve hover card(s) at a byte offset within a document block.
+    Hover {
+        #[arg(long)]
+        doc: String,
+        #[arg(long)]
+        block: String,
+        #[arg(long)]
+        offset: usize,
+        #[arg(long)]
+        horizon_ord: Option<u32>,
+        #[arg(long)]
+        horizon_era: Option<HistoricalDate>,
+    },
+    /// Resolve a canonical NodeId directly through the epistemic cascade.
+    Node {
+        node_id: NodeId,
+        #[arg(long)]
+        doc: Option<String>,
+        #[arg(long)]
+        horizon_ord: Option<u32>,
+        #[arg(long)]
+        horizon_era: Option<HistoricalDate>,
+    },
+    /// Resolve the viewport-synced companion rail for a range of block ordinals.
+    Rail {
+        #[arg(long)]
+        doc: String,
+        #[arg(long)]
+        start: u32,
+        #[arg(long)]
+        end: u32,
+        #[arg(long)]
+        horizon_ord: Option<u32>,
+        #[arg(long)]
+        horizon_era: Option<HistoricalDate>,
+    },
+    /// Transclude a canonical passage (by block_id, cite, or section_id) with context window.
+    Passage {
+        #[arg(long)]
+        work: String,
+        #[arg(long)]
+        locator: String,
+        #[arg(long, default_value_t = 0)]
+        window: usize,
+    },
+    /// Re-anchor an overlay against an alternate edition directory.
+    Reanchor {
+        #[arg(long)]
+        overlay: String,
+        #[arg(long)]
+        target_doc: PathBuf,
+    },
+    /// Promote a node into an OKF v0.3 status: draft page inside --wiki.
+    PromoteWiki {
+        #[arg(long)]
+        node: NodeId,
+    },
+    /// Capture an opt-in study card directly into a Mneme v1 deck inside --wiki.
+    CaptureCard {
+        #[arg(long)]
+        deck: String,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        card_id: String,
+        #[arg(long, value_enum, default_value_t = CliCardKind::Concept)]
+        kind: CliCardKind,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long)]
+        answer: String,
+        #[arg(long, default_value = "")]
+        tags: String,
+    },
+}
+
+fn build_horizon(
+    doc: Option<&str>,
+    ord: Option<u32>,
+    era: Option<HistoricalDate>,
+) -> HorizonCursor {
+    if let (Some(d), Some(o)) = (doc, ord) {
+        HorizonCursor::ReadingOrder {
+            doc_id: d.to_owned(),
+            ord: o,
+        }
+    } else if let Some(date) = era {
+        HorizonCursor::HistoricalEra(date)
+    } else {
+        HorizonCursor::Unrestricted
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    let store = LibraryStore::new(cli.library, cli.wiki, cli.host);
+    let library = match store.load() {
+        Ok(lib) => lib,
+        Err(err) => {
+            eprintln!("pinax: failed to load library: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match cli.command {
+        Commands::Validate { json } => {
+            let report = validate_library(&library);
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            } else if report.issues.is_empty() {
+                println!(
+                    "pinax validate: OK ({} docs, {} overlays, {} wiki pages)",
+                    library.docs.len(),
+                    library.overlays.len(),
+                    library.wiki_pages.len()
+                );
+            } else {
+                for issue in &report.issues {
+                    println!("[{:?}] {}: {}", issue.severity, issue.scope, issue.message);
+                }
+                println!(
+                    "pinax validate: {} error(s), {} warning(s)",
+                    report.errors(),
+                    report.warnings()
+                );
+            }
+            if report.is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Commands::Hover {
+            doc,
+            block,
+            offset,
+            horizon_ord,
+            horizon_era,
+        } => {
+            let horizon = build_horizon(Some(&doc), horizon_ord, horizon_era);
+            let cards = resolve_hover(&library, &doc, &block, offset, &horizon);
+            println!("{}", serde_json::to_string_pretty(&cards).unwrap());
+            ExitCode::SUCCESS
+        }
+        Commands::Node {
+            node_id,
+            doc,
+            horizon_ord,
+            horizon_era,
+        } => {
+            let horizon = build_horizon(doc.as_deref(), horizon_ord, horizon_era);
+            match resolve_node(&library, &node_id, &horizon) {
+                Some(card) => {
+                    println!("{}", serde_json::to_string_pretty(&card).unwrap());
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("pinax: node '{node_id}' not found");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Rail {
+            doc,
+            start,
+            end,
+            horizon_ord,
+            horizon_era,
+        } => {
+            let horizon = build_horizon(Some(&doc), horizon_ord, horizon_era);
+            match resolve_rail(&library, &doc, start, end, &horizon) {
+                Some(rail) => {
+                    println!("{}", serde_json::to_string_pretty(&rail).unwrap());
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("pinax: doc '{doc}' not found");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::Passage {
+            work,
+            locator,
+            window,
+        } => match resolve_passage(&library, &work, &locator, window) {
+            Some(pv) => {
+                println!("{}", serde_json::to_string_pretty(&pv).unwrap());
+                ExitCode::SUCCESS
+            }
+            None => {
+                eprintln!("pinax: passage '{work}#{locator}' not found");
+                ExitCode::FAILURE
+            }
+        },
+        Commands::Reanchor {
+            overlay,
+            target_doc,
+        } => {
+            let Some(ov) = library.overlays.get(&overlay) else {
+                eprintln!("pinax: overlay '{overlay}' not found");
+                return ExitCode::FAILURE;
+            };
+            let target = match LibraryStore::load_doc_dir(&target_doc) {
+                Ok(doc) => doc,
+                Err(err) => {
+                    eprintln!("pinax: failed to load target doc: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let report = reanchor_overlay(ov, &target);
+            println!("{}", serde_json::to_string_pretty(&report).unwrap());
+            if report.orphaned == 0 {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Commands::PromoteWiki { node } => {
+            let found = library
+                .overlays
+                .values()
+                .find_map(|ov| {
+                    ov.nodes.iter().find(|n| n.id == node).map(|n| {
+                        let body = n.body_file.as_ref().and_then(|p| ov.bodies.get(p));
+                        (n, body)
+                    })
+                });
+            let Some((n, body)) = found else {
+                eprintln!("pinax: node '{node}' not found in any overlay");
+                return ExitCode::FAILURE;
+            };
+            match store.promote_node_to_wiki(n, body.map(String::as_str), Utc::now()) {
+                Ok(path) => {
+                    println!("promoted {node} -> {}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("pinax: promotion failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Commands::CaptureCard {
+            deck,
+            title,
+            card_id,
+            kind,
+            source,
+            prompt,
+            answer,
+            tags,
+        } => {
+            let parsed_tags: Vec<String> = tags
+                .split(',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect();
+            let card = MnemeCard {
+                id: card_id,
+                kind: kind.into(),
+                tags: parsed_tags,
+                source: Some(source),
+                prompt,
+                code: None,
+                code_lang: None,
+                answer,
+                notes: None,
+                created_at: Utc::now(),
+                suspended: false,
+            };
+            match store.capture_mneme_card(&deck, &title, None, card, Utc::now()) {
+                Ok(path) => {
+                    println!("captured card -> {}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("pinax: card capture failed: {err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
+}
