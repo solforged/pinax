@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
     HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
-    Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef, UserEvent, reanchor_overlay,
-    resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
+    OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef, UserEvent,
+    reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
 };
 use std::path::PathBuf;
 
@@ -202,6 +202,125 @@ fn dostoyevsky_reading_order_horizons_prevent_spoilers_and_advance_with_cursor()
     };
     let alyosha_bk4 = resolve_node(&library, &alyosha_id, &at_bk4).unwrap();
     assert!(alyosha_bk4.summary.contains("Sent into the world"));
+}
+
+#[test]
+fn reading_gate_holds_for_wiki_pages_and_more_trusted_overlays() {
+    let mut library = load_fixture_store().load().unwrap();
+    let zosima_id: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
+    let reading_at = |ord| HorizonCursor::ReadingOrder {
+        doc_id: "brothers-karamazov".into(),
+        ord,
+    };
+
+    // A promoted wiki page and a more trusted overlay, neither with reveal points of its own.
+    library.wiki_pages.push(OkfPage {
+        rel_path: "entities/elder-zosima.md".into(),
+        doc_type: "entity".into(),
+        status: "draft".into(),
+        title: "Elder Zosima".into(),
+        description: "SPOILER wiki description".into(),
+        aliases: vec!["SPOILER alias".into()],
+        x_pinax_id: Some(zosima_id.clone()),
+        body: "SPOILER wiki body".into(),
+    });
+    let mut grounded = library.overlays["bk-characters-codex"].clone();
+    grounded.nodes.retain(|n| n.id == zosima_id);
+    grounded.nodes[0].provenance = Provenance::Grounded;
+    grounded.nodes[0].horizons.clear();
+    grounded.nodes[0].summary = "SPOILER grounded summary".into();
+    grounded.anchors.clear();
+    library.overlays.insert("grounded-ref".into(), grounded);
+
+    // Not introduced: nothing but the label.
+    let hidden = resolve_node(&library, &zosima_id, &reading_at(1)).unwrap();
+    assert!(hidden.spoiler_gated);
+    assert!(hidden.aliases.is_empty() && hidden.sources.is_empty() && hidden.links.is_empty());
+    assert_eq!(hidden.wiki_path, None);
+
+    // Introduced: the facet speaks, and the page is linked but not quoted, in card or rail.
+    let revealed = resolve_node(&library, &zosima_id, &reading_at(3)).unwrap();
+    assert!(revealed.summary.contains("Spiritual elder"));
+    assert_eq!(revealed.body, None);
+    assert_eq!(revealed.provenance, Provenance::Generated);
+    assert_eq!(
+        revealed.wiki_path.as_deref(),
+        Some("entities/elder-zosima.md")
+    );
+    let quotes_page = |horizon| {
+        resolve_rail(&library, "brothers-karamazov", 0, 5, &horizon)
+            .unwrap()
+            .notes
+            .iter()
+            .any(|n| matches!(n, RailNote::Wiki { .. }))
+    };
+    assert!(!quotes_page(reading_at(3)));
+
+    // Unrestricted: the curated page wins again.
+    let open = resolve_node(&library, &zosima_id, &HorizonCursor::Unrestricted).unwrap();
+    assert_eq!(open.summary, "SPOILER wiki description");
+    assert!(quotes_page(HorizonCursor::Unrestricted));
+}
+
+#[test]
+fn reading_facets_gate_only_the_work_they_name() {
+    let mut library = load_fixture_store().load().unwrap();
+    let belinsky_id: NodeId = "wd:Q46863".parse().unwrap();
+    for overlay in library.overlays.values_mut() {
+        for node in overlay.nodes.iter_mut().filter(|n| n.id == belinsky_id) {
+            node.horizons.push(HorizonFacet::ReadingOrder {
+                work_id: "kolakowski-main-currents-v1".into(),
+                reveal_at: "ch06.p002".into(),
+                summary: "Facet for Main Currents".into(),
+                body: None,
+                sources: vec![],
+            });
+        }
+    }
+    assert!(validate_library(&library).is_ok());
+    let reading = |doc: &str, ord| HorizonCursor::ReadingOrder {
+        doc_id: doc.into(),
+        ord,
+    };
+
+    // A shared node is gated in the work its facet names and open in any other.
+    let own = |ord| {
+        resolve_node(
+            &library,
+            &belinsky_id,
+            &reading("kolakowski-main-currents-v1", ord),
+        )
+        .unwrap()
+    };
+    assert!(own(1).spoiler_gated);
+    assert_eq!(own(2).summary, "Facet for Main Currents");
+    let elsewhere =
+        resolve_node(&library, &belinsky_id, &reading("brothers-karamazov", 0)).unwrap();
+    assert!(!elsewhere.spoiler_gated);
+    assert_ne!(elsewhere.summary, "Facet for Main Currents");
+
+    // A character scoped to another work stays hidden: the reader's place in it is unknown.
+    let zosima_id: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
+    let foreign = resolve_node(
+        &library,
+        &zosima_id,
+        &reading("kolakowski-main-currents-v1", 2),
+    )
+    .unwrap();
+    assert!(foreign.spoiler_gated);
+
+    // The validator rejects a scoped node whose facet names some other work.
+    let bk = library.overlays.get_mut("bk-characters-codex").unwrap();
+    let zosima = bk.nodes.iter_mut().find(|n| n.id == zosima_id).unwrap();
+    if let HorizonFacet::ReadingOrder { work_id, .. } = &mut zosima.horizons[0] {
+        *work_id = "kolakowski-main-currents-v1".into();
+    }
+    assert!(
+        validate_library(&library)
+            .issues
+            .iter()
+            .any(|i| i.message.contains("scoped to 'brothers-karamazov'"))
+    );
 }
 
 #[test]

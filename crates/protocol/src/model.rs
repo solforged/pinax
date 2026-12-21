@@ -481,12 +481,13 @@ pub enum SourceRef {
     },
 }
 
-/// Tagged horizon facet: reading-order spoilers always carry `reveal_at`,
-/// historical-era facets always carry a valid `HistoricalDate`.
+/// Tagged horizon facet: reading-order spoilers always carry the work they gate and a `reveal_at`
+/// marker inside it, historical-era facets always carry a valid `HistoricalDate`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "axis", rename_all = "snake_case")]
 pub enum HorizonFacet {
     ReadingOrder {
+        work_id: String,
         reveal_at: String,
         summary: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
