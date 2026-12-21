@@ -845,6 +845,8 @@ pub struct SearchResults {
     pub query: String,
     pub nodes: Vec<ResolvedCard>,
     pub blocks: Vec<SearchHitBlock>,
+    /// Matching blocks past the reading cursor, counted but never quoted.
+    pub later_blocks: usize,
 }
 
 /// Converts a valid UTF-8 byte index into its UTF-16 code-unit offset for JS/DOM slicing.
@@ -1151,7 +1153,8 @@ fn node_kind_rank(kind: NodeKind) -> u8 {
     }
 }
 
-/// Full-work case-insensitive search across codex nodes/aliases and canonical blocks.
+/// Case-insensitive search across codex nodes/aliases and canonical blocks. At a reading cursor,
+/// matches further on are only counted.
 pub fn search_work(
     library: &LibraryState,
     work_id: &str,
@@ -1166,6 +1169,7 @@ pub fn search_work(
             query: String::new(),
             nodes: Vec::new(),
             blocks: Vec::new(),
+            later_blocks: 0,
         });
     }
 
@@ -1188,32 +1192,42 @@ pub fn search_work(
         .map(|o| (o.id.as_str(), o.title.as_str()))
         .collect();
 
+    let last_visible = match horizon {
+        HorizonCursor::ReadingOrder { doc_id, ord } if doc_id == work_id => *ord,
+        _ => u32::MAX,
+    };
     let mut blocks = Vec::new();
+    let mut later_blocks = 0;
     for blk in &doc.blocks {
-        let lower = blk.text.to_lowercase();
-        if let Some(pos) = lower.find(&needle) {
-            let snippet = build_snippet(&blk.text, pos, needle.len());
-            blocks.push(SearchHitBlock {
-                block_id: blk.id.clone(),
-                section_id: blk.section_id.clone(),
-                section_title: section_titles
-                    .get(blk.section_id.as_str())
-                    .copied()
-                    .unwrap_or(&blk.section_id)
-                    .to_owned(),
-                ord: blk.ord,
-                snippet,
-            });
-            if blocks.len() >= limit {
-                break;
-            }
+        let is_later = blk.ord > last_visible;
+        if !is_later && blocks.len() >= limit {
+            continue;
         }
+        let Some(pos) = blk.text.to_lowercase().find(&needle) else {
+            continue;
+        };
+        if is_later {
+            later_blocks += 1;
+            continue;
+        }
+        blocks.push(SearchHitBlock {
+            block_id: blk.id.clone(),
+            section_id: blk.section_id.clone(),
+            section_title: section_titles
+                .get(blk.section_id.as_str())
+                .copied()
+                .unwrap_or(&blk.section_id)
+                .to_owned(),
+            ord: blk.ord,
+            snippet: build_snippet(&blk.text, pos, needle.len()),
+        });
     }
 
     Some(SearchResults {
         query: query.trim().to_owned(),
         nodes,
         blocks,
+        later_blocks,
     })
 }
 

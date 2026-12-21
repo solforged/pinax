@@ -164,6 +164,10 @@ async function runSearch(query: string): Promise<void> {
   }
 }
 
+async function refreshSearch(): Promise<void> {
+  if (state.searchQuery.trim()) await runSearch(state.searchQuery);
+}
+
 async function syncRailAndCodex(): Promise<void> {
   if (!state.doc) return;
   const [start, end] = state.visibleRange;
@@ -396,7 +400,9 @@ async function openWork(
   workSelect.value = workId;
 
   const preserveHorizon = keepHorizon ?? (sameWork ? horizonSelect.value : undefined);
+  const before = state.horizon;
   populateHorizonOptions(doc, preserveHorizon);
+  const movedOn = "ord" in before && "ord" in state.horizon && state.horizon.ord > before.ord;
   renderToc(doc);
 
   const firstOrd = doc.blocks[0]?.ord ?? 0;
@@ -417,6 +423,8 @@ async function openWork(
     window.scrollTo({ top: 0 });
   }
   await syncRailAndCodex();
+  // Going back keeps the list, so opening a hit does not drop the ones after it.
+  if (!sameWork || movedOn) await refreshSearch();
 
   if (focusLocator) {
     window.setTimeout(() => focusBlock(focusLocator), 60);
@@ -463,6 +471,7 @@ horizonSelect.addEventListener("change", () => {
   tooltips.clearAll();
   applyHorizonValue(horizonSelect.value, state.doc);
   void syncRailAndCodex();
+  void refreshSearch();
 });
 
 reloadBtn.addEventListener("click", () => {

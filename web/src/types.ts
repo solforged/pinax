@@ -154,6 +154,7 @@ export interface SearchResults {
   query: string;
   nodes: ResolvedCard[];
   blocks: SearchHitBlock[];
+  later_blocks: number;
 }
 
 export interface TimeSpan {
