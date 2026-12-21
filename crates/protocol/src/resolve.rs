@@ -2,8 +2,8 @@ use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::model::{
     AnchorRole, Block, DocManifest, DualKeyAnchor, EdgeKind, HistoricalDate, HorizonFacet,
-    LibraryState, Node, NodeId, NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus,
-    SourceRef, TimeSpan, UserEvent,
+    InlineMarkKind, LibraryState, Node, NodeId, NodeKind, OutlineEntry, OverlayKind, Provenance,
+    ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -777,13 +777,42 @@ pub struct BlockSpanView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineMarkView {
+    pub kind: InlineMarkKind,
+    pub start_utf16: usize,
+    pub end_utf16: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocView {
     pub manifest: DocManifest,
     pub blocks: Vec<Block>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
+    pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
     pub has_reading_horizons: bool,
     pub era_dates: Vec<HistoricalDate>,
+    pub active_section: Option<String>,
+    pub active_section_title: Option<String>,
+    pub prev_section: Option<String>,
+    pub next_section: Option<String>,
+    pub total_blocks: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchHitBlock {
+    pub block_id: String,
+    pub section_id: String,
+    pub section_title: String,
+    pub ord: u32,
+    pub snippet: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchResults {
+    pub query: String,
+    pub nodes: Vec<ResolvedCard>,
+    pub blocks: Vec<SearchHitBlock>,
 }
 
 /// Converts a valid UTF-8 byte index into its UTF-16 code-unit offset for JS/DOM slicing.
@@ -838,15 +867,70 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
     }
 }
 
-/// Builds a reader-ready document bundle with UTF-16-aligned hover spans and highlights per block.
+/// Builds a full-document view (backwards-compatible wrapper returning all blocks).
 pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView> {
+    resolve_doc_view_section(library, work_id, None, false)
+}
+
+/// Builds a reader-ready document bundle, optionally paginated to one `section_id`.
+/// When `auto_paginate` is true and `section_id` is `None`, books with >200 blocks open on
+/// the user's saved progress section or the first substantive chapter.
+pub fn resolve_doc_view_section(
+    library: &LibraryState,
+    work_id: &str,
+    section_id: Option<&str>,
+    auto_paginate: bool,
+) -> Option<DocView> {
     let doc = library.docs.get(work_id)?;
     let folded = fold_events(&library.events);
+    let total_blocks = doc.blocks.len();
+
+    // Determine active section when paginated.
+    let chosen_section: Option<String> = if let Some(sec) = section_id {
+        if sec == "*" || sec.is_empty() {
+            None
+        } else {
+            Some(sec.to_owned())
+        }
+    } else if auto_paginate && total_blocks > 200 && !doc.manifest.outline.is_empty() {
+        let saved_sec = folded
+            .progress
+            .get(work_id)
+            .and_then(|p| doc.block_by_id(&p.block_id))
+            .map(|b| b.section_id.clone());
+        saved_sec.or_else(|| pick_initial_section(doc))
+    } else {
+        None
+    };
+
+    let (blocks, active_section_title, prev_section, next_section) = match chosen_section {
+        Some(ref sec) => {
+            let filtered: Vec<Block> = doc
+                .blocks
+                .iter()
+                .filter(|b| &b.section_id == sec)
+                .cloned()
+                .collect();
+            let title = doc
+                .manifest
+                .outline
+                .iter()
+                .find(|o| &o.id == sec)
+                .map(|o| o.title.clone());
+            let (prev, next) = neighbor_content_sections(doc, sec);
+            (filtered, title, prev, next)
+        }
+        None => (doc.blocks.clone(), None, None, None),
+    };
+
+    let visible_block_ids: BTreeSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
 
     let mut spans_by_block: BTreeMap<String, Vec<BlockSpanView>> = BTreeMap::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if span.anchor.doc_id != work_id {
+            if span.anchor.doc_id != work_id
+                || !visible_block_ids.contains(span.anchor.block_id.as_str())
+            {
                 continue;
             }
             let Some(block) = doc.block_by_id(&span.anchor.block_id) else {
@@ -893,9 +977,30 @@ pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView
         });
     }
 
+    let mut inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>> = BTreeMap::new();
+    for block in &blocks {
+        if block.inline_marks.is_empty() {
+            continue;
+        }
+        let mapped: Vec<InlineMarkView> = block
+            .inline_marks
+            .iter()
+            .filter_map(|m| {
+                Some(InlineMarkView {
+                    kind: m.kind,
+                    start_utf16: utf8_byte_to_utf16(&block.text, m.start)?,
+                    end_utf16: utf8_byte_to_utf16(&block.text, m.end)?,
+                })
+            })
+            .collect();
+        if !mapped.is_empty() {
+            inline_marks_by_block.insert(block.id.clone(), mapped);
+        }
+    }
+
     let mut highlights_by_block: BTreeMap<String, Vec<HighlightState>> = BTreeMap::new();
     for hl in folded.highlights {
-        if hl.anchor.doc_id == work_id {
+        if hl.anchor.doc_id == work_id && visible_block_ids.contains(hl.anchor.block_id.as_str()) {
             highlights_by_block
                 .entry(hl.anchor.block_id.clone())
                 .or_default()
@@ -907,12 +1012,201 @@ pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView
 
     Some(DocView {
         manifest: doc.manifest.clone(),
-        blocks: doc.blocks.clone(),
+        blocks,
         spans_by_block,
+        inline_marks_by_block,
         highlights_by_block,
         has_reading_horizons,
         era_dates,
+        active_section: chosen_section,
+        active_section_title,
+        prev_section,
+        next_section,
+        total_blocks,
     })
+}
+
+fn is_substantive_section(doc: &crate::model::CanonicalDoc, section_id: &str) -> bool {
+    doc.blocks
+        .iter()
+        .filter(|b| b.section_id == section_id)
+        .take(2)
+        .count()
+        >= 2
+}
+
+fn pick_initial_section(doc: &crate::model::CanonicalDoc) -> Option<String> {
+    // Prefer first chapter-level substantive section (skipping short prefaces/part dividers).
+    if let Some(ch) = doc.manifest.outline.iter().find(|o| {
+        o.id.starts_with("chapter") && is_substantive_section(doc, &o.id)
+    }) {
+        return Some(ch.id.clone());
+    }
+    doc.manifest
+        .outline
+        .iter()
+        .find(|o| is_substantive_section(doc, &o.id))
+        .or_else(|| doc.manifest.outline.first())
+        .map(|o| o.id.clone())
+}
+
+fn neighbor_content_sections(
+    doc: &crate::model::CanonicalDoc,
+    current: &str,
+) -> (Option<String>, Option<String>) {
+    let outline = &doc.manifest.outline;
+    let Some(idx) = outline.iter().position(|o| o.id == current) else {
+        return (None, None);
+    };
+    let prev = outline[..idx]
+        .iter()
+        .rev()
+        .find(|o| is_substantive_section(doc, &o.id))
+        .or_else(|| idx.checked_sub(1).and_then(|i| outline.get(i)))
+        .map(|o| o.id.clone());
+    let next = outline[idx + 1..]
+        .iter()
+        .find(|o| is_substantive_section(doc, &o.id))
+        .or_else(|| outline.get(idx + 1))
+        .map(|o| o.id.clone());
+    (prev, next)
+}
+
+/// Returns all distinct codex nodes relevant to `work_id`, resolved through the epistemic cascade
+/// and active `HorizonCursor` (revealed entries first, sorted by kind then label).
+pub fn resolve_codex(
+    library: &LibraryState,
+    work_id: &str,
+    horizon: &HorizonCursor,
+) -> Vec<ResolvedCard> {
+    let mut target_ids: BTreeSet<NodeId> = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        let targets_work = overlay.manifest.target_works.iter().any(|w| w == work_id);
+        for span in &overlay.anchors {
+            if span.anchor.doc_id == work_id {
+                target_ids.insert(span.target.clone());
+            }
+        }
+        if targets_work {
+            for node in &overlay.nodes {
+                target_ids.insert(node.id.clone());
+            }
+        }
+    }
+
+    let mut cards: Vec<ResolvedCard> = target_ids
+        .iter()
+        .filter_map(|id| resolve_node(library, id, horizon))
+        .collect();
+
+    cards.sort_by(|a, b| {
+        a.spoiler_gated
+            .cmp(&b.spoiler_gated)
+            .then_with(|| node_kind_rank(a.kind).cmp(&node_kind_rank(b.kind)))
+            .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+    });
+    cards
+}
+
+fn node_kind_rank(kind: NodeKind) -> u8 {
+    match kind {
+        NodeKind::Entity => 0,
+        NodeKind::Concept => 1,
+        NodeKind::Event => 2,
+        NodeKind::Work => 3,
+        NodeKind::Passage => 4,
+    }
+}
+
+/// Full-work case-insensitive search across codex nodes/aliases and canonical blocks.
+pub fn search_work(
+    library: &LibraryState,
+    work_id: &str,
+    query: &str,
+    horizon: &HorizonCursor,
+    limit: usize,
+) -> Option<SearchResults> {
+    let doc = library.docs.get(work_id)?;
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Some(SearchResults {
+            query: String::new(),
+            nodes: Vec::new(),
+            blocks: Vec::new(),
+        });
+    }
+
+    let codex = resolve_codex(library, work_id, horizon);
+    let nodes: Vec<ResolvedCard> = codex
+        .into_iter()
+        .filter(|c| {
+            !c.spoiler_gated
+                && (c.label.to_lowercase().contains(&needle)
+                    || c.aliases.iter().any(|a| a.to_lowercase().contains(&needle))
+                    || c.summary.to_lowercase().contains(&needle))
+        })
+        .take(limit)
+        .collect();
+
+    let section_titles: BTreeMap<&str, &str> = doc
+        .manifest
+        .outline
+        .iter()
+        .map(|o| (o.id.as_str(), o.title.as_str()))
+        .collect();
+
+    let mut blocks = Vec::new();
+    for blk in &doc.blocks {
+        let lower = blk.text.to_lowercase();
+        if let Some(pos) = lower.find(&needle) {
+            let snippet = build_snippet(&blk.text, pos, needle.len());
+            blocks.push(SearchHitBlock {
+                block_id: blk.id.clone(),
+                section_id: blk.section_id.clone(),
+                section_title: section_titles
+                    .get(blk.section_id.as_str())
+                    .copied()
+                    .unwrap_or(&blk.section_id)
+                    .to_owned(),
+                ord: blk.ord,
+                snippet,
+            });
+            if blocks.len() >= limit {
+                break;
+            }
+        }
+    }
+
+    Some(SearchResults {
+        query: query.trim().to_owned(),
+        nodes,
+        blocks,
+    })
+}
+
+fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> String {
+    // Walk char boundaries safely even if lowercasing shifted byte length slightly.
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= 160 {
+        return text.to_owned();
+    }
+    let approx_char = text
+        .char_indices()
+        .take_while(|(b, _)| *b < approx_lower_byte)
+        .count();
+    let start = approx_char.saturating_sub(55);
+    let end = (approx_char + needle_len + 85).min(chars.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    for ch in &chars[start..end] {
+        out.push(*ch);
+    }
+    if end < chars.len() {
+        out.push('…');
+    }
+    out
 }
 
 fn collect_work_horizon_axes(library: &LibraryState, work_id: &str) -> (bool, Vec<HistoricalDate>) {

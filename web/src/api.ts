@@ -6,6 +6,7 @@ import type {
   PassageView,
   RailView,
   ResolvedCard,
+  SearchResults,
 } from "./types";
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -22,7 +23,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 function appendHorizon(params: URLSearchParams, docId: string | null, horizon: HorizonParam): void {
-  if (horizon.mode === "reading_order" && docId) {
+  if ((horizon.mode === "reading_order" || horizon.mode === "follow_chapter") && docId) {
     params.set("doc", docId);
     params.set("horizon_ord", String(horizon.ord));
   } else if (horizon.mode === "historical_era") {
@@ -35,8 +36,21 @@ export const api = {
     return fetchJson("/api/v1/library");
   },
 
-  getDoc(workId: string): Promise<DocView> {
-    return fetchJson(`/api/v1/docs/${encodeURIComponent(workId)}`);
+  getDoc(workId: string, section?: string): Promise<DocView> {
+    const qs = section ? `?section=${encodeURIComponent(section)}` : "";
+    return fetchJson(`/api/v1/docs/${encodeURIComponent(workId)}${qs}`);
+  },
+
+  getCodex(docId: string, horizon: HorizonParam): Promise<ResolvedCard[]> {
+    const params = new URLSearchParams({ doc: docId });
+    appendHorizon(params, docId, horizon);
+    return fetchJson(`/api/v1/codex?${params.toString()}`);
+  },
+
+  searchWork(docId: string, query: string, horizon: HorizonParam): Promise<SearchResults> {
+    const params = new URLSearchParams({ doc: docId, q: query, limit: "30" });
+    appendHorizon(params, docId, horizon);
+    return fetchJson(`/api/v1/search?${params.toString()}`);
   },
 
   getHover(

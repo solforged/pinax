@@ -112,13 +112,39 @@ export interface HighlightState {
   tags: string[];
 }
 
+export interface InlineMarkView {
+  kind: "italic" | "bold" | "small_caps" | "code" | "superscript";
+  start_utf16: number;
+  end_utf16: number;
+}
+
 export interface DocView {
   manifest: DocManifest;
   blocks: Block[];
   spans_by_block: Record<string, BlockSpanView[]>;
+  inline_marks_by_block: Record<string, InlineMarkView[]>;
   highlights_by_block: Record<string, HighlightState[]>;
   has_reading_horizons: boolean;
   era_dates: string[];
+  active_section: string | null;
+  active_section_title: string | null;
+  prev_section: string | null;
+  next_section: string | null;
+  total_blocks: number;
+}
+
+export interface SearchHitBlock {
+  block_id: string;
+  section_id: string;
+  section_title: string;
+  ord: number;
+  snippet: string;
+}
+
+export interface SearchResults {
+  query: string;
+  nodes: ResolvedCard[];
+  blocks: SearchHitBlock[];
 }
 
 export interface TimeSpan {
@@ -191,5 +217,6 @@ export interface RailView {
 
 export type HorizonParam =
   | { mode: "unrestricted" }
+  | { mode: "follow_chapter"; ord: number }
   | { mode: "reading_order"; ord: number }
   | { mode: "historical_era"; era: string };

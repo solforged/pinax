@@ -2,6 +2,7 @@ mod serve;
 
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
+use pinax_ingest::{EpubIngestOptions, ingest_epub_file, write_ingested};
 use pinax_protocol::{
     HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
     reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
@@ -52,6 +53,20 @@ impl From<CliCardKind> for MnemeCardKind {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Ingest an EPUB 2/3 file into the library's immutable canonical text store.
+    Ingest {
+        /// Path to the EPUB file to ingest.
+        epub_path: PathBuf,
+        /// Stable work identifier (e.g. crime-and-punishment, kolakowski-main-currents-v1).
+        #[arg(long)]
+        work_id: String,
+        /// Edition/translation identifier (e.g. se-garnett, norton-2005).
+        #[arg(long, default_value = "default-epub")]
+        edition_id: String,
+        /// Include boilerplate front/back matter (titlepage, imprint, colophon, uncopyright).
+        #[arg(long)]
+        include_boilerplate: bool,
+    },
     /// Serve the local/Tailscale HTTP+JSON protocol daemon and optional built Web PWA.
     Serve {
         /// Address and port to bind (e.g. 127.0.0.1:4324 or 0.0.0.0:4324 for Tailscale).
@@ -166,6 +181,42 @@ fn main() -> ExitCode {
     let host = cli.host.clone();
     let store = LibraryStore::new(cli.library, cli.wiki, cli.host);
 
+    if let Commands::Ingest {
+        epub_path,
+        work_id,
+        edition_id,
+        include_boilerplate,
+    } = cli.command
+    {
+        let opts = EpubIngestOptions {
+            work_id: work_id.clone(),
+            edition_id,
+            include_boilerplate,
+        };
+        return match ingest_epub_file(&epub_path, &opts)
+            .and_then(|res| write_ingested(store.library_root(), &res).map(|dir| (res, dir)))
+        {
+            Ok((res, dir)) => {
+                println!(
+                    "ingested '{}' -> {} ({} blocks, {} outline sections{})",
+                    res.doc.manifest.title,
+                    dir.display(),
+                    res.doc.blocks.len(),
+                    res.doc.manifest.outline.len(),
+                    match &res.notes_overlay {
+                        Some(ov) => format!(", {} auto-linked footnotes", ov.anchors.len()),
+                        None => String::new(),
+                    }
+                );
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("pinax ingest: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     if let Commands::Serve { bind, web_dir } = cli.command {
         let resolved_web_dir = web_dir.or_else(|| {
             let candidate = PathBuf::from("web/dist");
@@ -189,7 +240,7 @@ fn main() -> ExitCode {
     };
 
     match cli.command {
-        Commands::Serve { .. } => unreachable!(),
+        Commands::Ingest { .. } | Commands::Serve { .. } => unreachable!(),
         Commands::Validate { json } => {
             let report = validate_library(&library);
             if json {

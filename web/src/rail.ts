@@ -1,17 +1,128 @@
 import { escapeHtml, renderProtocolMarkdown } from "./markdown";
 import type { TooltipStack } from "./tooltips";
-import type { RailView } from "./types";
+import type { NodeKind, RailView, ResolvedCard, SearchResults } from "./types";
+
+export type RailTab = "context" | "codex" | "search";
 
 export interface RailCallbacks {
   tooltips: TooltipStack;
   onJumpToPassage: (workId: string, locator: string) => void;
+  onJumpToBlock: (sectionId: string, blockId: string) => void;
   onFocusBlock: (blockId: string) => void;
+  onTabChange: (tab: RailTab) => void;
+  onSearchQuery: (query: string) => void;
 }
 
-export function renderRail(container: HTMLElement, rail: RailView | null, cb: RailCallbacks): void {
+export interface RailRenderState {
+  activeTab: RailTab;
+  rail: RailView | null;
+  codex: ResolvedCard[];
+  codexFilter: "all" | NodeKind;
+  onCodexFilterChange: (filter: "all" | NodeKind) => void;
+  searchQuery: string;
+  searchResults: SearchResults | null;
+}
+
+export function renderRailPanel(
+  container: HTMLElement,
+  state: RailRenderState,
+  cb: RailCallbacks,
+): void {
+  const revealedCodex = state.codex.filter((c) => !c.spoiler_gated);
+  const lockedCount = state.codex.length - revealedCodex.length;
+
+  const tabsHtml = `
+    <div class="rail-tabs" role="tablist">
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "context" ? " is-active" : ""}" data-tab="context">Context</button>
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "codex" ? " is-active" : ""}" data-tab="codex">Codex <span class="rail-count">${revealedCodex.length}</span></button>
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "search" ? " is-active" : ""}" data-tab="search">Search</button>
+    </div>
+  `;
+
+  let bodyHtml = "";
+  if (state.activeTab === "context") {
+    bodyHtml = renderContextBody(state.rail);
+  } else if (state.activeTab === "codex") {
+    bodyHtml = renderCodexBody(revealedCodex, lockedCount, state.codexFilter);
+  } else {
+    bodyHtml = renderSearchBody(state.searchQuery, state.searchResults);
+  }
+
+  container.innerHTML = `${tabsHtml}<div class="rail-pane">${bodyHtml}</div>`;
+
+  container.querySelectorAll<HTMLButtonElement>(".rail-tab").forEach((btn) => {
+    btn.addEventListener("click", () => cb.onTabChange(btn.dataset.tab as RailTab));
+  });
+
+  container.querySelectorAll<HTMLButtonElement>(".codex-filter").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      state.onCodexFilterChange(btn.dataset.filter as "all" | NodeKind),
+    );
+  });
+
+  const searchInput = container.querySelector<HTMLInputElement>("#rail-search-input");
+  if (searchInput) {
+    searchInput.addEventListener("input", () => cb.onSearchQuery(searchInput.value));
+    if (state.activeTab === "search") {
+      searchInput.focus();
+      searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length);
+    }
+  }
+
+  container.querySelectorAll<HTMLElement>(".rail-trigger[data-node-id]").forEach((btn) => {
+    const nodeId = btn.dataset.nodeId!;
+    btn.addEventListener("mouseenter", () => cb.tooltips.scheduleOpenNode(nodeId, btn, 0));
+    btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void cb.tooltips.openNode(nodeId, btn, 0, true);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>(".proto-link[data-scheme]").forEach((btn) => {
+    const scheme = btn.dataset.scheme;
+    if (scheme === "node" && btn.dataset.nodeId) {
+      const nodeId = btn.dataset.nodeId;
+      btn.addEventListener("mouseenter", () => cb.tooltips.scheduleOpenNode(nodeId, btn, 0));
+      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void cb.tooltips.openNode(nodeId, btn, 0, true);
+      });
+    } else if (scheme === "passage" && btn.dataset.workId && btn.dataset.locator) {
+      const workId = btn.dataset.workId;
+      const locator = btn.dataset.locator;
+      btn.addEventListener("mouseenter", () =>
+        cb.tooltips.scheduleOpenPassage(workId, locator, btn, 0),
+      );
+      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void cb.tooltips.openPassage(workId, locator, btn, 0, true);
+      });
+    }
+  });
+
+  container.querySelectorAll<HTMLElement>(".rail-jump").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      cb.onJumpToPassage(btn.dataset.workId!, btn.dataset.locator!);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>(".rail-block-link").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.sectionId) {
+        cb.onJumpToBlock(btn.dataset.sectionId, btn.dataset.blockId!);
+      } else {
+        cb.onFocusBlock(btn.dataset.blockId!);
+      }
+    });
+  });
+}
+
+function renderContextBody(rail: RailView | null): string {
   if (!rail) {
-    container.innerHTML = `<p class="rail-empty">Select a work to inspect its contextual rail.</p>`;
-    return;
+    return `<p class="rail-empty">Select a work to inspect its contextual rail.</p>`;
   }
 
   const eventsHtml =
@@ -97,9 +208,9 @@ export function renderRail(container: HTMLElement, rail: RailView | null, cb: Ra
           })
           .join("");
 
-  container.innerHTML = `
+  return `
     <div class="rail-header">
-      <span class="rail-eyebrow">Companion Rail</span>
+      <span class="rail-eyebrow">Viewport Sync</span>
       <span class="rail-range">Blocks ${rail.start_ord}–${rail.end_ord}</span>
     </div>
     <section class="rail-section">
@@ -115,52 +226,108 @@ export function renderRail(container: HTMLElement, rail: RailView | null, cb: Ra
       ${notesHtml}
     </section>
   `;
+}
 
-  // Wire interactive codex triggers inside the rail (spawning Depth-0 tooltips).
-  container.querySelectorAll<HTMLElement>(".rail-trigger[data-node-id]").forEach((btn) => {
-    const nodeId = btn.dataset.nodeId!;
-    btn.addEventListener("mouseenter", () => cb.tooltips.scheduleOpenNode(nodeId, btn, 0));
-    btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      void cb.tooltips.openNode(nodeId, btn, 0, true);
-    });
-  });
+function renderCodexBody(
+  revealed: ResolvedCard[],
+  lockedCount: number,
+  filter: "all" | NodeKind,
+): string {
+  const filters: Array<{ key: "all" | NodeKind; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "entity", label: "People & Places" },
+    { key: "concept", label: "Concepts" },
+    { key: "event", label: "Events" },
+    { key: "passage", label: "Notes" },
+  ];
 
-  // Wire nested protocol links inside timeline summaries.
-  container.querySelectorAll<HTMLElement>(".proto-link[data-scheme]").forEach((btn) => {
-    const scheme = btn.dataset.scheme;
-    if (scheme === "node" && btn.dataset.nodeId) {
-      const nodeId = btn.dataset.nodeId;
-      btn.addEventListener("mouseenter", () => cb.tooltips.scheduleOpenNode(nodeId, btn, 0));
-      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cb.tooltips.openNode(nodeId, btn, 0, true);
-      });
-    } else if (scheme === "passage" && btn.dataset.workId && btn.dataset.locator) {
-      const workId = btn.dataset.workId;
-      const locator = btn.dataset.locator;
-      btn.addEventListener("mouseenter", () =>
-        cb.tooltips.scheduleOpenPassage(workId, locator, btn, 0),
-      );
-      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cb.tooltips.openPassage(workId, locator, btn, 0, true);
-      });
-    }
-  });
+  const filterBar = `<div class="codex-filters">${filters
+    .map(
+      (f) =>
+        `<button type="button" class="codex-filter${filter === f.key ? " is-active" : ""}" data-filter="${f.key}">${f.label}</button>`,
+    )
+    .join("")}</div>`;
 
-  container.querySelectorAll<HTMLElement>(".rail-jump").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      cb.onJumpToPassage(btn.dataset.workId!, btn.dataset.locator!);
-    });
-  });
+  const shown = filter === "all" ? revealed : revealed.filter((c) => c.kind === filter);
+  const cardsHtml =
+    shown.length === 0
+      ? `<p class="rail-empty">No entries revealed in this category at the current horizon.</p>`
+      : shown
+          .map(
+            (card) => `
+          <article class="rail-card codex-card">
+            <div class="rail-card-head">
+              <button type="button" class="rail-trigger rail-card-title" data-node-id="${escapeHtml(card.node_id)}">${escapeHtml(card.label)}</button>
+              <span class="tt-pill tt-prov-${card.provenance}">${escapeHtml(card.wiki_path ? "~/wiki" : card.provenance)}</span>
+            </div>
+            ${
+              card.aliases.length > 0
+                ? `<div class="codex-aliases">${escapeHtml(card.aliases.join(" · "))}</div>`
+                : ""
+            }
+            ${
+              card.time_span
+                ? `<div class="codex-time">${escapeHtml(card.time_span.display)}</div>`
+                : ""
+            }
+            <p class="rail-note-body">${renderProtocolMarkdown(card.summary)}</p>
+          </article>`,
+          )
+          .join("");
 
-  container.querySelectorAll<HTMLElement>(".rail-block-link").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      cb.onFocusBlock(btn.dataset.blockId!);
-    });
-  });
+  const lockedNotice =
+    lockedCount > 0
+      ? `<div class="codex-locked-banner">${lockedCount} later ${lockedCount === 1 ? "entry" : "entries"} spoiler-gated past current horizon</div>`
+      : "";
+
+  return `${filterBar}${lockedNotice}${cardsHtml}`;
+}
+
+function renderSearchBody(query: string, results: SearchResults | null): string {
+  const inputHtml = `
+    <div class="search-box">
+      <input id="rail-search-input" class="tt-input search-input" type="search" placeholder="Search text, characters, aliases…" value="${escapeHtml(query)}" />
+    </div>
+  `;
+
+  if (!query.trim()) {
+    return `${inputHtml}<p class="rail-empty">Type a character, patronymic, place, or phrase to search across all chapters and codex entries.</p>`;
+  }
+
+  if (!results) {
+    return `${inputHtml}<p class="rail-empty">Searching…</p>`;
+  }
+
+  const nodesHtml =
+    results.nodes.length > 0
+      ? `<section class="rail-section"><h3 class="rail-heading">Codex Matches <span class="rail-count">${results.nodes.length}</span></h3>${results.nodes
+          .map(
+            (n) => `
+          <article class="rail-card">
+            <div class="rail-card-head">
+              <button type="button" class="rail-trigger rail-card-title" data-node-id="${escapeHtml(n.node_id)}">${escapeHtml(n.label)}</button>
+              <span class="tt-pill tt-kind">${escapeHtml(n.kind)}</span>
+            </div>
+            ${n.aliases.length > 0 ? `<div class="codex-aliases">${escapeHtml(n.aliases.join(" · "))}</div>` : ""}
+          </article>`,
+          )
+          .join("")}</section>`
+      : "";
+
+  const blocksHtml =
+    results.blocks.length === 0
+      ? `<p class="rail-empty">No text matches for “${escapeHtml(query)}”.</p>`
+      : `<section class="rail-section"><h3 class="rail-heading">Passages <span class="rail-count">${results.blocks.length}</span></h3>${results.blocks
+          .map(
+            (b) => `
+          <article class="rail-card">
+            <div class="rail-card-head">
+              <button type="button" class="rail-block-link" data-section-id="${escapeHtml(b.section_id)}" data-block-id="${escapeHtml(b.block_id)}">${escapeHtml(b.section_title)} · ¶ ${escapeHtml(b.block_id)}</button>
+            </div>
+            <p class="rail-note-body">${escapeHtml(b.snippet)}</p>
+          </article>`,
+          )
+          .join("")}</section>`;
+
+  return `${inputHtml}${nodesHtml}${blocksHtml}`;
 }

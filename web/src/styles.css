@@ -124,15 +124,186 @@ body {
 
 .desk {
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.95fr);
-  max-width: 1360px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(310px, 0.95fr);
+  max-width: 1520px;
   margin: 0 auto;
   min-height: calc(100vh - 56px);
 }
 
-.reader-col {
-  padding: 2.2rem 2.6rem 5rem 2rem;
+.desk.has-toc {
+  grid-template-columns: 235px minmax(0, 1.55fr) minmax(310px, 0.95fr);
+}
+
+.toc-col {
+  display: none;
+  padding: 1.4rem 0.95rem 4rem 1.15rem;
   border-right: 1px solid var(--rule);
+  background: rgba(239, 232, 216, 0.24);
+}
+
+.desk.has-toc .toc-col {
+  display: block;
+}
+
+.toc-sticky {
+  position: sticky;
+  top: 4.3rem;
+  max-height: calc(100vh - 5.2rem);
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.toc-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--ui);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.6rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.toc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.toc-item.level-2 {
+  padding-left: 0.75rem;
+}
+
+.toc-item.level-3 {
+  padding-left: 1.4rem;
+}
+
+.toc-btn {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  padding: 0.28rem 0.45rem;
+  font-family: var(--serif);
+  font-size: 0.95rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.toc-btn:hover {
+  background: var(--paper-deep);
+  color: var(--ink);
+}
+
+.toc-item.is-active .toc-btn {
+  background: var(--rubric-soft);
+  color: var(--rubric);
+  font-weight: 700;
+}
+
+.reader-col {
+  padding: 1.6rem 2.4rem 5rem 1.8rem;
+  border-right: 1px solid var(--rule);
+}
+
+.chapter-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  max-width: 72ch;
+  margin: 0 0 1.4rem 4.8rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--ui);
+  font-size: 0.78rem;
+}
+
+.chapter-pager.pager-bottom {
+  margin-top: 2.8rem;
+  margin-bottom: 0;
+  border-bottom: none;
+  border-top: 1px solid var(--rule);
+  padding-top: 0.9rem;
+}
+
+.pager-label {
+  color: var(--ink-muted);
+  font-weight: 600;
+  text-align: center;
+}
+
+.pager-btn {
+  font-family: var(--ui);
+  font-size: 0.78rem;
+  color: var(--rubric);
+  background: var(--paper-elev);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+}
+
+.pager-btn:hover {
+  border-color: var(--rubric);
+  background: var(--rubric-soft);
+}
+
+.pager-spacer {
+  min-width: 5.5rem;
+}
+
+.book-section-sub {
+  margin-top: 0.45rem;
+  font-family: var(--ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--rubric);
+  letter-spacing: 0.03em;
+}
+
+.sc {
+  font-variant-caps: small-caps;
+  letter-spacing: 0.04em;
+}
+
+.user-hl {
+  background: rgba(217, 169, 64, 0.28);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.anchor-span.role-fn {
+  font-family: var(--ui);
+  font-size: 0.72em;
+  vertical-align: super;
+  padding: 0 3px;
+  margin-left: 1px;
+  border-radius: 3px;
+  background: var(--lapis-soft);
+  color: var(--lapis);
+  text-decoration: none;
+}
+
+.kind-blockquote .block-text {
+  padding-left: 1.1rem;
+  border-left: 2px solid var(--rule);
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
+.kind-footnote .block-text {
+  font-size: 1.02rem;
+  color: var(--ink-muted);
 }
 
 .book-header {
@@ -262,6 +433,95 @@ body {
   max-height: calc(100vh - 5.2rem);
   overflow-y: auto;
   padding-right: 0.25rem;
+}
+
+.rail-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.25rem;
+  margin-bottom: 0.95rem;
+  padding: 0.22rem;
+  background: var(--paper-deep);
+  border-radius: 6px;
+}
+
+.rail-tab {
+  font-family: var(--ui);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 0.35rem 0.4rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+}
+
+.rail-tab.is-active {
+  background: var(--paper-elev);
+  color: var(--rubric);
+  box-shadow: 0 1px 2px rgba(34, 30, 26, 0.1);
+}
+
+.codex-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-bottom: 0.75rem;
+}
+
+.codex-filter {
+  font-family: var(--ui);
+  font-size: 0.71rem;
+  background: var(--paper-elev);
+  color: var(--ink-muted);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  cursor: pointer;
+}
+
+.codex-filter.is-active {
+  background: var(--rubric);
+  border-color: var(--rubric);
+  color: var(--paper-elev);
+}
+
+.codex-aliases {
+  font-family: var(--ui);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  margin-top: 0.15rem;
+}
+
+.codex-time {
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--rubric);
+  margin-top: 0.18rem;
+}
+
+.codex-locked-banner {
+  font-family: var(--ui);
+  font-size: 0.74rem;
+  color: var(--rubric);
+  background: var(--rubric-soft);
+  border: 1px dashed rgba(155, 44, 34, 0.3);
+  border-radius: 5px;
+  padding: 0.45rem 0.65rem;
+  margin-bottom: 0.7rem;
+}
+
+.search-box {
+  margin-bottom: 0.85rem;
+}
+
+.search-input {
+  width: 100%;
 }
 
 .rail-header {
@@ -779,16 +1039,27 @@ body {
   color: var(--rubric);
 }
 
-@media (max-width: 900px) {
-  .desk {
+@media (max-width: 1050px) {
+  .desk,
+  .desk.has-toc {
     grid-template-columns: 1fr;
+  }
+  .desk.has-toc .toc-col {
+    border-right: none;
+    border-bottom: 1px solid var(--rule);
+    padding: 0.9rem 1rem;
+  }
+  .toc-sticky {
+    position: static;
+    max-height: 220px;
   }
   .reader-col {
     border-right: none;
     border-bottom: 1px solid var(--rule);
     padding: 1.5rem 1rem 2rem;
   }
-  .book-header {
+  .book-header,
+  .chapter-pager {
     margin-left: 0;
   }
   .doc-block {
