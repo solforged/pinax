@@ -10,4 +10,4 @@ aliases:
 
 # Georg Wilhelm Friedrich Hegel
 
-Personal study anchor linking Hegel's dialectic to [Feuerbach](node:wd:Q76422), [Marx](node:wd:Q9061), and Russian intellectual history via [Belinsky](node:wd:Q46863).
+Personal study anchor linking Hegel's dialectic to [Feuerbach](node:wd:Q76422), [Marx](node:wd:Q9061), and Russian intellectual history via [Belinsky](node:wd:Q192885).
