@@ -1,9 +1,10 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind,
-    NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef,
-    TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover,
-    resolve_node, resolve_passage, resolve_rail, search_work, validate_library,
+    DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore, MarkMove,
+    MnemeCard, MnemeCardKind, NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus,
+    SourceRef, TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay, resolve_doc_view,
+    resolve_hover, resolve_node, resolve_passage, resolve_rail, resolve_reading_position,
+    search_work, validate_library,
 };
 use std::path::PathBuf;
 
@@ -284,6 +285,90 @@ fn search_counts_matches_past_the_cursor_without_quoting_them() {
     // A full page is a limit on what is shown, not evidence of more further on.
     assert_eq!(search(&reading_at(5), 1), (vec![3], 0));
     assert_eq!(search(&reading_at(3), 1), (vec![3], 1));
+}
+
+const BK: &str = "brothers-karamazov";
+
+fn move_mark(library: &mut LibraryState, minute: u32, block_id: &str, mark: MarkMove) {
+    library.events.push(UserEvent::Progress {
+        schema: 1,
+        ts: DateTime::parse_from_rfc3339(&format!("2026-12-22T09:{minute:02}:00Z"))
+            .unwrap()
+            .with_timezone(&Utc),
+        host: "hyperion".into(),
+        doc_id: BK.into(),
+        block_id: block_id.into(),
+        ord: 0,
+        mark,
+    });
+}
+
+#[test]
+fn finishing_chapters_only_moves_the_mark_forward() {
+    let mut library = load_fixture_store().load().unwrap();
+    let read_to = |library: &LibraryState| {
+        let mark = resolve_reading_position(library, BK, None).unwrap().read_to?;
+        Some((mark.block_id, mark.section_id))
+    };
+    let at = |block: &str, section: Option<&str>| Some((block.into(), section.map(String::from)));
+    assert_eq!(read_to(&library), None);
+
+    move_mark(&mut library, 10, "bk01.ch04.p001", MarkMove::Advance);
+    // Another device's log can arrive later and still hold an earlier chapter.
+    move_mark(&mut library, 20, "bk01.ch01.p001", MarkMove::Advance);
+    assert_eq!(read_to(&library), at("bk01.ch04.p001", Some("bk01.ch04")));
+
+    move_mark(&mut library, 30, "bk01.ch01.h001", MarkMove::Set);
+    assert_eq!(read_to(&library), at("bk01.ch01.h001", None));
+
+    // Finished before the mark was moved back, but only logged now.
+    move_mark(&mut library, 25, "bk04.ch01.p001", MarkMove::Advance);
+    assert_eq!(read_to(&library), at("bk01.ch01.h001", None));
+
+    move_mark(&mut library, 40, "bk01.ch01.p001", MarkMove::Advance);
+    move_mark(&mut library, 50, "gone-from-this-edition", MarkMove::Set);
+    assert_eq!(read_to(&library), at("bk01.ch01.p001", Some("bk01.ch01")));
+}
+
+#[test]
+fn spoilers_show_through_the_open_chapter_only_when_it_is_next() {
+    let mut library = load_fixture_store().load().unwrap();
+    // Two blocks each: bk01.ch01 ends at ord 1, bk01.ch04 at 3, bk04.ch01 at 5.
+    let limit = |library: &LibraryState, open| {
+        resolve_reading_position(library, BK, open).unwrap().limit
+    };
+
+    assert_eq!(limit(&library, Some("bk01.ch01")), 1);
+    assert_eq!(limit(&library, Some("bk04.ch01")), 0);
+
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    assert_eq!(limit(&library, Some("bk01.ch04")), 3);
+    assert_eq!(limit(&library, Some("bk04.ch01")), 1);
+    assert_eq!(limit(&library, Some("bk01.ch01")), 1);
+    assert_eq!(limit(&library, None), 3);
+
+    move_mark(&mut library, 20, "bk04.ch01.p001", MarkMove::Advance);
+    assert_eq!(limit(&library, Some("bk01.ch01")), 5);
+}
+
+#[test]
+fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
+    let mut library = load_fixture_store().load().unwrap();
+    // Turn the fixture into: a preface, a one-block part divider, then the first chapter.
+    let doc = library.docs.get_mut(BK).unwrap();
+    for (block, section) in doc.blocks.iter_mut().zip([
+        "preface", "preface", "part-1", "chapter-1", "chapter-1", "chapter-1",
+    ]) {
+        block.section_id = section.into();
+    }
+    let limit = |library: &LibraryState, open| {
+        resolve_reading_position(library, BK, Some(open)).unwrap().limit
+    };
+
+    assert_eq!(limit(&library, "chapter-1"), 5);
+    assert_eq!(limit(&library, "preface"), 2);
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    assert_eq!(limit(&library, "chapter-1"), 5);
 }
 
 #[test]

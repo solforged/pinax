@@ -8,6 +8,7 @@ import type {
   DocView,
   HorizonParam,
   LibraryOverview,
+  MarkMove,
   NodeKind,
   RailView,
   ResolvedCard,
@@ -26,6 +27,8 @@ interface AppState {
   searchQuery: string;
   searchResults: SearchResults | null;
   tocOpen: boolean;
+  /** Whether reaching the end of the open chapter moves the mark by itself. */
+  endFinishesChapter: boolean;
   cleanupReader: (() => void) | null;
 }
 
@@ -41,6 +44,7 @@ const state: AppState = {
   searchQuery: "",
   searchResults: null,
   tocOpen: true,
+  endFinishesChapter: true,
   cleanupReader: null,
 };
 
@@ -57,8 +61,12 @@ root.innerHTML = `
         <span class="ctrl-label">Work</span>
         <select id="work-select" class="ctrl-select"></select>
       </label>
-      <label class="ctrl-group" id="horizon-group">
-        <span class="ctrl-label">Horizon</span>
+      <label class="ctrl-group">
+        <span class="ctrl-label">Read to</span>
+        <select id="mark-select" class="ctrl-select" title="Moves on when you finish a chapter"></select>
+      </label>
+      <label class="ctrl-group">
+        <span class="ctrl-label">Show</span>
         <select id="horizon-select" class="ctrl-select"></select>
       </label>
       <button type="button" id="reload-btn" class="ctrl-btn" title="Reload library and ~/wiki from disk">Reload</button>
@@ -71,6 +79,7 @@ root.innerHTML = `
       <div class="rail-sticky" id="rail-col"></div>
     </aside>
   </main>
+  <div id="mark-notice" class="mark-notice" role="status" hidden></div>
   <div id="selection-bar" class="selection-bar" hidden></div>
   <div id="tooltip-layer" class="tooltip-layer"></div>
 `;
@@ -80,6 +89,8 @@ const tocToggle = document.querySelector<HTMLButtonElement>("#toc-toggle")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const statusSub = document.querySelector<HTMLElement>("#status-sub")!;
 const workSelect = document.querySelector<HTMLSelectElement>("#work-select")!;
+const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
+const markNotice = document.querySelector<HTMLElement>("#mark-notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
 const reloadBtn = document.querySelector<HTMLButtonElement>("#reload-btn")!;
 const readerCol = document.querySelector<HTMLElement>("#reader-col")!;
@@ -101,6 +112,7 @@ const tooltips = new TooltipStack(tooltipLayer, {
   },
 });
 
+let noticeTimer: number | undefined;
 let railDebounce: number | null = null;
 let searchDebounce: number | null = null;
 
@@ -249,32 +261,120 @@ function renderToc(doc: DocView): void {
   });
 }
 
-function sectionEndOrd(doc: DocView): number {
-  return doc.blocks.length > 0 ? doc.blocks[doc.blocks.length - 1]!.ord : 0;
+/** Shows how far the book has been read: the select, the contents list, and any chapter ahead. */
+function drawMark(doc: DocView): void {
+  const finished = doc.reading.read_to?.section_id ?? null;
+
+  // A part divider is a lone heading, so there is nothing in it to finish.
+  const chapters = doc.manifest.outline.filter(
+    (entry, i, outline) => (outline[i + 1]?.start_ord ?? doc.total_blocks) - entry.start_ord > 1,
+  );
+  markSelect.innerHTML = [
+    `<option value="">Not started</option>`,
+    ...chapters.map(
+      (entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.label)}</option>`,
+    ),
+  ].join("");
+  markSelect.value = finished ?? "";
+
+  tocCol.querySelector(".toc-mark")?.remove();
+  if (finished) {
+    tocCol
+      .querySelector(`[data-toc-section="${CSS.escape(finished)}"]`)
+      ?.closest(".toc-item")
+      ?.insertAdjacentHTML("afterend", `<li class="toc-mark">Read to here</li>`);
+  }
+
+  readerCol.querySelector(".ahead-note")?.remove();
+  const lastOrd = doc.blocks[doc.blocks.length - 1]?.ord ?? 0;
+  const isAhead = lastOrd > doc.reading.limit && horizonSelect.value === "read";
+  if (doc.active_section && isAhead && doc.prev_section) {
+    const explanation = finished
+      ? `You’ve read to ${escapeHtml(markSelect.selectedOptions[0]?.label ?? finished)}. Names explained after that stay hidden here.`
+      : "You haven’t marked any of this book as read, so names stay hidden here.";
+    readerCol.querySelector(".book-body")?.insertAdjacentHTML(
+      "beforebegin",
+      `<aside class="ahead-note">
+        <span>${explanation}</span>
+        <button type="button" class="ctrl-btn">I’ve read up to this chapter</button>
+      </aside>`,
+    );
+    const before = doc.prev_section;
+    readerCol
+      .querySelector(".ahead-note button")
+      ?.addEventListener("click", () => void moveMark("set", before));
+  }
+}
+
+function hideMarkNotice(): void {
+  window.clearTimeout(noticeTimer);
+  markNotice.hidden = true;
+}
+
+function showMarkNotice(message: string, undo?: () => void): void {
+  hideMarkNotice();
+  markNotice.innerHTML = `<span>${escapeHtml(message)}</span>${undo ? `<button type="button" class="ctrl-btn">Undo</button>` : ""}`;
+  markNotice.querySelector("button")?.addEventListener("click", () => {
+    hideMarkNotice();
+    undo?.();
+  });
+  markNotice.hidden = false;
+  noticeTimer = window.setTimeout(hideMarkNotice, 8000);
+}
+
+async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void> {
+  const asked = state.doc;
+  if (!asked) return;
+  const before = asked.reading;
+  let reading;
+  try {
+    reading = await api.moveMark({
+      doc_id: asked.manifest.work_id,
+      section_id: sectionId,
+      mark,
+      open_section: asked.active_section,
+    });
+  } catch (err) {
+    drawMark(asked);
+    const reason = err instanceof Error ? err.message : String(err);
+    showMarkNotice(`Could not save how far you’ve read: ${reason}`);
+    return;
+  }
+
+  // The reader may have opened something else while the mark was being saved.
+  const doc = state.doc;
+  if (
+    doc?.manifest.work_id !== asked.manifest.work_id ||
+    doc.active_section !== asked.active_section
+  ) {
+    return;
+  }
+  doc.reading = reading;
+  const movedBy = (reading.read_to?.ord ?? -1) - (before.read_to?.ord ?? -1);
+  if (movedBy !== 0) hideMarkNotice(); // Its Undo belongs to the previous move.
+  // Moved back while the end is on screen: don't undo that by finishing the chapter again.
+  if (movedBy < 0) state.endFinishesChapter = false;
+  drawMark(doc);
+
+  if (mark === "advance" && movedBy > 0) {
+    const previous = before.read_to?.section_id ?? null;
+    showMarkNotice(
+      `Read to ${markSelect.selectedOptions[0]?.label ?? "here"}`,
+      () => void moveMark("set", previous),
+    );
+  }
+  if (reading.limit !== before.limit) {
+    applyHorizonValue(horizonSelect.value, doc);
+    await syncRailAndCodex();
+    await refreshSearch();
+  }
 }
 
 function populateHorizonOptions(doc: DocView, keepSelection?: string): void {
-  const opts: Array<{ value: string; label: string }> = [];
-
-  if (doc.has_reading_horizons) {
-    opts.push({
-      value: "follow",
-      label: "Follow current chapter (spoiler-safe)",
-    });
-  }
-  opts.push({ value: "unrestricted", label: "Unrestricted" });
-
-  if (doc.has_reading_horizons) {
-    for (let i = 0; i < doc.manifest.outline.length; i++) {
-      const entry = doc.manifest.outline[i]!;
-      const next = doc.manifest.outline[i + 1];
-      const maxOrd = next ? Math.max(entry.start_ord, next.start_ord - 1) : Math.max(doc.total_blocks - 1, entry.start_ord);
-      opts.push({
-        value: `ord:${maxOrd}`,
-        label: `Pin at · ${entry.label}`,
-      });
-    }
-  }
+  const opts: Array<{ value: string; label: string }> = [
+    { value: "read", label: "Up to where I’ve read" },
+    { value: "unrestricted", label: "Everything" },
+  ];
 
   for (const era of doc.era_dates) {
     opts.push({ value: `era:${era}`, label: `Historical era · ${era}` });
@@ -284,19 +384,14 @@ function populateHorizonOptions(doc: DocView, keepSelection?: string): void {
     .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
     .join("");
 
-  if (keepSelection && opts.some((o) => o.value === keepSelection)) {
-    horizonSelect.value = keepSelection;
-  } else {
-    horizonSelect.value = doc.has_reading_horizons ? "follow" : "unrestricted";
-  }
+  horizonSelect.value =
+    keepSelection && opts.some((o) => o.value === keepSelection) ? keepSelection : "read";
   applyHorizonValue(horizonSelect.value, doc);
 }
 
-function applyHorizonValue(val: string, doc: DocView | null): void {
-  if (val === "follow" && doc) {
-    state.horizon = { mode: "follow_chapter", ord: sectionEndOrd(doc) };
-  } else if (val.startsWith("ord:")) {
-    state.horizon = { mode: "reading_order", ord: Number(val.slice(4)) };
+function applyHorizonValue(val: string, doc: DocView): void {
+  if (val === "read") {
+    state.horizon = { mode: "reading", ord: doc.reading.limit };
   } else if (val.startsWith("era:")) {
     state.horizon = { mode: "historical_era", era: val.slice(4) };
   } else {
@@ -385,7 +480,8 @@ async function openWork(
   workId: string,
   sectionId?: string,
   focusLocator?: string,
-  keepHorizon?: string,
+  // A followed link is a look at a passage, not a read-through, even if it lands on the last line.
+  endFinishesChapter = !focusLocator,
 ): Promise<void> {
   tooltips.clearAll();
   selectionBar.hidden = true;
@@ -395,13 +491,14 @@ async function openWork(
   }
 
   const sameWork = state.doc?.manifest.work_id === workId;
+  if (!sameWork) hideMarkNotice();
   const doc = await api.getDoc(workId, sectionId);
   state.doc = doc;
+  state.endFinishesChapter = endFinishesChapter;
   workSelect.value = workId;
 
-  const preserveHorizon = keepHorizon ?? (sameWork ? horizonSelect.value : undefined);
   const before = state.horizon;
-  populateHorizonOptions(doc, preserveHorizon);
+  populateHorizonOptions(doc, sameWork ? horizonSelect.value : undefined);
   const movedOn = "ord" in before && "ord" in state.horizon && state.horizon.ord > before.ord;
   renderToc(doc);
 
@@ -416,8 +513,13 @@ async function openWork(
       void openWork(doc.manifest.work_id, nextSec);
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
+    onSectionFinished: async (section, how) => {
+      if (how === "end_on_screen" && !state.endFinishesChapter) return;
+      await moveMark("advance", section);
+    },
     onSelectForAnnotation: (sel) => showSelectionBar(sel),
   });
+  drawMark(doc);
 
   if (!focusLocator) {
     window.scrollTo({ top: 0 });
@@ -437,7 +539,7 @@ async function refreshCurrentDoc(): Promise<void> {
     state.doc.manifest.work_id,
     state.doc.active_section ?? undefined,
     undefined,
-    horizonSelect.value,
+    state.endFinishesChapter,
   );
 }
 
@@ -467,9 +569,16 @@ workSelect.addEventListener("change", () => {
   void openWork(workSelect.value);
 });
 
+markSelect.addEventListener("change", () => {
+  tooltips.clearAll();
+  void moveMark("set", markSelect.value || null);
+});
+
 horizonSelect.addEventListener("change", () => {
+  if (!state.doc) return;
   tooltips.clearAll();
   applyHorizonValue(horizonSelect.value, state.doc);
+  drawMark(state.doc);
   void syncRailAndCodex();
   void refreshSearch();
 });

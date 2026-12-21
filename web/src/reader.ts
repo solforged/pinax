@@ -6,6 +6,7 @@ export interface ReaderCallbacks {
   tooltips: TooltipStack;
   onVisibleRangeChanged: (startOrd: number, endOrd: number) => void;
   onNavigateSection: (sectionId: string) => void;
+  onSectionFinished: (sectionId: string, how: "end_on_screen" | "next_button") => Promise<void>;
   onSelectForAnnotation: (selection: {
     docId: string;
     blockId: string;
@@ -14,6 +15,9 @@ export interface ReaderCallbacks {
     exact: string;
   }) => void;
 }
+
+/** How long a chapter's last block stays on screen before the chapter counts as finished. */
+const END_ON_SCREEN_MS = 3000;
 
 const utf8Encoder = new TextEncoder();
 
@@ -133,8 +137,9 @@ function renderPager(doc: DocView, position: "top" | "bottom"): string {
   const prevBtn = doc.prev_section
     ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.prev_section)}">← Previous</button>`
     : `<span class="pager-spacer"></span>`;
+  const finishes = position === "bottom" ? ` data-finishes="${escapeHtml(doc.active_section)}"` : "";
   const nextBtn = doc.next_section
-    ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.next_section)}">Next →</button>`
+    ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.next_section)}"${finishes}>Next →</button>`
     : `<span class="pager-spacer"></span>`;
   const title = doc.active_section_title ?? doc.active_section;
   return `
@@ -200,7 +205,8 @@ export function renderDocument(
   `;
 
   container.querySelectorAll<HTMLElement>("[data-nav-section]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.finishes) await cb.onSectionFinished(btn.dataset.finishes, "next_button");
       cb.onNavigateSection(btn.dataset.navSection!);
     });
   });
@@ -263,6 +269,25 @@ export function renderDocument(
   };
   container.addEventListener("mouseup", onMouseUp);
 
+  const sectionByLastOrd = new Map<number, string>();
+  doc.blocks.forEach((block, i) => {
+    if (doc.blocks[i + 1]?.section_id !== block.section_id) {
+      sectionByLastOrd.set(block.ord, block.section_id);
+    }
+  });
+  let endOnScreen: number | undefined;
+  let endTimer: number | undefined;
+  const watchSectionEnd = (lastVisibleFirst: number[]): void => {
+    const end = lastVisibleFirst.find((ord) => sectionByLastOrd.has(ord));
+    if (end === endOnScreen) return;
+    window.clearTimeout(endTimer);
+    endOnScreen = end;
+    if (end === undefined) return;
+    endTimer = window.setTimeout(() => {
+      void cb.onSectionFinished(sectionByLastOrd.get(end)!, "end_on_screen");
+    }, END_ON_SCREEN_MS);
+  };
+
   const visibleOrds = new Set<number>();
   const observer = new IntersectionObserver(
     (entries) => {
@@ -271,9 +296,10 @@ export function renderDocument(
         if (entry.isIntersecting) visibleOrds.add(ord);
         else visibleOrds.delete(ord);
       }
-      if (visibleOrds.size > 0) {
-        const sorted = [...visibleOrds].sort((a, b) => a - b);
-        cb.onVisibleRangeChanged(sorted[0]!, sorted[sorted.length - 1]!);
+      const lastFirst = [...visibleOrds].sort((a, b) => b - a);
+      watchSectionEnd(lastFirst);
+      if (lastFirst.length > 0) {
+        cb.onVisibleRangeChanged(lastFirst[lastFirst.length - 1]!, lastFirst[0]!);
       }
     },
     { threshold: 0.1 },
@@ -282,6 +308,7 @@ export function renderDocument(
   container.querySelectorAll<HTMLElement>(".doc-block").forEach((el) => observer.observe(el));
 
   return () => {
+    window.clearTimeout(endTimer);
     observer.disconnect();
     container.removeEventListener("mouseup", onMouseUp);
   };

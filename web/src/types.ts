@@ -19,11 +19,18 @@ export interface OutlineEntry {
   start_ord: number;
 }
 
-export interface ProgressState {
-  doc_id: string;
+export interface ReadMark {
   block_id: string;
   ord: number;
+  section_id: string | null;
 }
+
+export interface ReadingPosition {
+  read_to: ReadMark | null;
+  limit: number;
+}
+
+export type MarkMove = "advance" | "set";
 
 export interface WorkSummary {
   work_id: string;
@@ -33,8 +40,7 @@ export interface WorkSummary {
   language: string;
   block_count: number;
   outline: OutlineEntry[];
-  progress: ProgressState | null;
-  has_reading_horizons: boolean;
+  read_to: ReadMark | null;
   has_historical_eras: boolean;
   era_dates: string[];
 }
@@ -133,7 +139,7 @@ export interface DocView {
   spans_by_block: Record<string, BlockSpanView[]>;
   inline_marks_by_block: Record<string, InlineMarkView[]>;
   highlights_by_block: Record<string, HighlightState[]>;
-  has_reading_horizons: boolean;
+  reading: ReadingPosition;
   era_dates: string[];
   active_section: string | null;
   active_section_title: string | null;
@@ -227,6 +233,5 @@ export interface RailView {
 
 export type HorizonParam =
   | { mode: "unrestricted" }
-  | { mode: "follow_chapter"; ord: number }
-  | { mode: "reading_order"; ord: number }
+  | { mode: "reading"; ord: number }
   | { mode: "historical_era"; era: string };
