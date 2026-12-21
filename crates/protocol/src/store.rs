@@ -1,6 +1,6 @@
 use crate::interop::{
-    InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, parse_okf_page,
-    render_promoted_okf_page,
+    InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, check_deck_id,
+    parse_okf_page, render_promoted_okf_page,
 };
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
@@ -203,6 +203,7 @@ impl LibraryStore {
         card: MnemeCard,
         now: DateTime<Utc>,
     ) -> Result<PathBuf, StoreError> {
+        check_deck_id(deck_id)?;
         let wiki = self.wiki_root.as_ref().ok_or_else(|| StoreError::Io {
             path: PathBuf::from("<wiki>"),
             source: std::io::Error::new(std::io::ErrorKind::NotFound, "wiki root not configured"),

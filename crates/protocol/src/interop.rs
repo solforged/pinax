@@ -102,6 +102,14 @@ pub fn capture_card_into_deck(deck: &mut MnemeDeck, card: MnemeCard) -> Result<(
     Ok(())
 }
 
+/// Deck ids become `decks/<id>.json`, so unlike card ids they cannot contain `/`.
+pub(crate) fn check_deck_id(id: &str) -> Result<(), InteropError> {
+    if id.contains('/') || !is_valid_mneme_id(id) {
+        return Err(InteropError::InvalidId(id.to_owned()));
+    }
+    Ok(())
+}
+
 fn is_valid_mneme_id(id: &str) -> bool {
     !id.is_empty()
         && id
