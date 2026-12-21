@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { renderCatalogue } from "./catalogue";
+import { describeReadTo, renderCatalogue, renderRuler } from "./catalogue";
 import { escapeHtml } from "./markdown";
 import { type RailTab, renderRailPanel } from "./rail";
 import { renderDocument } from "./reader";
@@ -47,6 +47,9 @@ const state: AppState = {
   cleanupReader: null,
 };
 
+/** On narrow screens the side panels and reading controls open as sheets over the page. */
+type Sheet = "contents" | "reading" | "margin";
+
 /** Where the reader was in each chapter left this session, by the chapter's URL hash. */
 const places = new Map<string, number>();
 
@@ -58,7 +61,7 @@ root.innerHTML = `
     <a class="ctrl-btn" id="library-link" href="#library">Library</a>
     <button type="button" id="toc-toggle" class="ctrl-btn" title="Toggle table of contents">Contents</button>
     <div class="here" id="here"></div>
-    <div class="controls">
+    <div class="controls" id="controls" tabindex="-1">
       <label class="ctrl-group">
         <span class="ctrl-label">Read to</span>
         <select id="mark-select" class="ctrl-select" title="Moves on when you finish a chapter"></select>
@@ -69,15 +72,23 @@ root.innerHTML = `
       </label>
     </div>
     <button type="button" id="reload-btn" class="ctrl-btn" title="Reload library and ~/wiki from disk">Reload</button>
+    <button type="button" id="find-btn" class="ctrl-btn">Find</button>
   </header>
   <main class="library" id="library"><p>Loading library…</p></main>
   <main class="desk has-toc" id="desk">
-    <aside class="toc-col" id="toc-col" aria-label="Table of contents"></aside>
+    <aside class="toc-col" id="toc-col" aria-label="Table of contents" tabindex="-1"></aside>
     <article class="reader-col" id="reader-col"></article>
-    <aside class="rail-col">
+    <aside class="rail-col" id="margin" aria-label="Margin" tabindex="-1">
       <div class="rail-sticky" id="rail-col"></div>
     </aside>
   </main>
+  <div class="backdrop" id="backdrop"></div>
+  <nav class="bottombar" id="bottombar" aria-label="Reading controls">
+    <div id="bar-ruler"></div>
+    <button type="button" class="ctrl-btn" data-opens="contents" aria-controls="toc-col" aria-expanded="false">Contents</button>
+    <button type="button" class="ctrl-btn read-to" id="bar-mark" data-opens="reading" aria-controls="controls" aria-expanded="false"></button>
+    <button type="button" class="ctrl-btn" id="bar-margin" data-opens="margin" aria-controls="margin" aria-expanded="false">Margin</button>
+  </nav>
   <div id="mark-notice" class="mark-notice" role="status" hidden></div>
   <div id="selection-bar" class="selection-bar" hidden></div>
   <div id="tooltip-layer" class="tooltip-layer"></div>
@@ -92,6 +103,12 @@ const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
 const markNotice = document.querySelector<HTMLElement>("#mark-notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
 const reloadBtn = document.querySelector<HTMLButtonElement>("#reload-btn")!;
+const findBtn = document.querySelector<HTMLButtonElement>("#find-btn")!;
+const backdrop = document.querySelector<HTMLElement>("#backdrop")!;
+const barRuler = document.querySelector<HTMLElement>("#bar-ruler")!;
+const barMark = document.querySelector<HTMLButtonElement>("#bar-mark")!;
+const barMargin = document.querySelector<HTMLButtonElement>("#bar-margin")!;
+const sheetButtons = document.querySelectorAll<HTMLButtonElement>("#bottombar [data-opens]");
 const readerCol = document.querySelector<HTMLElement>("#reader-col")!;
 const railCol = document.querySelector<HTMLElement>("#rail-col")!;
 const selectionBar = document.querySelector<HTMLElement>("#selection-bar")!;
@@ -115,7 +132,19 @@ let noticeTimer: number | undefined;
 let railDebounce: number | null = null;
 let searchDebounce: number | null = null;
 
+function showSheet(sheet: Sheet | null): void {
+  if (sheet) root.dataset.sheet = sheet;
+  else delete root.dataset.sheet;
+  for (const btn of sheetButtons) {
+    btn.setAttribute("aria-expanded", String(btn.dataset.opens === sheet));
+  }
+}
+
 function drawRail(): void {
+  const inMargin = state.rail
+    ? state.rail.events.length + state.rail.passages.length + state.rail.notes.length
+    : 0;
+  barMargin.textContent = inMargin > 0 ? `Margin, ${inMargin}` : "Margin";
   renderRailPanel(
     railCol,
     {
@@ -219,6 +248,7 @@ function focusBlock(locator: string): void {
     readerCol.querySelector<HTMLElement>(`.doc-block[data-block-id="${CSS.escape(locator)}"]`) ??
     readerCol.querySelector<HTMLElement>(`.doc-block[data-section="${CSS.escape(locator)}"]`);
   if (!el) return;
+  showSheet(null);
   readerCol.querySelectorAll(".doc-block.is-focused").forEach((n) => n.classList.remove("is-focused"));
   el.classList.add("is-focused");
   el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -262,11 +292,14 @@ function renderToc(doc: DocView): void {
 
 /** Shows how far the book has been read: the select, the contents list, and any chapter ahead. */
 function drawMark(doc: DocView): void {
+  const { outline } = doc.manifest;
   const finished = doc.reading.read_to?.section_id ?? null;
+  barRuler.innerHTML = renderRuler(outline, doc.total_blocks, doc.reading.read_to);
+  barMark.textContent = describeReadTo(outline, doc.total_blocks, doc.reading.read_to);
 
   // A part divider is a lone heading, so there is nothing in it to finish.
-  const chapters = doc.manifest.outline.filter(
-    (entry, i, outline) => (outline[i + 1]?.start_ord ?? doc.total_blocks) - entry.start_ord > 1,
+  const chapters = outline.filter(
+    (entry, i) => (outline[i + 1]?.start_ord ?? doc.total_blocks) - entry.start_ord > 1,
   );
   markSelect.innerHTML = [
     `<option value="">Not started</option>`,
@@ -499,6 +532,7 @@ async function openWork(
   { focus, resume = false, endFinishesChapter = !focus }: OpenOptions = {},
 ): Promise<void> {
   rememberPlace();
+  showSheet(null);
   tooltips.clearAll();
   selectionBar.hidden = true;
   if (state.cleanupReader) {
@@ -568,6 +602,7 @@ async function refreshCurrentDoc(): Promise<void> {
 
 function showLibrary(library: LibraryOverview): void {
   rememberPlace();
+  showSheet(null);
   tooltips.clearAll();
   hideMarkNotice();
   selectionBar.hidden = true;
@@ -624,6 +659,33 @@ tocToggle.addEventListener("click", () => {
   deskEl.classList.toggle("has-toc", state.tocOpen);
 });
 
+for (const btn of sheetButtons) {
+  btn.addEventListener("click", () => {
+    const sheet = btn.dataset.opens as Sheet;
+    if (root.dataset.sheet === sheet) {
+      showSheet(null);
+      return;
+    }
+    showSheet(sheet);
+    document.getElementById(btn.getAttribute("aria-controls")!)?.focus({ preventScroll: true });
+    if (sheet === "contents") {
+      tocCol.querySelector(".toc-item.is-active")?.scrollIntoView({ block: "center" });
+    } else if (sheet === "margin" && state.railTab === "search") {
+      // Search has its own button, so this one goes back to what is beside the text.
+      state.railTab = "context";
+      drawRail();
+    }
+  });
+}
+
+findBtn.addEventListener("click", () => {
+  showSheet("margin");
+  state.railTab = "search";
+  drawRail();
+});
+
+backdrop.addEventListener("click", () => showSheet(null));
+
 markSelect.addEventListener("change", () => {
   tooltips.clearAll();
   void moveMark("set", markSelect.value || null);
@@ -644,6 +706,11 @@ reloadBtn.addEventListener("click", () => {
 
 // Keyboard shortcuts: `[` previous chapter, `]` next chapter when not typing in an input.
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && root.dataset.sheet) {
+    const opener = document.querySelector<HTMLElement>('#bottombar [aria-expanded="true"]');
+    showSheet(null);
+    opener?.focus();
+  }
   const tag = (ev.target as HTMLElement | null)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
   if (!state.doc || root.dataset.view !== "read") return;
