@@ -69,6 +69,10 @@ Each line is one immutable semantic block in strictly increasing `ord` order (`0
 
 All string offsets (`start`, `end`) across Pinax v1 are half-open UTF-8 byte ranges `[start, end)` aligned on valid UTF-8 character boundaries.
 
+### 3.3 Replacing a document
+
+A library holds one edition per `work_id`. An ingestor may rewrite `docs/<work_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing an edition is an explicit act: remove the directory, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4).
+
 ## 4. Dual-key standoff anchors
 
 A `DualKeyAnchor` binds a span inside a document by fast exact edition coordinates plus a W3C-inspired `TextQuoteSelector`:
@@ -89,7 +93,9 @@ A `DualKeyAnchor` binds a span inside a document by fast exact edition coordinat
 }
 ```
 
-### Re-anchoring algorithm (`reanchor_overlay`)
+### Re-anchoring algorithm (`reanchor_overlay`, `place_anchors`)
+
+A library opened for reading fits every overlay span, highlight, and crystallized note to its loaded document. This changes only the in-memory view: overlay files and event logs keep the anchors as written, and validation (§9) reports on those. An anchor that ends up `ambiguous` or `orphaned` is reported as unplaced and must not be displayed at its stored offsets.
 
 When applying an anchor to a target document `D`:
 

@@ -6,6 +6,7 @@ use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
     SCHEMA_VERSION, SpanAnchor, UserEvent,
 };
+use crate::reanchor::place_anchors;
 use chrono::{DateTime, Utc};
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -66,6 +67,14 @@ impl LibraryStore {
         self.wiki_root.as_deref()
     }
 
+    /// Loads the library for reading, with every anchor fitted to the loaded editions.
+    pub fn load_placed(&self) -> Result<LibraryState, StoreError> {
+        let mut state = self.load()?;
+        place_anchors(&mut state);
+        Ok(state)
+    }
+
+    /// Loads the library exactly as stored, so validation can see stale anchors.
     pub fn load(&self) -> Result<LibraryState, StoreError> {
         let mut state = LibraryState::default();
 

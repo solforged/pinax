@@ -5,6 +5,7 @@ use crate::model::{
     InlineMarkKind, LibraryState, Node, NodeId, NodeKind, OutlineEntry, OverlayKind, Provenance,
     ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
+use crate::reanchor::UnplacedAnchor;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -791,6 +792,7 @@ pub struct LibraryOverview {
     pub docs: Vec<WorkSummary>,
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
+    pub unplaced: Vec<UnplacedAnchor>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -894,6 +896,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         docs,
         overlays,
         wiki_page_count: library.wiki_pages.len(),
+        unplaced: library.unplaced.clone(),
     }
 }
 

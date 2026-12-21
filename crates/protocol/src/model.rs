@@ -716,6 +716,8 @@ pub struct LibraryState {
     pub overlays: BTreeMap<String, OverlayBundle>,
     pub events: Vec<UserEvent>,
     pub wiki_pages: Vec<crate::interop::OkfPage>,
+    /// Anchors set aside by `place_anchors` because the loaded edition has no unique match.
+    pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,
 }
 
 #[cfg(test)]

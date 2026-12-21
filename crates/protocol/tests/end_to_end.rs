@@ -1,8 +1,9 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
-    OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef, UserEvent,
-    reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
+    DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind,
+    NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef,
+    TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover,
+    resolve_node, resolve_passage, resolve_rail, validate_library,
 };
 use std::path::PathBuf;
 
@@ -357,6 +358,73 @@ fn dual_key_reanchoring_recovers_all_dostoyevsky_spans_on_alternate_edition() {
         }
         other => panic!("expected reanchored bk-a6, got {other:?}"),
     }
+}
+
+#[test]
+fn replacing_an_edition_moves_spans_and_highlights_or_sets_them_aside() {
+    let mut library = load_fixture_store().load().unwrap();
+    let highlight = |id: &str, exact: &str, prefix: &str| UserEvent::Highlight {
+        schema: 1,
+        ts: Utc::now(),
+        host: "test-host".into(),
+        id: id.into(),
+        anchor: DualKeyAnchor {
+            doc_id: "brothers-karamazov".into(),
+            edition_id: "garnett-fixture".into(),
+            // `b1.c4.p02` exists in the new edition, so drawing stale offsets would mark wrong text.
+            block_id: "b1.c4.p02".into(),
+            start: 0,
+            end: exact.len(),
+            quote: TextQuoteSelector {
+                exact: exact.into(),
+                prefix: prefix.into(),
+                suffix: String::new(),
+            },
+            cite_hint: None,
+        },
+        note: None,
+        tags: vec![],
+    };
+    library.events.extend([
+        highlight("moved", "older liberals", "shocking "),
+        highlight("missing", "a sentence cut from this edition", ""),
+        highlight("tied", "Karamazov", ""),
+    ]);
+    let alt_doc =
+        LibraryStore::load_doc_dir(&repo_root().join("fixtures/alt-editions/brothers-karamazov-alt"))
+            .unwrap();
+    library.docs.insert("brothers-karamazov".into(), alt_doc);
+
+    // The raw library still reports its anchors as stale.
+    assert!(!validate_library(&library).is_ok());
+
+    place_anchors(&mut library);
+    let view = resolve_doc_view(&library, "brothers-karamazov").unwrap();
+    let text_of = |block_id: &str, start: usize, end: usize| {
+        let block = view.blocks.iter().find(|b| b.id == block_id).unwrap();
+        block.text[start..end].to_owned()
+    };
+
+    // Every span now covers the words it quoted.
+    let spans = &library.overlays["bk-characters-codex"].anchors;
+    assert_eq!(view.spans_by_block.values().map(Vec::len).sum::<usize>(), 7);
+    for span in spans {
+        let a = &span.anchor;
+        assert_eq!(text_of(&a.block_id, a.start, a.end), a.quote.exact);
+    }
+
+    // So does the highlight that still has a home; the other two are reported, not drawn.
+    let drawn: Vec<_> = view.highlights_by_block.values().flatten().collect();
+    assert_eq!(drawn.len(), 1);
+    let a = &drawn[0].anchor;
+    assert_eq!(drawn[0].id, "moved");
+    assert_eq!(text_of(&a.block_id, a.start, a.end), "older liberals");
+    let set_aside: Vec<_> = library
+        .unplaced
+        .iter()
+        .map(|u| (u.anchor_id.as_str(), u.ambiguous))
+        .collect();
+    assert_eq!(set_aside, [("missing", false), ("tied", true)]);
 }
 
 #[test]

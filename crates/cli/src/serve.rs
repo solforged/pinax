@@ -99,7 +99,7 @@ pub fn run_server(
     host: String,
 ) -> Result<(), String> {
     let mut library = store
-        .load()
+        .load_placed()
         .map_err(|e| format!("failed to load library: {e}"))?;
 
     let server = Server::http(bind).map_err(|e| format!("failed to bind {bind}: {e}"))?;
@@ -113,6 +113,16 @@ pub fn run_server(
     );
     if let Some(ref wd) = web_dir {
         println!("  web assets: {}", wd.display());
+    }
+    for lost in &library.unplaced {
+        println!(
+            "  not shown: {} '{}' has {} match for “{}” in '{}'",
+            lost.origin,
+            lost.anchor_id,
+            if lost.ambiguous { "no unique" } else { "no" },
+            lost.quote,
+            lost.doc_id
+        );
     }
 
     for mut request in server.incoming_requests() {
@@ -188,10 +198,15 @@ pub fn dispatch_api(
                 "overlays": library.overlays.len(),
                 "wiki_pages": library.wiki_pages.len(),
                 "wiki_configured": store.wiki_root().is_some(),
+                "unplaced_anchors": library.unplaced.len(),
             }),
         ),
         ("GET", "/api/v1/library") => ApiResponse::json(200, &resolve_library_overview(library)),
-        ("GET", "/api/v1/validate") => ApiResponse::json(200, &validate_library(library)),
+        // The served library has its anchors already fitted, so validate what is on disk.
+        ("GET", "/api/v1/validate") => match store.load() {
+            Ok(stored) => ApiResponse::json(200, &validate_library(&stored)),
+            Err(err) => ApiResponse::error(500, format!("load failed: {err}")),
+        },
         ("GET", p) if p.starts_with("/api/v1/docs/") => {
             let work_id = percent_decode(&p["/api/v1/docs/".len()..]);
             let section = query.get("section").map(String::as_str);
@@ -297,7 +312,7 @@ pub fn dispatch_api(
                 None => ApiResponse::error(404, format!("passage '{work}#{locator}' not found")),
             }
         }
-        ("POST", "/api/v1/reload") => match store.load() {
+        ("POST", "/api/v1/reload") => match store.load_placed() {
             Ok(fresh) => {
                 *library = fresh;
                 ApiResponse::json(200, &resolve_library_overview(library))
@@ -405,7 +420,7 @@ pub fn dispatch_api(
             };
             match store.promote_node_to_wiki(&node, body_text.as_deref(), Utc::now()) {
                 Ok(path) => {
-                    if let Ok(fresh) = store.load() {
+                    if let Ok(fresh) = store.load_placed() {
                         *library = fresh;
                     }
                     ApiResponse::json(
@@ -437,7 +452,7 @@ pub fn dispatch_api(
             };
             match store.capture_mneme_card(&req.deck_id, &req.deck_title, None, card, now) {
                 Ok(path) => {
-                    if let Ok(fresh) = store.load() {
+                    if let Ok(fresh) = store.load_placed() {
                         *library = fresh;
                     }
                     ApiResponse::json(

@@ -14,7 +14,7 @@ pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
 pub use model::*;
 pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
-    reanchor_anchor, reanchor_overlay,
+    UnplacedAnchor, place_anchors, reanchor_anchor, reanchor_overlay,
 };
 pub use resolve::{
     BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView, LibraryOverview,

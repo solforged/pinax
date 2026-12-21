@@ -433,10 +433,18 @@ async function refreshCurrentDoc(): Promise<void> {
   );
 }
 
+function showLibraryStatus(lib: LibraryOverview): void {
+  const unplaced = lib.unplaced.length > 0 ? ` · ${lib.unplaced.length} unplaced` : "";
+  statusSub.textContent = `${lib.docs.length} ${lib.docs.length === 1 ? "work" : "works"} · ${lib.overlays.length} overlays · ${lib.wiki_page_count} wiki${unplaced}`;
+  statusSub.title = lib.unplaced
+    .map((u) => `No unique match in ${u.doc_id}: “${u.quote}” (${u.origin})`)
+    .join("\n");
+}
+
 async function refreshAll(): Promise<void> {
   const lib = await api.reload();
   state.library = lib;
-  statusSub.textContent = `${lib.docs.length} ${lib.docs.length === 1 ? "work" : "works"} · ${lib.overlays.length} overlays · ${lib.wiki_page_count} wiki`;
+  showLibraryStatus(lib);
   await refreshCurrentDoc();
 }
 
@@ -480,7 +488,7 @@ async function boot(): Promise<void> {
   try {
     const lib = await api.getLibrary();
     state.library = lib;
-    statusSub.textContent = `${lib.docs.length} ${lib.docs.length === 1 ? "work" : "works"} · ${lib.overlays.length} overlays · ${lib.wiki_page_count} wiki`;
+    showLibraryStatus(lib);
     workSelect.innerHTML = lib.docs
       .map(
         (d) =>

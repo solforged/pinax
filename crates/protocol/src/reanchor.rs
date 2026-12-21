@@ -1,5 +1,9 @@
-use crate::model::{Block, CanonicalDoc, DualKeyAnchor, OverlayBundle, TextQuoteSelector};
+use crate::model::{
+    Block, CanonicalDoc, DualKeyAnchor, LibraryState, OverlayBundle, TextQuoteSelector, UserEvent,
+};
 use serde::{Deserialize, Serialize};
+use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,10 +60,128 @@ pub struct ReanchorReport {
     pub entries: Vec<ReanchorEntry>,
 }
 
+/// A stored anchor whose quote has no unique match in the loaded edition.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnplacedAnchor {
+    /// `overlay:<overlay_id>`, or `events` for highlights and crystallized notes.
+    pub origin: String,
+    pub anchor_id: String,
+    pub doc_id: String,
+    pub quote: String,
+    /// The quote matched several places equally well, rather than none.
+    pub ambiguous: bool,
+}
+
+/// Normalized text plus the original byte range behind each of its bytes.
+type NormalizedText = (String, Vec<(usize, usize)>);
+
+/// One edition to fit anchors onto. Its normalized text is built at most once, on first need.
+struct AnchorTarget<'a> {
+    doc: &'a CanonicalDoc,
+    normalized: OnceCell<Vec<NormalizedText>>,
+}
+
+impl<'a> AnchorTarget<'a> {
+    fn new(doc: &'a CanonicalDoc) -> Self {
+        Self {
+            doc,
+            normalized: OnceCell::new(),
+        }
+    }
+
+    fn normalized_blocks(&self) -> impl Iterator<Item = (&'a Block, &NormalizedText)> {
+        let texts = self.normalized.get_or_init(|| {
+            self.doc
+                .blocks
+                .iter()
+                .map(|b| normalize_with_map(&b.text))
+                .collect()
+        });
+        self.doc.blocks.iter().zip(texts)
+    }
+}
+
+/// Fits every overlay span and user highlight to the loaded editions, in memory only.
+/// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets.
+pub fn place_anchors(library: &mut LibraryState) {
+    let LibraryState {
+        docs,
+        overlays,
+        events,
+        unplaced,
+        ..
+    } = library;
+    let targets: BTreeMap<&str, AnchorTarget> = docs
+        .iter()
+        .map(|(work_id, doc)| (work_id.as_str(), AnchorTarget::new(doc)))
+        .collect();
+
+    for overlay in overlays.values_mut() {
+        let origin = format!("overlay:{}", overlay.manifest.overlay_id);
+        overlay
+            .anchors
+            .retain_mut(|span| place_anchor(&mut span.anchor, &span.id, &origin, &targets, unplaced));
+    }
+    events.retain_mut(|event| match event {
+        UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
+            place_anchor(anchor, id, "events", &targets, unplaced)
+        }
+        _ => true,
+    });
+}
+
+/// Returns whether `anchor` can be shown. Anchors into works that are not loaded are left alone.
+fn place_anchor(
+    anchor: &mut DualKeyAnchor,
+    anchor_id: &str,
+    origin: &str,
+    targets: &BTreeMap<&str, AnchorTarget>,
+    unplaced: &mut Vec<UnplacedAnchor>,
+) -> bool {
+    let Some(target) = targets.get(anchor.doc_id.as_str()) else {
+        return true;
+    };
+    let ambiguous = match reanchor_onto(anchor, target) {
+        ReanchorOutcome::Exact {
+            block_id,
+            start,
+            end,
+        }
+        | ReanchorOutcome::Reanchored {
+            block_id,
+            start,
+            end,
+            ..
+        } => {
+            anchor.edition_id.clone_from(&target.doc.manifest.edition_id);
+            anchor.block_id = block_id;
+            anchor.start = start;
+            anchor.end = end;
+            return true;
+        }
+        ReanchorOutcome::Ambiguous { .. } => true,
+        ReanchorOutcome::Orphaned => false,
+    };
+    unplaced.push(UnplacedAnchor {
+        origin: origin.to_owned(),
+        anchor_id: anchor_id.to_owned(),
+        doc_id: anchor.doc_id.clone(),
+        quote: anchor.quote.exact.clone(),
+        ambiguous,
+    });
+    false
+}
+
 /// Re-anchors one dual-key anchor onto `target` using the 4-tier deterministic cascade.
 pub fn reanchor_anchor(anchor: &DualKeyAnchor, target: &CanonicalDoc) -> ReanchorOutcome {
+    reanchor_onto(anchor, &AnchorTarget::new(target))
+}
+
+fn reanchor_onto(anchor: &DualKeyAnchor, target: &AnchorTarget) -> ReanchorOutcome {
+    let doc = target.doc;
+
     // 1. Exact edition coordinates + quote match.
-    if let Some(block) = target.block_by_id(&anchor.block_id)
+    if let Some(block) = doc.block_by_id(&anchor.block_id)
         && let Some(slice) = safe_slice(&block.text, anchor.start, anchor.end)
         && slice == anchor.quote.exact
     {
@@ -80,10 +202,11 @@ pub fn reanchor_anchor(anchor: &DualKeyAnchor, target: &CanonicalDoc) -> Reancho
         .as_deref()
         .or_else(|| anchor.block_id.split('.').next());
     if let Some(sec) = section_hint {
-        let section_blocks: Vec<&Block> = target
+        let id_prefix = format!("{sec}.");
+        let section_blocks: Vec<&Block> = doc
             .blocks
             .iter()
-            .filter(|b| b.section_id == sec || b.id.starts_with(&format!("{sec}.")))
+            .filter(|b| b.section_id == sec || b.id.starts_with(&id_prefix))
             .collect();
         if !section_blocks.is_empty()
             && let Some(outcome) = resolve_candidates(
@@ -96,7 +219,7 @@ pub fn reanchor_anchor(anchor: &DualKeyAnchor, target: &CanonicalDoc) -> Reancho
     }
 
     // 3. Whole-work exact TextQuoteSelector match.
-    let all_blocks: Vec<&Block> = target.blocks.iter().collect();
+    let all_blocks: Vec<&Block> = doc.blocks.iter().collect();
     if let Some(outcome) = resolve_candidates(
         find_exact_candidates(&all_blocks, &anchor.quote),
         MatchStrategy::WholeWorkQuote,
@@ -106,7 +229,7 @@ pub fn reanchor_anchor(anchor: &DualKeyAnchor, target: &CanonicalDoc) -> Reancho
 
     // 4. Punctuation/whitespace/case-normalized quote match across the whole work.
     if let Some(outcome) = resolve_candidates(
-        find_normalized_candidates(&all_blocks, &anchor.quote),
+        find_normalized_candidates(target, &anchor.quote),
         MatchStrategy::NormalizedQuote,
     ) {
         return outcome;
@@ -122,12 +245,13 @@ pub fn reanchor_overlay(overlay: &OverlayBundle, target: &CanonicalDoc) -> Reanc
     let mut ambiguous = 0;
     let mut orphaned = 0;
     let mut entries = Vec::new();
+    let anchor_target = AnchorTarget::new(target);
 
     for span in &overlay.anchors {
         if span.anchor.doc_id != target.work_id() {
             continue;
         }
-        let outcome = reanchor_anchor(&span.anchor, target);
+        let outcome = reanchor_onto(&span.anchor, &anchor_target);
         match &outcome {
             ReanchorOutcome::Exact { .. } => exact += 1,
             ReanchorOutcome::Reanchored { .. } => reanchored += 1,
@@ -219,7 +343,7 @@ fn find_exact_candidates(blocks: &[&Block], quote: &TextQuoteSelector) -> Vec<Re
 }
 
 fn find_normalized_candidates(
-    blocks: &[&Block],
+    target: &AnchorTarget,
     quote: &TextQuoteSelector,
 ) -> Vec<ReanchorCandidate> {
     let (norm_quote, _) = normalize_with_map(&quote.exact);
@@ -235,8 +359,7 @@ fn find_normalized_candidates(
     };
 
     let mut out = Vec::new();
-    for block in blocks {
-        let (norm_text, byte_map) = normalize_with_map(&block.text);
+    for (block, (norm_text, byte_map)) in target.normalized_blocks() {
         let mut search_from = 0;
         while let Some(rel) = norm_text[search_from..].find(&norm_quote) {
             let n_start = search_from + rel;
@@ -284,7 +407,7 @@ fn common_prefix_chars(a: &str, b: &str) -> usize {
 
 /// Normalizes typographic quotes/dashes, collapses whitespace, and lowercases,
 /// tracking the original `(start_byte, end_byte)` for every output byte.
-fn normalize_with_map(input: &str) -> (String, Vec<(usize, usize)>) {
+fn normalize_with_map(input: &str) -> NormalizedText {
     let mut out = String::with_capacity(input.len());
     let mut map = Vec::with_capacity(input.len());
     let mut last_was_space = false;
