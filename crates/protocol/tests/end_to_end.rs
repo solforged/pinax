@@ -1,9 +1,10 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
     BlockKind, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore,
-    MarkMove, MnemeCard, MnemeCardKind, NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome,
-    ReviewStatus, SourceRef, TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay,
-    resolve_doc_view, resolve_hover, resolve_node, resolve_passage, resolve_rail,
+    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage, Provenance, RailNote,
+    ReanchorOutcome, ReviewStatus, SourceRef, TextQuoteSelector, UserEvent, link_confirmed_names,
+    names_to_check, place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover,
+    resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
     resolve_reading_position, search_work, validate_library,
 };
 use std::path::PathBuf;
@@ -400,6 +401,74 @@ fn only_sections_of_headings_are_part_dividers() {
 }
 
 #[test]
+fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
+    const MARX: &str = "marx-theses-on-feuerbach";
+    let mut library = load_fixture_store().load().unwrap();
+    let set_text = |library: &mut LibraryState, block: usize, text: &str| {
+        library.docs.get_mut(MARX).unwrap().blocks[block].text = text.into();
+    };
+    set_text(&mut library, 0, "Old Zosima, whom Alyosha loved.");
+    set_text(&mut library, 1, "Father Zosima spoke, and ZOSIMAS were many.");
+    let zosima: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
+    let alyosha: NodeId = "work:brothers-karamazov/alexei-karamazov".parse().unwrap();
+    let asked = |library: &LibraryState| -> Vec<(NodeId, usize)> {
+        names_to_check(library)
+            .into_iter()
+            .filter(|m| m.doc_id == MARX)
+            .map(|m| (m.node_id, m.mentions))
+            .collect()
+    };
+    let answer = |library: &mut LibraryState, minute: u32, node: &NodeId, answer: NameAnswer| {
+        library.events.push(UserEvent::NameMatch {
+            schema: 1,
+            ts: DateTime::parse_from_rfc3339(&format!("2026-12-22T10:{minute:02}:00Z"))
+                .unwrap()
+                .with_timezone(&Utc),
+            host: "hyperion".into(),
+            doc_id: MARX.into(),
+            node_id: node.clone(),
+            answer,
+        });
+        link_confirmed_names(library);
+    };
+    let shared = |library: &LibraryState| {
+        let overview = resolve_library_overview(library);
+        let marx = overview.docs.into_iter().find(|d| d.work_id == MARX).unwrap();
+        let bk = marx.shares_with.into_iter().find(|s| s.work_id == BK);
+        bk.map(|s| (s.labels, s.not_met))
+    };
+
+    // The Karamazov codex introduces Zosima in bk01.ch04, which has not been reached.
+    assert_eq!(asked(&library), [(alyosha.clone(), 1)]);
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    assert_eq!(asked(&library), [(zosima.clone(), 2), (alyosha.clone(), 1)]);
+    assert_eq!(shared(&library), None);
+
+    answer(&mut library, 10, &zosima, NameAnswer::Same);
+    answer(&mut library, 11, &alyosha, NameAnswer::Different);
+    assert_eq!(asked(&library), []);
+    assert_eq!(shared(&library), Some((vec!["Elder Zosima".into()], 0)));
+    let hover = |offset| {
+        resolve_hover(&library, MARX, "th04", offset, &HorizonCursor::Unrestricted)
+            .into_iter()
+            .next()
+            .map(|card| card.node_id)
+    };
+    assert_eq!(hover(0), Some(zosima.clone()), "the longer name is linked");
+    assert_eq!(hover(27), None);
+    assert_eq!(resolve_hover(&library, MARX, "th01", 20, &HorizonCursor::Unrestricted), []);
+
+    // Going back to the start of the novel hides who it is again, but not that there is a link.
+    move_mark(&mut library, 20, "bk01.ch01.h001", MarkMove::Set);
+    assert_eq!(shared(&library), Some((vec![], 1)));
+    move_mark(&mut library, 30, "bk01.ch01.p001", MarkMove::Set);
+
+    answer(&mut library, 12, &zosima, NameAnswer::Unsure);
+    assert_eq!(asked(&library), [(zosima, 2)]);
+    assert_eq!(shared(&library), None);
+}
+
+#[test]
 fn reading_facets_gate_only_the_work_they_name() {
     let mut library = load_fixture_store().load().unwrap();
     let belinsky_id: NodeId = "wd:Q46863".parse().unwrap();
@@ -436,15 +505,15 @@ fn reading_facets_gate_only_the_work_they_name() {
     assert!(!elsewhere.spoiler_gated);
     assert_ne!(elsewhere.summary, "Facet for Main Currents");
 
-    // A character scoped to another work stays hidden: the reader's place in it is unknown.
+    // A character scoped to another work shows once that work has been read far enough.
     let zosima_id: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
-    let foreign = resolve_node(
-        &library,
-        &zosima_id,
-        &reading("kolakowski-main-currents-v1", 2),
-    )
-    .unwrap();
-    assert!(foreign.spoiler_gated);
+    let is_hidden = |library: &LibraryState| {
+        let cursor = reading("kolakowski-main-currents-v1", 2);
+        resolve_node(library, &zosima_id, &cursor).unwrap().spoiler_gated
+    };
+    assert!(is_hidden(&library));
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    assert!(!is_hidden(&library));
 
     // The validator rejects a scoped node whose facet names some other work.
     let bk = library.overlays.get_mut("bk-characters-codex").unwrap();

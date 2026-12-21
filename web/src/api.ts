@@ -4,6 +4,7 @@ import type {
   LibraryOverview,
   MarkMove,
   MnemeCardKind,
+  NameAnswer,
   PassageView,
   RailView,
   ReadingPosition,
@@ -137,6 +138,18 @@ export const api = {
     open_section: string | null;
   }): Promise<ReadingPosition> {
     return fetchJson("/api/v1/events/progress", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  answerName(payload: {
+    doc_id: string;
+    node_id: string;
+    answer: NameAnswer;
+  }): Promise<LibraryOverview> {
+    return fetchJson("/api/v1/events/name-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

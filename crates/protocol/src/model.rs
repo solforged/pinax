@@ -317,6 +317,30 @@ impl CanonicalDoc {
         self.blocks.iter().find(|b| b.ord == ord)
     }
 
+    /// Anchors `[start, end)` of one of this document's blocks; both must be character boundaries.
+    pub fn anchor_at(&self, block: &Block, start: usize, end: usize) -> DualKeyAnchor {
+        const CONTEXT_CHARS: usize = 24;
+        let (before, after) = (&block.text[..start], &block.text[end..]);
+        let prefix_at = before
+            .char_indices()
+            .rev()
+            .nth(CONTEXT_CHARS - 1)
+            .map_or(0, |(at, _)| at);
+        DualKeyAnchor {
+            doc_id: self.manifest.work_id.clone(),
+            edition_id: self.manifest.edition_id.clone(),
+            block_id: block.id.clone(),
+            start,
+            end,
+            quote: TextQuoteSelector {
+                exact: block.text[start..end].to_owned(),
+                prefix: before[prefix_at..].to_owned(),
+                suffix: after.chars().take(CONTEXT_CHARS).collect(),
+            },
+            cite_hint: Some(block.section_id.clone()),
+        }
+    }
+
     /// Resolves a block ID, canonical citation (`cite`), or section ID (first block in that section).
     pub fn resolve_locator(&self, locator: &str) -> Option<&Block> {
         if let Some(block) = self.block_by_id(locator) {
@@ -610,6 +634,16 @@ pub enum MarkMove {
     Set,
 }
 
+/// Whether a name in one book means the codex entry of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NameAnswer {
+    Same,
+    Different,
+    /// Takes back an earlier answer, so the question is asked again.
+    Unsure,
+}
+
 /// Append-only reading and curation events stored in `events/<host>-YYYY-MM.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -668,6 +702,15 @@ pub enum UserEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_node: Option<NodeId>,
     },
+    /// The reader compared a name found in `doc_id` with a codex entry.
+    NameMatch {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        doc_id: String,
+        node_id: NodeId,
+        answer: NameAnswer,
+    },
     PromoteWiki {
         schema: u32,
         ts: DateTime<Utc>,
@@ -693,6 +736,7 @@ impl UserEvent {
             | Self::Highlight { ts, .. }
             | Self::NodeOverride { ts, .. }
             | Self::Crystallize { ts, .. }
+            | Self::NameMatch { ts, .. }
             | Self::PromoteWiki { ts, .. }
             | Self::CaptureCard { ts, .. } => *ts,
         }
@@ -705,6 +749,7 @@ impl UserEvent {
             | Self::Highlight { host, .. }
             | Self::NodeOverride { host, .. }
             | Self::Crystallize { host, .. }
+            | Self::NameMatch { host, .. }
             | Self::PromoteWiki { host, .. }
             | Self::CaptureCard { host, .. } => host,
         }
@@ -717,6 +762,7 @@ impl UserEvent {
             | Self::Highlight { schema, .. }
             | Self::NodeOverride { schema, .. }
             | Self::Crystallize { schema, .. }
+            | Self::NameMatch { schema, .. }
             | Self::PromoteWiki { schema, .. }
             | Self::CaptureCard { schema, .. } => *schema,
         }

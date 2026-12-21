@@ -2,6 +2,7 @@ use crate::interop::{
     InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, check_deck_id,
     parse_okf_page, render_promoted_okf_page,
 };
+use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
     SCHEMA_VERSION, SpanAnchor, UserEvent,
@@ -67,10 +68,12 @@ impl LibraryStore {
         self.wiki_root.as_deref()
     }
 
-    /// Loads the library for reading, with every anchor fitted to the loaded editions.
+    /// Loads the library for reading, with every anchor fitted to the loaded editions and the
+    /// names confirmed across books linked.
     pub fn load_placed(&self) -> Result<LibraryState, StoreError> {
         let mut state = self.load()?;
         place_anchors(&mut state);
+        link_confirmed_names(&mut state);
         Ok(state)
     }
 

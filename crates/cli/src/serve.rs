@@ -1,8 +1,8 @@
 use chrono::Utc;
 use pinax_protocol::{
     DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MarkMove, MnemeCard,
-    MnemeCardKind, NodeId, SCHEMA_VERSION, TextQuoteSelector, UserEvent, resolve_codex,
-    resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
+    MnemeCardKind, NameAnswer, NodeId, SCHEMA_VERSION, UserEvent, link_confirmed_names,
+    resolve_codex, resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
     resolve_passage, resolve_rail, resolve_reading_position, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
@@ -76,6 +76,13 @@ struct ProgressReq {
     mark: MarkMove,
     /// Chapter on screen, so the reply can say what may show there.
     open_section: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NameMatchReq {
+    doc_id: String,
+    node_id: NodeId,
+    answer: NameAnswer,
 }
 
 #[derive(Deserialize)]
@@ -479,6 +486,33 @@ pub fn dispatch_api(
             }
             ApiResponse::json(200, &resolve_reading_position(library, &req.doc_id, open))
         }
+        ("POST", "/api/v1/events/name-match") => {
+            let req: NameMatchReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            if !library.docs.contains_key(&req.doc_id) {
+                return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
+            }
+            let mut nodes = library.overlays.values().flat_map(|ov| &ov.nodes);
+            if !nodes.any(|n| n.id == req.node_id) {
+                return ApiResponse::error(404, format!("node '{}' not found", req.node_id));
+            }
+            let event = UserEvent::NameMatch {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                doc_id: req.doc_id,
+                node_id: req.node_id,
+                answer: req.answer,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write answer: {err}"));
+            }
+            library.events.push(event);
+            link_confirmed_names(library);
+            ApiResponse::json(200, &resolve_library_overview(library))
+        }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
@@ -565,32 +599,7 @@ fn build_verified_anchor(
             "invalid UTF-8 byte range [{start}..{end}] for block '{block_id}'"
         ));
     }
-    let exact = block.text[start..end].to_owned();
-    let prefix = take_tail_chars(&block.text[..start], 24);
-    let suffix = take_head_chars(&block.text[end..], 24);
-    Ok(DualKeyAnchor {
-        doc_id: doc_id.to_owned(),
-        edition_id: doc.manifest.edition_id.clone(),
-        block_id: block_id.to_owned(),
-        start,
-        end,
-        quote: TextQuoteSelector {
-            exact,
-            prefix,
-            suffix,
-        },
-        cite_hint: Some(block.section_id.clone()),
-    })
-}
-
-fn take_tail_chars(s: &str, n: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let start = chars.len().saturating_sub(n);
-    chars[start..].iter().collect()
-}
-
-fn take_head_chars(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
+    Ok(doc.anchor_at(block, start, end))
 }
 
 fn parse_horizon(

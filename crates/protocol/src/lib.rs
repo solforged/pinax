@@ -1,5 +1,6 @@
 pub mod interop;
 pub mod links;
+pub mod matches;
 pub mod model;
 pub mod reanchor;
 pub mod resolve;
@@ -11,6 +12,7 @@ pub use interop::{
     parse_okf_page, render_promoted_okf_page,
 };
 pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
+pub use matches::{NameMatch, link_confirmed_names, names_to_check};
 pub use model::*;
 pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
@@ -19,8 +21,8 @@ pub use reanchor::{
 pub use resolve::{
     BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView, LibraryOverview,
     OverlaySummary, PassageView, RailEvent, RailNote, RailPassage, RailView, ReadMark,
-    ReadingPosition, ResolvedCard, SearchHitBlock, SearchResults, WorkSummary, fold_events,
-    resolve_codex, resolve_doc_view, resolve_doc_view_section, resolve_hover,
+    ReadingPosition, ResolvedCard, SearchHitBlock, SearchResults, SharedEntries, WorkSummary,
+    fold_events, resolve_codex, resolve_doc_view, resolve_doc_view_section, resolve_hover,
     resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
     resolve_reading_position, search_work,
 };

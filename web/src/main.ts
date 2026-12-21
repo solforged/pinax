@@ -10,6 +10,8 @@ import type {
   HorizonParam,
   LibraryOverview,
   MarkMove,
+  NameAnswer,
+  NameMatch,
   NodeKind,
   RailView,
   ResolvedCard,
@@ -29,6 +31,8 @@ interface AppState {
   tocOpen: boolean;
   /** Whether reaching the end of the open chapter moves the mark by itself. */
   endFinishesChapter: boolean;
+  /** Links into the open chapter changed since it was loaded. */
+  docIsStale: boolean;
   cleanupReader: (() => void) | null;
 }
 
@@ -44,6 +48,7 @@ const state: AppState = {
   searchResults: null,
   tocOpen: true,
   endFinishesChapter: true,
+  docIsStale: false,
   cleanupReader: null,
 };
 
@@ -89,7 +94,7 @@ root.innerHTML = `
     <button type="button" class="ctrl-btn read-to" id="bar-mark" data-opens="reading" aria-controls="controls" aria-expanded="false"></button>
     <button type="button" class="ctrl-btn" id="bar-margin" data-opens="margin" aria-controls="margin" aria-expanded="false">Margin</button>
   </nav>
-  <div id="mark-notice" class="mark-notice" role="status" hidden></div>
+  <div id="notice" class="notice" role="status" hidden></div>
   <div id="selection-bar" class="selection-bar" hidden></div>
   <div id="tooltip-layer" class="tooltip-layer"></div>
 `;
@@ -100,7 +105,7 @@ const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
 const hereEl = document.querySelector<HTMLElement>("#here")!;
 const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
-const markNotice = document.querySelector<HTMLElement>("#mark-notice")!;
+const noticeEl = document.querySelector<HTMLElement>("#notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
 const reloadBtn = document.querySelector<HTMLButtonElement>("#reload-btn")!;
 const findBtn = document.querySelector<HTMLButtonElement>("#find-btn")!;
@@ -335,20 +340,20 @@ function drawMark(doc: DocView): void {
   }
 }
 
-function hideMarkNotice(): void {
+function hideNotice(): void {
   window.clearTimeout(noticeTimer);
-  markNotice.hidden = true;
+  noticeEl.hidden = true;
 }
 
-function showMarkNotice(message: string, undo?: () => void): void {
-  hideMarkNotice();
-  markNotice.innerHTML = `<span>${escapeHtml(message)}</span>${undo ? `<button type="button" class="ctrl-btn">Undo</button>` : ""}`;
-  markNotice.querySelector("button")?.addEventListener("click", () => {
-    hideMarkNotice();
+function showNotice(message: string, undo?: () => void): void {
+  hideNotice();
+  noticeEl.innerHTML = `<span>${escapeHtml(message)}</span>${undo ? `<button type="button" class="ctrl-btn">Undo</button>` : ""}`;
+  noticeEl.querySelector("button")?.addEventListener("click", () => {
+    hideNotice();
     undo?.();
   });
-  markNotice.hidden = false;
-  noticeTimer = window.setTimeout(hideMarkNotice, 8000);
+  noticeEl.hidden = false;
+  noticeTimer = window.setTimeout(hideNotice, 8000);
 }
 
 async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void> {
@@ -366,7 +371,7 @@ async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void>
   } catch (err) {
     drawMark(asked);
     const reason = err instanceof Error ? err.message : String(err);
-    showMarkNotice(`Could not save how far you’ve read: ${reason}`);
+    showNotice(`Could not save how far you’ve read: ${reason}`);
     return;
   }
 
@@ -380,14 +385,14 @@ async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void>
   }
   doc.reading = reading;
   const movedBy = (reading.read_to?.ord ?? -1) - (before.read_to?.ord ?? -1);
-  if (movedBy !== 0) hideMarkNotice(); // Its Undo belongs to the previous move.
+  if (movedBy !== 0) hideNotice(); // Its Undo belongs to the previous move.
   // Moved back while the end is on screen: don't undo that by finishing the chapter again.
   if (movedBy < 0) state.endFinishesChapter = false;
   drawMark(doc);
 
   if (mark === "advance" && movedBy > 0) {
     const previous = before.read_to?.section_id ?? null;
-    showMarkNotice(
+    showNotice(
       `Read to ${markSelect.selectedOptions[0]?.label ?? "here"}`,
       () => void moveMark("set", previous),
     );
@@ -538,9 +543,10 @@ async function openWork(
   }
 
   const sameWork = state.doc?.manifest.work_id === workId;
-  if (!sameWork) hideMarkNotice();
+  if (!sameWork) hideNotice();
   const doc = await api.getDoc(workId, sectionId);
   state.doc = doc;
+  state.docIsStale = false;
   state.endFinishesChapter = endFinishesChapter;
   root.dataset.view = "read";
 
@@ -597,13 +603,35 @@ async function refreshCurrentDoc(): Promise<void> {
   });
 }
 
+async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
+  let library;
+  try {
+    library = await api.answerName({ doc_id: match.doc_id, node_id: match.node_id, answer });
+  } catch (err) {
+    showNotice(`Could not save your answer: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (state.doc?.manifest.work_id === match.doc_id) state.docIsStale = true;
+  renderCatalogue(libraryEl, library, answerNameFromList);
+  libraryEl.querySelector<HTMLElement>(".name-answers button")?.focus({ preventScroll: true });
+  if (answer === "unsure") return;
+  showNotice(
+    answer === "same" ? `Linked ${match.label}` : `Kept ${match.label} separate`,
+    () => void answerName(match, "unsure"),
+  );
+}
+
+function answerNameFromList(match: NameMatch, answer: NameAnswer): void {
+  void answerName(match, answer);
+}
+
 function showLibrary(library: LibraryOverview): void {
   rememberPlace();
   showSheet(null);
   tooltips.clearAll();
-  hideMarkNotice();
+  hideNotice();
   selectionBar.hidden = true;
-  renderCatalogue(libraryEl, library);
+  renderCatalogue(libraryEl, library, answerNameFromList);
   root.dataset.view = "library";
   window.scrollTo({ top: 0 });
 }
@@ -629,8 +657,13 @@ async function route(): Promise<void> {
   } else if (!section || section === open.active_section) {
     // Still loaded, so coming back from the library picks up where the reader left off.
     rememberPlace();
-    root.dataset.view = "read";
+    hideNotice();
     state.endFinishesChapter = true;
+    if (state.docIsStale) {
+      await refreshCurrentDoc();
+      return;
+    }
+    root.dataset.view = "read";
     history.replaceState(null, "", hashOf(open));
     window.scrollTo({ top: places.get(hashOf(open)) ?? 0 });
     return;
