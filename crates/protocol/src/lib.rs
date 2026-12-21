@@ -17,10 +17,11 @@ pub use reanchor::{
     reanchor_anchor, reanchor_overlay,
 };
 pub use resolve::{
-    BlockSpanView, DocView, FoldedEvents, HorizonCursor, LibraryOverview, OverlaySummary,
-    PassageView, RailEvent, RailNote, RailPassage, RailView, ResolvedCard, WorkSummary,
-    fold_events, resolve_doc_view, resolve_hover, resolve_library_overview, resolve_node,
-    resolve_passage, resolve_rail,
+    BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView, LibraryOverview,
+    OverlaySummary, PassageView, RailEvent, RailNote, RailPassage, RailView, ResolvedCard,
+    SearchHitBlock, SearchResults, WorkSummary, fold_events, resolve_codex, resolve_doc_view,
+    resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_passage, resolve_rail, search_work,
 };
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

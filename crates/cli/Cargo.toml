@@ -8,6 +8,7 @@ authors.workspace = true
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+pinax-ingest.workspace = true
 pinax-protocol.workspace = true
 serde = { workspace = true }
 serde_json.workspace = true

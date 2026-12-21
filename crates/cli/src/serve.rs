@@ -1,9 +1,9 @@
 use chrono::Utc;
 use pinax_protocol::{
     DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MnemeCard,
-    MnemeCardKind, NodeId, SCHEMA_VERSION, TextQuoteSelector, UserEvent, resolve_doc_view,
-    resolve_hover, resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
-    validate_library,
+    MnemeCardKind, NodeId, SCHEMA_VERSION, TextQuoteSelector, UserEvent, resolve_codex,
+    resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_passage, resolve_rail, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -194,9 +194,40 @@ pub fn dispatch_api(
         ("GET", "/api/v1/validate") => ApiResponse::json(200, &validate_library(library)),
         ("GET", p) if p.starts_with("/api/v1/docs/") => {
             let work_id = percent_decode(&p["/api/v1/docs/".len()..]);
-            match resolve_doc_view(library, &work_id) {
+            let section = query.get("section").map(String::as_str);
+            match resolve_doc_view_section(library, &work_id, section, true) {
                 Some(view) => ApiResponse::json(200, &view),
                 None => ApiResponse::error(404, format!("work '{work_id}' not found")),
+            }
+        }
+        ("GET", "/api/v1/codex") => {
+            let Some(doc) = query.get("doc") else {
+                return ApiResponse::error(400, "missing 'doc' query parameter");
+            };
+            let horizon = match parse_horizon(&query, Some(doc)) {
+                Ok(h) => h,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let cards = resolve_codex(library, doc, &horizon);
+            ApiResponse::json(200, &cards)
+        }
+        ("GET", "/api/v1/search") => {
+            let Some(doc) = query.get("doc") else {
+                return ApiResponse::error(400, "missing 'doc' query parameter");
+            };
+            let q = query.get("q").map(String::as_str).unwrap_or("");
+            let limit = query
+                .get("limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(30)
+                .clamp(1, 100);
+            let horizon = match parse_horizon(&query, Some(doc)) {
+                Ok(h) => h,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            match search_work(library, doc, q, &horizon, limit) {
+                Some(results) => ApiResponse::json(200, &results),
+                None => ApiResponse::error(404, format!("work '{doc}' not found")),
             }
         }
         ("GET", "/api/v1/hover") => {
@@ -685,5 +716,31 @@ mod tests {
         assert_eq!(passage.status, 200);
         let p_json: serde_json::Value = serde_json::from_slice(&passage.body).unwrap();
         assert_eq!(p_json["target_block_id"], "th11");
+
+        // Codex index gates Zosima at Book I Ch 1 (ord 1) and reveals him at Book I Ch 4 (ord 3).
+        let codex_early = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/codex?doc=brothers-karamazov&horizon_ord=1",
+            b"",
+        );
+        assert_eq!(codex_early.status, 200);
+        let ce: Vec<serde_json::Value> = serde_json::from_slice(&codex_early.body).unwrap();
+        assert!(ce.iter().any(|c| c["node_id"] == "work:brothers-karamazov/zosima" && c["spoiler_gated"] == true));
+
+        // Search finds Alyosha by patronymic alias AND text passages.
+        let search = dispatch_api(
+            &mut lib,
+            &store,
+            "test",
+            "GET",
+            "/api/v1/search?doc=brothers-karamazov&q=Alyoshka",
+            b"",
+        );
+        assert_eq!(search.status, 200);
+        let sj: serde_json::Value = serde_json::from_slice(&search.body).unwrap();
+        assert_eq!(sj["nodes"].as_array().unwrap().len(), 1);
     }
 }
