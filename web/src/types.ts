@@ -23,6 +23,7 @@ export interface ReadMark {
   block_id: string;
   ord: number;
   section_id: string | null;
+  marked_at: string;
 }
 
 export interface ReadingPosition {

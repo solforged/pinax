@@ -6,6 +6,7 @@ use crate::model::{
     OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
 use crate::reanchor::UnplacedAnchor;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ pub struct ReadMark {
     pub ord: u32,
     /// The last chapter read to its end, if any.
     pub section_id: Option<String>,
+    pub marked_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,13 +139,16 @@ pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
     state
 }
 
-/// Finds the block a work has been read to. Finishing a chapter never moves the mark back; only
-/// the reader does.
-fn marked_block<'a>(library: &LibraryState, doc: &'a CanonicalDoc) -> Option<&'a Block> {
+/// Finds the block a work has been read to, and when the mark was put there. Finishing a chapter
+/// never moves the mark back; only the reader does.
+fn marked_block<'a>(
+    library: &LibraryState,
+    doc: &'a CanonicalDoc,
+) -> Option<(&'a Block, DateTime<Utc>)> {
     let moves = library.events.iter().filter(
         |ev| matches!(ev, UserEvent::Progress { doc_id, .. } if doc_id == doc.work_id()),
     );
-    let mut marked: Option<&Block> = None;
+    let mut marked: Option<(&Block, DateTime<Utc>)> = None;
     for ev in in_log_order(moves) {
         let UserEvent::Progress { block_id, mark, .. } = ev else {
             continue;
@@ -151,8 +156,8 @@ fn marked_block<'a>(library: &LibraryState, doc: &'a CanonicalDoc) -> Option<&'a
         let Some(block) = doc.block_by_id(block_id) else {
             continue;
         };
-        if *mark == MarkMove::Set || marked.is_none_or(|m| block.ord > m.ord) {
-            marked = Some(block);
+        if *mark == MarkMove::Set || marked.is_none_or(|(m, _)| block.ord > m.ord) {
+            marked = Some((block, ev.ts()));
         }
     }
     marked
@@ -207,7 +212,7 @@ pub fn resolve_reading_position(
     let doc = library.docs.get(work_id)?;
     let marked = marked_block(library, doc);
     let sections = sections(doc);
-    let read = read_through(&sections, marked);
+    let read = read_through(&sections, marked.map(|(block, _)| block));
 
     let next = sections.iter().find(|s| s.is_chapter() && s.last > read);
     let open = match open_section {
@@ -220,13 +225,14 @@ pub fn resolve_reading_position(
         (None, _) => read,
     };
 
-    let read_to = marked.map(|block| ReadMark {
+    let read_to = marked.map(|(block, marked_at)| ReadMark {
         block_id: block.id.clone(),
         ord: block.ord,
         section_id: sections
             .iter()
             .rfind(|s| s.is_chapter() && s.last <= block.ord)
             .map(|s| s.id.to_owned()),
+        marked_at,
     });
     Some(ReadingPosition { read_to, limit })
 }
@@ -1016,7 +1022,8 @@ pub fn resolve_doc_view_section(
             Some(sec.to_owned())
         }
     } else if auto_paginate && total_blocks > 200 && !doc.manifest.outline.is_empty() {
-        Some(pick_opening_section(doc, marked_block(library, doc)))
+        let marked = marked_block(library, doc).map(|(block, _)| block);
+        Some(pick_opening_section(doc, marked))
     } else {
         None
     };
