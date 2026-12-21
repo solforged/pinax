@@ -1070,12 +1070,13 @@ fn parse_xhtml_document(
                     current_li_id = html_id.clone();
                 }
 
-                // Start a new semantic block when not already inside one.
+                // Start a new semantic block when not already inside one. A `cite` beside a
+                // quotation's paragraphs is its credit line; anywhere else it is inline.
                 if active.is_none()
-                    && matches!(
+                    && (matches!(
                         tag.as_str(),
                         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "table" | "pre"
-                    )
+                    ) || (tag == "cite" && blockquote_depth > 0))
                 {
                     let kind = if tag.starts_with('h') {
                         BlockKind::Heading
@@ -1594,7 +1595,7 @@ mod tests {
             ),
             (
                 "epub/text/chapter-1-1.xhtml",
-                r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><section id="chapter-1-1"><h3>I</h3><p>On an <em>exceptionally hot</em> evening in S&#x2060;&#x2E3A; Place, he recalled the reform<a epub:type="noteref" href="endnotes.xhtml#note-1">1</a>.</p></section></body></html>"#,
+                r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><section id="chapter-1-1"><h3>I</h3><p>On an <em>exceptionally hot</em> evening in S&#x2060;&#x2E3A; Place, he recalled the reform<a epub:type="noteref" href="endnotes.xhtml#note-1">1</a>.</p><blockquote epub:type="z3998:poem"><p>When from dark error’s subjugation</p><cite>Nekrassov</cite></blockquote></section></body></html>"#,
             ),
             (
                 "epub/text/endnotes.xhtml",
@@ -1626,6 +1627,15 @@ mod tests {
         let mk = &para.inline_marks[0];
         assert_eq!(mk.kind, InlineMarkKind::Italic);
         assert_eq!(&para.text[mk.start..mk.end], "exceptionally hot");
+
+        let verse: Vec<&str> = res
+            .doc
+            .blocks
+            .iter()
+            .filter(|b| b.kind == BlockKind::Verse)
+            .map(|b| b.text.as_str())
+            .collect();
+        assert_eq!(verse, ["When from dark error’s subjugation", "Nekrassov"]);
 
         // Auto-extracted editorial endnote overlay validates with zero errors!
         let ov = res.notes_overlay.expect("expected auto endnotes overlay");
