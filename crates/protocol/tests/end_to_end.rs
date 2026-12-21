@@ -109,7 +109,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
     assert_eq!(passage.target_block_id, "th01");
     assert!(passage.blocks[0].text.contains("sensuous human activity"));
 
-    // Cross-book identity: hovering "Belinsky" in Dostoyevsky resolves the exact same wd:Q46863 as Kołakowski!
+    // Cross-book identity: hovering "Belinsky" in Dostoyevsky resolves the exact same wd:Q192885 as Kołakowski!
     let bk_cards = resolve_hover(
         &library,
         "brothers-karamazov",
@@ -125,7 +125,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
         &HorizonCursor::Unrestricted,
     );
     assert_eq!(bk_cards[0].node_id, kol_cards[0].node_id);
-    assert_eq!(bk_cards[0].node_id, "wd:Q46863".parse().unwrap());
+    assert_eq!(bk_cards[0].node_id, "wd:Q192885".parse().unwrap());
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn viewport_synced_rail_projects_sorted_timeline_transclusions_and_notes() {
 
     // Chronological historical timeline: 1848 before 1871-03-18 Paris Commune.
     assert_eq!(rail.events.len(), 2);
-    assert_eq!(rail.events[0].node_id, "wd:Q130631".parse().unwrap());
+    assert_eq!(rail.events[0].node_id, "wd:Q3588".parse().unwrap());
     assert_eq!(rail.events[1].node_id, "wd:Q133132".parse().unwrap());
 
     // Cross-work passage peeks automatically populated with Marx Theses excerpts.
@@ -471,7 +471,7 @@ fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
 #[test]
 fn reading_facets_gate_only_the_work_they_name() {
     let mut library = load_fixture_store().load().unwrap();
-    let belinsky_id: NodeId = "wd:Q46863".parse().unwrap();
+    let belinsky_id: NodeId = "wd:Q192885".parse().unwrap();
     for overlay in library.overlays.values_mut() {
         for node in overlay.nodes.iter_mut().filter(|n| n.id == belinsky_id) {
             node.horizons.push(HorizonFacet::ReadingOrder {
