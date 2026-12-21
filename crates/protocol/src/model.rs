@@ -1,0 +1,765 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::str::FromStr;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Validates a Pinax identifier (`work_id`, `edition_id`, `overlay_id`, `block_id`, `slug`).
+pub fn is_valid_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Canonical cross-book node identifier parsed at the boundary so invalid IDs are unrepresentable.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum NodeId {
+    /// Real-world entity, concept, event, or work keyed by Wikidata QID (e.g. `wd:Q9235`).
+    Wikidata(u64),
+    /// Work-scoped fictional character, place, or motif (e.g. `work:brothers-karamazov/alyosha`).
+    WorkScoped { work: String, slug: String },
+    /// Library-local concept or reference node without a Wikidata QID (e.g. `local:dialectic`).
+    Local(String),
+}
+
+impl fmt::Display for NodeId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Wikidata(qid) => write!(f, "wd:Q{qid}"),
+            Self::WorkScoped { work, slug } => write!(f, "work:{work}/{slug}"),
+            Self::Local(slug) => write!(f, "local:{slug}"),
+        }
+    }
+}
+
+impl FromStr for NodeId {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        if let Some(rest) = trimmed.strip_prefix("wd:Q") {
+            if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!("invalid Wikidata QID '{trimmed}'"));
+            }
+            let num = rest
+                .parse::<u64>()
+                .map_err(|_| format!("Wikidata QID out of range '{trimmed}'"))?;
+            if num == 0 {
+                return Err(format!("Wikidata QID must be positive '{trimmed}'"));
+            }
+            return Ok(Self::Wikidata(num));
+        }
+        if let Some(rest) = trimmed.strip_prefix("work:") {
+            let Some((work, slug)) = rest.split_once('/') else {
+                return Err(format!(
+                    "work-scoped node id '{trimmed}' must have form work:<work_id>/<slug>"
+                ));
+            };
+            if !is_valid_id(work) || !is_valid_id(slug) {
+                return Err(format!("invalid work-scoped node id '{trimmed}'"));
+            }
+            return Ok(Self::WorkScoped {
+                work: work.to_owned(),
+                slug: slug.to_owned(),
+            });
+        }
+        if let Some(slug) = trimmed.strip_prefix("local:") {
+            if !is_valid_id(slug) {
+                return Err(format!("invalid local node id '{trimmed}'"));
+            }
+            return Ok(Self::Local(slug.to_owned()));
+        }
+        Err(format!(
+            "invalid node id '{trimmed}' (expected wd:Q<digits>, work:<work>/<slug>, or local:<slug>)"
+        ))
+    }
+}
+
+impl Serialize for NodeId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for NodeId {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Partial historical date supporting BCE negative years (`-0399`), year-only (`0204`, `1848`),
+/// year-month (`1845-04`), and full dates (`1871-03-18`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct HistoricalDate {
+    pub year: i32,
+    pub month: Option<u8>,
+    pub day: Option<u8>,
+}
+
+impl HistoricalDate {
+    pub fn new(year: i32, month: Option<u8>, day: Option<u8>) -> Result<Self, String> {
+        if let Some(m) = month {
+            if !(1..=12).contains(&m) {
+                return Err(format!("invalid month {m} in date"));
+            }
+        } else if day.is_some() {
+            return Err("historical date cannot specify day without month".to_owned());
+        }
+        if let (Some(m), Some(d)) = (month, day) {
+            let max_day = days_in_month(year, m);
+            if d == 0 || d > max_day {
+                return Err(format!("invalid day {d} for {year:04}-{m:02}"));
+            }
+        }
+        Ok(Self { year, month, day })
+    }
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap { 29 } else { 28 }
+        }
+        _ => 0,
+    }
+}
+
+impl fmt::Display for HistoricalDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.year < 0 {
+            write!(f, "-{:04}", self.year.unsigned_abs())?;
+        } else {
+            write!(f, "{:04}", self.year)?;
+        }
+        if let Some(m) = self.month {
+            write!(f, "-{m:02}")?;
+            if let Some(d) = self.day {
+                write!(f, "-{d:02}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FromStr for HistoricalDate {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        let (neg, body) = match trimmed.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, trimmed),
+        };
+        let parts: Vec<&str> = body.split('-').collect();
+        if parts.is_empty() || parts.len() > 3 {
+            return Err(format!("invalid historical date '{trimmed}'"));
+        }
+        let year_mag = parts[0]
+            .parse::<i32>()
+            .map_err(|_| format!("invalid year in '{trimmed}'"))?;
+        if year_mag < 0 || parts[0].is_empty() {
+            return Err(format!("invalid year in '{trimmed}'"));
+        }
+        let year = if neg { -year_mag } else { year_mag };
+        let month = match parts.get(1) {
+            Some(raw) => Some(
+                raw.parse::<u8>()
+                    .map_err(|_| format!("invalid month in '{trimmed}'"))?,
+            ),
+            None => None,
+        };
+        let day = match parts.get(2) {
+            Some(raw) => Some(
+                raw.parse::<u8>()
+                    .map_err(|_| format!("invalid day in '{trimmed}'"))?,
+            ),
+            None => None,
+        };
+        Self::new(year, month, day)
+    }
+}
+
+impl Serialize for HistoricalDate {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for HistoricalDate {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimePrecision {
+    Day,
+    Month,
+    Year,
+    Decade,
+    Century,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeSpan {
+    pub start: HistoricalDate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<HistoricalDate>,
+    pub precision: TimePrecision,
+    pub display: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    Epub,
+    Pdf,
+    Markdown,
+    Tei,
+    Plain,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineEntry {
+    pub id: String,
+    pub level: u8,
+    pub label: String,
+    pub title: String,
+    pub start_ord: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocManifest {
+    pub schema: u32,
+    pub work_id: String,
+    pub edition_id: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub language: String,
+    pub source_format: SourceFormat,
+    pub source_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_cite_scheme: Option<String>,
+    #[serde(default)]
+    pub outline: Vec<OutlineEntry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    Heading,
+    Paragraph,
+    Blockquote,
+    Verse,
+    Footnote,
+    Figure,
+    Table,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InlineMarkKind {
+    Italic,
+    Bold,
+    SmallCaps,
+    Code,
+    Superscript,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InlineMark {
+    pub kind: InlineMarkKind,
+    pub start: usize,
+    pub end: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    pub id: String,
+    pub ord: u32,
+    pub section_id: String,
+    pub kind: BlockKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inline_marks: Vec<InlineMark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cite: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_milestone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset_ref: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalDoc {
+    pub manifest: DocManifest,
+    pub blocks: Vec<Block>,
+}
+
+impl CanonicalDoc {
+    pub fn work_id(&self) -> &str {
+        &self.manifest.work_id
+    }
+
+    pub fn block_by_id(&self, block_id: &str) -> Option<&Block> {
+        self.blocks.iter().find(|b| b.id == block_id)
+    }
+
+    pub fn block_by_ord(&self, ord: u32) -> Option<&Block> {
+        self.blocks.iter().find(|b| b.ord == ord)
+    }
+
+    /// Resolves a block ID, canonical citation (`cite`), or section ID (first block in that section).
+    pub fn resolve_locator(&self, locator: &str) -> Option<&Block> {
+        if let Some(block) = self.block_by_id(locator) {
+            return Some(block);
+        }
+        if let Some(block) = self
+            .blocks
+            .iter()
+            .find(|b| b.cite.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(locator)))
+        {
+            return Some(block);
+        }
+        if let Some(entry) = self.manifest.outline.iter().find(|o| o.id == locator) {
+            return self.block_by_ord(entry.start_ord);
+        }
+        self.blocks.iter().find(|b| b.section_id == locator)
+    }
+
+    /// Resolves a `reveal_at` marker (block ID, cite, or section ID) to its `(start_ord, end_ord)`
+    /// reading bounds. Single blocks return `(ord, ord)`; section IDs span all blocks in that section.
+    pub fn marker_ord_bounds(&self, marker: &str) -> Option<(u32, u32)> {
+        if let Some(block) = self.block_by_id(marker) {
+            return Some((block.ord, block.ord));
+        }
+        if let Some(block) = self
+            .blocks
+            .iter()
+            .find(|b| b.cite.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(marker)))
+        {
+            return Some((block.ord, block.ord));
+        }
+        let mut range: Option<(u32, u32)> = None;
+        for block in &self.blocks {
+            if block.section_id == marker {
+                range = Some(match range {
+                    Some((lo, hi)) => (lo.min(block.ord), hi.max(block.ord)),
+                    None => (block.ord, block.ord),
+                });
+            }
+        }
+        if range.is_some() {
+            return range;
+        }
+        self.manifest
+            .outline
+            .iter()
+            .find(|o| o.id == marker)
+            .map(|o| (o.start_ord, o.start_ord))
+    }
+
+    /// Resolves a `reveal_at` marker (block ID or section ID) to its unlocking reading ordinal.
+    pub fn ord_of_marker(&self, marker: &str) -> Option<u32> {
+        self.marker_ord_bounds(marker).map(|(start, _)| start)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextQuoteSelector {
+    pub exact: String,
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DualKeyAnchor {
+    pub doc_id: String,
+    pub edition_id: String,
+    pub block_id: String,
+    pub start: usize,
+    pub end: usize,
+    pub quote: TextQuoteSelector,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cite_hint: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayKind {
+    Codex,
+    Timeline,
+    Citations,
+    Editorial,
+    Notes,
+    Lexical,
+}
+
+/// Ordered epistemic trust tier: `Generated < Grounded < Curated`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provenance {
+    Generated,
+    Grounded,
+    Curated,
+}
+
+impl Provenance {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Generated => "generated",
+            Self::Grounded => "grounded",
+            Self::Curated => "curated",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Draft,
+    Reviewed,
+    Stable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CompilerMeta {
+    pub pipeline_version: String,
+    #[serde(default)]
+    pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_hash: Option<String>,
+    #[serde(default)]
+    pub refpacks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverlayManifest {
+    pub schema: u32,
+    pub overlay_id: String,
+    pub kind: OverlayKind,
+    #[serde(default)]
+    pub target_works: Vec<String>,
+    pub provenance: Provenance,
+    pub status: ReviewStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiler: Option<CompilerMeta>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    Entity,
+    Concept,
+    Event,
+    Work,
+    Passage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum SourceRef {
+    Passage {
+        doc_id: String,
+        block_id: String,
+    },
+    External {
+        #[serde(rename = "ref")]
+        uri: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+}
+
+/// Tagged horizon facet: reading-order spoilers always carry `reveal_at`,
+/// historical-era facets always carry a valid `HistoricalDate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "axis", rename_all = "snake_case")]
+pub enum HorizonFacet {
+    ReadingOrder {
+        reveal_at: String,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<SourceRef>,
+    },
+    HistoricalEra {
+        at: HistoricalDate,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sources: Vec<SourceRef>,
+    },
+}
+
+impl HorizonFacet {
+    pub fn summary(&self) -> &str {
+        match self {
+            Self::ReadingOrder { summary, .. } | Self::HistoricalEra { summary, .. } => summary,
+        }
+    }
+
+    pub fn body(&self) -> Option<&str> {
+        match self {
+            Self::ReadingOrder { body, .. } | Self::HistoricalEra { body, .. } => body.as_deref(),
+        }
+    }
+
+    pub fn sources(&self) -> &[SourceRef] {
+        match self {
+            Self::ReadingOrder { sources, .. } | Self::HistoricalEra { sources, .. } => sources,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: NodeId,
+    pub kind: NodeKind,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_span: Option<TimeSpan>,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub horizons: Vec<HorizonFacet>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceRef>,
+    pub provenance: Provenance,
+    pub status: ReviewStatus,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeKind {
+    Mentions,
+    Cites,
+    Influences,
+    ContrastsWith,
+    ContemporaryWith,
+    PartOf,
+    MemberOf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edge {
+    pub from: NodeId,
+    pub to: NodeId,
+    pub kind: EdgeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<DualKeyAnchor>,
+    pub provenance: Provenance,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnchorRole {
+    Mention,
+    Citation,
+    FootnoteRef,
+    ThemeSpan,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpanAnchor {
+    pub id: String,
+    pub anchor: DualKeyAnchor,
+    pub target: NodeId,
+    pub role: AnchorRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+    pub provenance: Provenance,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OverlayBundle {
+    pub manifest: OverlayManifest,
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+    pub anchors: Vec<SpanAnchor>,
+    /// Loaded optional Markdown body text keyed by `body_file` relative path.
+    pub bodies: BTreeMap<String, String>,
+}
+
+/// Append-only reading and curation events stored in `events/<host>-YYYY-MM.jsonl`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum UserEvent {
+    Progress {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        doc_id: String,
+        block_id: String,
+        ord: u32,
+    },
+    Bookmark {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        doc_id: String,
+        block_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    Highlight {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        id: String,
+        anchor: DualKeyAnchor,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+    },
+    NodeOverride {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        node_id: NodeId,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+        status: ReviewStatus,
+    },
+    Crystallize {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        id: String,
+        anchor: DualKeyAnchor,
+        question: String,
+        answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_node: Option<NodeId>,
+    },
+    PromoteWiki {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        node_id: NodeId,
+        rel_path: String,
+    },
+    CaptureCard {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        deck_id: String,
+        card_id: String,
+        source_locator: String,
+    },
+}
+
+impl UserEvent {
+    pub fn ts(&self) -> DateTime<Utc> {
+        match self {
+            Self::Progress { ts, .. }
+            | Self::Bookmark { ts, .. }
+            | Self::Highlight { ts, .. }
+            | Self::NodeOverride { ts, .. }
+            | Self::Crystallize { ts, .. }
+            | Self::PromoteWiki { ts, .. }
+            | Self::CaptureCard { ts, .. } => *ts,
+        }
+    }
+
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Progress { host, .. }
+            | Self::Bookmark { host, .. }
+            | Self::Highlight { host, .. }
+            | Self::NodeOverride { host, .. }
+            | Self::Crystallize { host, .. }
+            | Self::PromoteWiki { host, .. }
+            | Self::CaptureCard { host, .. } => host,
+        }
+    }
+
+    pub fn schema(&self) -> u32 {
+        match self {
+            Self::Progress { schema, .. }
+            | Self::Bookmark { schema, .. }
+            | Self::Highlight { schema, .. }
+            | Self::NodeOverride { schema, .. }
+            | Self::Crystallize { schema, .. }
+            | Self::PromoteWiki { schema, .. }
+            | Self::CaptureCard { schema, .. } => *schema,
+        }
+    }
+}
+
+/// Complete in-memory view of a library plus optional curated OKF wiki pages.
+#[derive(Clone, Debug, Default)]
+pub struct LibraryState {
+    pub docs: BTreeMap<String, CanonicalDoc>,
+    pub overlays: BTreeMap<String, OverlayBundle>,
+    pub events: Vec<UserEvent>,
+    pub wiki_pages: Vec<crate::interop::OkfPage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn node_id_roundtrip_and_rejection() {
+        let wd: NodeId = "wd:Q9235".parse().unwrap();
+        assert_eq!(wd, NodeId::Wikidata(9235));
+        assert_eq!(wd.to_string(), "wd:Q9235");
+
+        let work: NodeId = "work:brothers-karamazov/alyosha".parse().unwrap();
+        assert_eq!(
+            work,
+            NodeId::WorkScoped {
+                work: "brothers-karamazov".into(),
+                slug: "alyosha".into(),
+            }
+        );
+
+        let local: NodeId = "local:dialectic".parse().unwrap();
+        assert_eq!(local.to_string(), "local:dialectic");
+
+        assert!("wd:Q0".parse::<NodeId>().is_err());
+        assert!("wd:abc".parse::<NodeId>().is_err());
+        assert!("work:missing-slash".parse::<NodeId>().is_err());
+        assert!("unknown:foo".parse::<NodeId>().is_err());
+    }
+
+    #[test]
+    fn historical_date_ordering_and_bce() {
+        let socrates: HistoricalDate = "-0399".parse().unwrap();
+        let plotinus: HistoricalDate = "0204".parse().unwrap();
+        let theses: HistoricalDate = "1845-04".parse().unwrap();
+        let commune: HistoricalDate = "1871-03-18".parse().unwrap();
+
+        assert!(socrates < plotinus);
+        assert!(plotinus < theses);
+        assert!(theses < commune);
+        assert_eq!(socrates.to_string(), "-0399");
+        assert_eq!(commune.to_string(), "1871-03-18");
+
+        assert!("1871-02-29".parse::<HistoricalDate>().is_err());
+        assert!("1871-13-01".parse::<HistoricalDate>().is_err());
+        assert!("2000-02-29".parse::<HistoricalDate>().is_ok());
+    }
+}

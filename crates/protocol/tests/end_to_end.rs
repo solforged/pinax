@@ -1,0 +1,333 @@
+use chrono::{DateTime, Utc};
+use pinax_protocol::{
+    HorizonCursor, HorizonFacet, InlineLink, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
+    Provenance, RailNote, ReanchorOutcome, ReviewStatus, SourceRef, UserEvent, reanchor_overlay,
+    resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
+};
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn load_fixture_store() -> LibraryStore {
+    let root = repo_root();
+    LibraryStore::new(
+        root.join("fixtures/library"),
+        Some(root.join("fixtures/wiki")),
+        "test-host".into(),
+    )
+}
+
+#[test]
+fn fixture_library_passes_strict_validation_cleanly() {
+    let library = load_fixture_store().load().unwrap();
+    let report = validate_library(&library);
+    assert_eq!(report.errors(), 0, "unexpected errors: {:?}", report.issues);
+    assert_eq!(
+        report.warnings(),
+        0,
+        "unexpected warnings: {:?}",
+        report.issues
+    );
+}
+
+#[test]
+fn epistemic_cascade_curated_wiki_and_user_override_win() {
+    let mut library = load_fixture_store().load().unwrap();
+
+    // 1. Wiki page with `x-pinax-id: wd:Q9235` overrides generated Hegel overlay while keeping aliases.
+    let hegel_id: NodeId = "wd:Q9235".parse().unwrap();
+    let card = resolve_node(&library, &hegel_id, &HorizonCursor::Unrestricted).unwrap();
+    assert_eq!(card.provenance, Provenance::Curated);
+    assert_eq!(card.status, ReviewStatus::Stable);
+    assert_eq!(card.wiki_path.as_deref(), Some("entities/hegel.md"));
+    assert!(card.summary.contains("Curated personal notes"));
+    assert!(card.aliases.iter().any(|a| a == "G. W. F. Hegel"));
+
+    // 2. Wiki page matched unambiguously by alias (`Praxis` -> `local:praxis`) also overrides draft overlay.
+    let praxis_id: NodeId = "local:praxis".parse().unwrap();
+    let praxis = resolve_node(&library, &praxis_id, &HorizonCursor::Unrestricted).unwrap();
+    assert_eq!(praxis.provenance, Provenance::Curated);
+    assert_eq!(praxis.wiki_path.as_deref(), Some("concepts/praxis.md"));
+
+    // 3. Explicit user `NodeOverride` event beats even the wiki page.
+    let ts = DateTime::parse_from_rfc3339("2026-12-21T20:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    library.events.push(UserEvent::NodeOverride {
+        schema: 1,
+        ts,
+        host: "hyperion".into(),
+        node_id: hegel_id.clone(),
+        summary: "Direct override from active reading session.".into(),
+        body: None,
+        status: ReviewStatus::Reviewed,
+    });
+    let overridden = resolve_node(&library, &hegel_id, &HorizonCursor::Unrestricted).unwrap();
+    assert_eq!(overridden.provenance, Provenance::Curated);
+    assert_eq!(
+        overridden.summary,
+        "Direct override from active reading session."
+    );
+}
+
+#[test]
+fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
+    let library = load_fixture_store().load().unwrap();
+
+    // Hover "Ludwig Feuerbach" in Kołakowski ch06.p001 (bytes 13..29).
+    let cards = resolve_hover(
+        &library,
+        "kolakowski-main-currents-v1",
+        "ch06.p001",
+        15,
+        &HorizonCursor::Unrestricted,
+    );
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].node_id, "wd:Q76422".parse().unwrap());
+    // Follow nested `passage:marx-theses-on-feuerbach#Thesis I` directly from Feuerbach's tooltip!
+    let thesis_link = cards[0]
+        .links
+        .iter()
+        .find_map(|pl| match &pl.link {
+            InlineLink::Passage { work_id, locator } if locator == "Thesis I" => {
+                Some((work_id.as_str(), locator.as_str()))
+            }
+            _ => None,
+        })
+        .expect("Feuerbach summary should contain Thesis I passage link");
+    let passage = resolve_passage(&library, thesis_link.0, thesis_link.1, 0).unwrap();
+    assert_eq!(passage.target_block_id, "th01");
+    assert!(passage.blocks[0].text.contains("sensuous human activity"));
+
+    // Cross-book identity: hovering "Belinsky" in Dostoyevsky resolves the exact same wd:Q46863 as Kołakowski!
+    let bk_cards = resolve_hover(
+        &library,
+        "brothers-karamazov",
+        "bk01.ch04.p001",
+        135,
+        &HorizonCursor::Unrestricted,
+    );
+    let kol_cards = resolve_hover(
+        &library,
+        "kolakowski-main-currents-v1",
+        "ch06.p002",
+        130,
+        &HorizonCursor::Unrestricted,
+    );
+    assert_eq!(bk_cards[0].node_id, kol_cards[0].node_id);
+    assert_eq!(bk_cards[0].node_id, "wd:Q46863".parse().unwrap());
+}
+
+#[test]
+fn viewport_synced_rail_projects_sorted_timeline_transclusions_and_notes() {
+    let library = load_fixture_store().load().unwrap();
+    let rail = resolve_rail(
+        &library,
+        "kolakowski-main-currents-v1",
+        1,
+        2,
+        &HorizonCursor::Unrestricted,
+    )
+    .unwrap();
+
+    // Chronological historical timeline: 1848 before 1871-03-18 Paris Commune.
+    assert_eq!(rail.events.len(), 2);
+    assert_eq!(rail.events[0].node_id, "wd:Q130631".parse().unwrap());
+    assert_eq!(rail.events[1].node_id, "wd:Q133132".parse().unwrap());
+
+    // Cross-work passage peeks automatically populated with Marx Theses excerpts.
+    assert!(rail.passages.iter().any(|p| {
+        p.work_id == "marx-theses-on-feuerbach"
+            && p.locator == "Thesis XI"
+            && p.excerpt
+                .as_deref()
+                .is_some_and(|t| t.contains("point is to change it"))
+    }));
+
+    // Curated wiki pages, user highlights, and crystallized Q&As all appear in the rail.
+    assert!(rail.notes.iter().any(|n| matches!(
+        n,
+        RailNote::Wiki { rel_path, .. } if rel_path == "entities/hegel.md"
+    )));
+    assert!(rail.notes.iter().any(|n| matches!(
+        n,
+        RailNote::Highlight { id, .. } if id == "hl-kol-1"
+    )));
+    assert!(rail.notes.iter().any(|n| matches!(
+        n,
+        RailNote::Crystallized { id, .. } if id == "cr-kol-1"
+    )));
+}
+
+#[test]
+fn dostoyevsky_reading_order_horizons_prevent_spoilers_and_advance_with_cursor() {
+    let library = load_fixture_store().load().unwrap();
+    let zosima_id: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
+    let alyosha_id: NodeId = "work:brothers-karamazov/alexei-karamazov"
+        .parse()
+        .unwrap();
+
+    // At Book I Ch 1 (ord 1), Zosima has not been introduced yet (revealed at bk01.ch04, ord 2).
+    let at_ch1 = HorizonCursor::ReadingOrder {
+        doc_id: "brothers-karamazov".into(),
+        ord: 1,
+    };
+    let zosima_early = resolve_node(&library, &zosima_id, &at_ch1).unwrap();
+    assert!(zosima_early.spoiler_gated);
+    assert!(!zosima_early.summary.contains("hermitage"));
+
+    // At Book I Ch 4 (ord 3), Zosima unlocks and Alyosha shows his monastery novice facet.
+    let at_ch4 = HorizonCursor::ReadingOrder {
+        doc_id: "brothers-karamazov".into(),
+        ord: 3,
+    };
+    let zosima_ch4 = resolve_node(&library, &zosima_id, &at_ch4).unwrap();
+    assert!(!zosima_ch4.spoiler_gated);
+    assert!(zosima_ch4.summary.contains("Spiritual elder"));
+
+    let alyosha_ch4 = resolve_node(&library, &alyosha_id, &at_ch4).unwrap();
+    assert!(alyosha_ch4.summary.contains("Twenty-year-old novice"));
+
+    // At Book IV Ch 1 (ord 5), Alyosha advances to the post-blessing facet.
+    let at_bk4 = HorizonCursor::ReadingOrder {
+        doc_id: "brothers-karamazov".into(),
+        ord: 5,
+    };
+    let alyosha_bk4 = resolve_node(&library, &alyosha_id, &at_bk4).unwrap();
+    assert!(alyosha_bk4.summary.contains("Sent into the world"));
+}
+
+#[test]
+fn dual_key_reanchoring_recovers_all_dostoyevsky_spans_on_alternate_edition() {
+    let library = load_fixture_store().load().unwrap();
+    let overlay = library.overlays.get("bk-characters-codex").unwrap();
+    let alt_doc =
+        LibraryStore::load_doc_dir(&repo_root().join("fixtures/alt-editions/brothers-karamazov-alt"))
+            .unwrap();
+
+    let report = reanchor_overlay(overlay, &alt_doc);
+    assert_eq!(report.exact, 0); // Every block ID shifted in alt edition!
+    assert_eq!(report.reanchored, 7);
+    assert_eq!(report.ambiguous, 0);
+    assert_eq!(report.orphaned, 0);
+
+    // Confirm bk-a6 disambiguated the SECOND "Alyosha" in b4.c1.p02 via prefix "Later that morning ".
+    let bk_a6 = report
+        .entries
+        .iter()
+        .find(|e| e.anchor_id == "bk-a6")
+        .unwrap();
+    match &bk_a6.outcome {
+        ReanchorOutcome::Reanchored {
+            block_id,
+            start,
+            end,
+            ..
+        } => {
+            assert_eq!(block_id, "b4.c1.p02");
+            let blk = alt_doc.block_by_id(block_id).unwrap();
+            assert_eq!(&blk.text[*start..*end], "Alyosha");
+            assert!(blk.text[..*start].ends_with("Later that morning "));
+        }
+        other => panic!("expected reanchored bk-a6, got {other:?}"),
+    }
+}
+
+#[test]
+fn validator_catches_quote_mismatch_broken_links_and_spoiler_leaks() {
+    let mut library = load_fixture_store().load().unwrap();
+
+    // Inject (1) a quote mismatch, (2) a broken inline node link, and (3) a reading-order spoiler leak.
+    let bk = library.overlays.get_mut("bk-characters-codex").unwrap();
+    bk.anchors[0].anchor.quote.exact = "Wrong Name".into();
+    bk.nodes[0]
+        .summary
+        .push_str(" See [Ghost](node:work:brothers-karamazov/missing).");
+    if let Some(HorizonFacet::ReadingOrder { sources, .. }) = bk.nodes[1].horizons.get_mut(0) {
+        // Book I Ch 1 facet citing a Book IV Ch 1 block -> spoiler leak!
+        sources.push(SourceRef::Passage {
+            doc_id: "brothers-karamazov".into(),
+            block_id: "bk04.ch01.p001".into(),
+        });
+    }
+
+    let report = validate_library(&library);
+    assert!(report.errors() >= 3, "expected >=3 errors, got {:?}", report.issues);
+    assert!(report.issues.iter().any(|i| i.message.contains("quote mismatch")));
+    assert!(report.issues.iter().any(|i| i.message.contains("broken inline node link")));
+    assert!(report.issues.iter().any(|i| i.message.contains("spoiler leak")));
+}
+
+#[test]
+fn promote_wiki_and_capture_mneme_card_roundtrip_on_disk() {
+    let unique = format!("pinax-test-{}", std::process::id());
+    let temp = std::env::temp_dir().join(unique);
+    let _ = std::fs::remove_dir_all(&temp);
+    let lib_dir = temp.join("library");
+    let wiki_dir = temp.join("wiki");
+    std::fs::create_dir_all(&lib_dir).unwrap();
+    std::fs::create_dir_all(&wiki_dir).unwrap();
+
+    let fixture_lib = load_fixture_store().load().unwrap();
+    let feuerbach = fixture_lib
+        .overlays
+        .get("kolakowski-v1-codex")
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|n| n.id == "wd:Q76422".parse().unwrap())
+        .unwrap()
+        .clone();
+
+    let store = LibraryStore::new(lib_dir.clone(), Some(wiki_dir.clone()), "hyperion".into());
+    let now = DateTime::parse_from_rfc3339("2026-12-21T19:30:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+
+    let promoted = store.promote_node_to_wiki(&feuerbach, None, now).unwrap();
+    assert!(promoted.exists());
+    // Refuses accidental overwrite of curated file.
+    assert!(store.promote_node_to_wiki(&feuerbach, None, now).is_err());
+
+    let card = MnemeCard {
+        id: "kolakowski-v1/feuerbach-thesis-1".into(),
+        kind: MnemeCardKind::Concept,
+        tags: vec!["feuerbach".into(), "marxism".into()],
+        source: Some("passage:marx-theses-on-feuerbach#th01".into()),
+        prompt: "What defect does Marx attribute to Feuerbach's materialism in Thesis I?".into(),
+        code: None,
+        code_lang: None,
+        answer: "It treats sensuous reality only as an object of contemplation rather than active human praxis.".into(),
+        notes: None,
+        created_at: now,
+        suspended: false,
+    };
+    let deck_path = store
+        .capture_mneme_card(
+            "kolakowski-v1",
+            "Main Currents Vol. 1",
+            Some("passage:kolakowski-main-currents-v1#ch06"),
+            card,
+            now,
+        )
+        .unwrap();
+    assert!(deck_path.exists());
+
+    // Reloading the temp library picks up the promoted OKF page and appended events cleanly.
+    let reloaded = store.load().unwrap();
+    assert_eq!(reloaded.wiki_pages.len(), 1);
+    assert_eq!(
+        reloaded.wiki_pages[0].x_pinax_id,
+        Some("wd:Q76422".parse().unwrap())
+    );
+    assert_eq!(reloaded.events.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

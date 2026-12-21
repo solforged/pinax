@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "overlay_id": "bk-characters-codex",
+  "kind": "codex",
+  "target_works": ["brothers-karamazov"],
+  "provenance": "generated",
+  "status": "reviewed",
+  "compiler": {
+    "pipeline_version": "0.1.0",
+    "models": ["fixture-seed"]
+  }
+}

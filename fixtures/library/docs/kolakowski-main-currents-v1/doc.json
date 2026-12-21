@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "work_id": "kolakowski-main-currents-v1",
+  "edition_id": "sample-study-fixture",
+  "title": "Main Currents of Marxism, Vol. 1: The Founders (Study Fixture)",
+  "authors": ["Leszek Kołakowski"],
+  "language": "en",
+  "source_format": "epub",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+  "canonical_cite_scheme": null,
+  "outline": [
+    { "id": "ch06", "level": 1, "label": "VI", "title": "The Young Hegelians and Praxis", "start_ord": 0 }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "work_id": "marx-theses-on-feuerbach",
+  "edition_id": "public-domain-1845",
+  "title": "Theses on Feuerbach",
+  "authors": ["Karl Marx"],
+  "language": "en",
+  "source_format": "markdown",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+  "canonical_cite_scheme": "thesis",
+  "outline": [
+    { "id": "theses", "level": 1, "label": "I-XI", "title": "Theses on Feuerbach", "start_ord": 0 }
+  ]
+}
