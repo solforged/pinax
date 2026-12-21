@@ -231,7 +231,12 @@ fn main() -> ExitCode {
         };
     }
 
-    let library = match store.load() {
+    // Validation and re-anchoring report on the anchors as stored; everything else reads them.
+    let loaded = match cli.command {
+        Commands::Validate { .. } | Commands::Reanchor { .. } => store.load(),
+        _ => store.load_placed(),
+    };
+    let library = match loaded {
         Ok(lib) => lib,
         Err(err) => {
             eprintln!("pinax: failed to load library: {err}");

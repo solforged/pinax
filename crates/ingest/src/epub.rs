@@ -28,6 +28,10 @@ pub enum IngestError {
     InvalidEpub(String),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(
+        "{dir} already holds edition '{edition_id}' from a different source file; use another work id, or remove that directory first to replace the text"
+    )]
+    DifferentSource { dir: PathBuf, edition_id: String },
 }
 
 #[derive(Clone, Debug)]
@@ -251,9 +255,29 @@ pub fn ingest_epub_reader<R: Read + Seek>(
     })
 }
 
+/// Refuses to replace a work's canonical text with text from another source file. Re-ingesting
+/// the same file is allowed, since loading re-fits anchors when block boundaries shift.
+fn ensure_same_source(doc_dir: &Path, manifest: &DocManifest) -> Result<(), IngestError> {
+    let path = doc_dir.join("doc.json");
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(IngestError::Io { path, source }),
+    };
+    let existing: DocManifest = serde_json::from_slice(&raw)?;
+    if existing.source_sha256 != manifest.source_sha256 {
+        return Err(IngestError::DifferentSource {
+            dir: doc_dir.to_path_buf(),
+            edition_id: existing.edition_id,
+        });
+    }
+    Ok(())
+}
+
 /// Writes an ingested document (and optional deterministic endnotes overlay) into `<library_root>`.
 pub fn write_ingested(library_root: &Path, result: &IngestResult) -> Result<PathBuf, IngestError> {
     let doc_dir = library_root.join("docs").join(&result.doc.manifest.work_id);
+    ensure_same_source(&doc_dir, &result.doc.manifest)?;
     fs::create_dir_all(&doc_dir).map_err(|source| IngestError::Io {
         path: doc_dir.clone(),
         source,
@@ -1652,5 +1676,23 @@ mod tests {
 
         assert_eq!(res.doc.manifest.outline[0].title, "I. The Origins of Dialectic");
         assert!(res.doc.blocks[1].text.contains("Plotinus\u{2014}like"));
+
+        // Re-ingesting the same file is fine; another file must not replace the text.
+        let library = std::env::temp_dir().join(format!("pinax-ingest-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&library);
+        let doc_dir = write_ingested(&library, &res).unwrap();
+        write_ingested(&library, &res).unwrap();
+        let stored = fs::read(doc_dir.join("doc.json")).unwrap();
+
+        let mut other = res;
+        other.doc.manifest.edition_id = "new-translation".into();
+        other.doc.manifest.source_sha256 = "22".repeat(32);
+        let err = write_ingested(&library, &other).unwrap_err();
+        assert!(matches!(
+            &err,
+            IngestError::DifferentSource { edition_id, .. } if edition_id == "pdf-conv"
+        ));
+        assert_eq!(fs::read(doc_dir.join("doc.json")).unwrap(), stored);
+        let _ = fs::remove_dir_all(&library);
     }
 }

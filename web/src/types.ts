@@ -49,10 +49,19 @@ export interface OverlaySummary {
   anchor_count: number;
 }
 
+export interface UnplacedAnchor {
+  origin: string;
+  anchor_id: string;
+  doc_id: string;
+  quote: string;
+  ambiguous: boolean;
+}
+
 export interface LibraryOverview {
   docs: WorkSummary[];
   overlays: OverlaySummary[];
   wiki_page_count: number;
+  unplaced: UnplacedAnchor[];
 }
 
 export interface InlineMark {
