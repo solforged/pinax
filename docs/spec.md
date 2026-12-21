@@ -7,7 +7,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
 ## 1. Design invariants
 
 1. **Plain inspectable source of truth.** Every canonical document, overlay, and reading event log is stored as UTF-8 JSON, JSONL, or CommonMark Markdown. SQLite databases, full-text indexes, and compressed client wire packs are strictly derived and disposable.
-2. **Immutable texts, separable overlays.** Works are normalized once per edition into semantic blocks. Overlays never mutate a document and anchor independently via dual-key locators so copyrighted works stay private while overlays remain versionable and re-anchorable across editions.
+2. **Immutable texts, separable overlays.** Each version of a work is normalized once into semantic blocks. Overlays never mutate a document and anchor independently via dual-key locators so copyrighted works stay private while overlays remain versionable and re-anchorable across editions.
 3. **One graph behind three lenses.** Inline nested tooltips, cross-work passage peeks, and viewport-synced historical/source rails are projections over one typed graph (`Node`, `Edge`, `SpanAnchor`).
 4. **Explicit epistemic provenance.** Every node, edge, and anchor carries a `provenance` tier (`curated`, `grounded`, or `generated`) and `status` (`draft`, `reviewed`, or `stable`). Resolution merges layers in strict precedence order: `curated` > `grounded` > `generated`.
 5. **Parse at boundaries, validate deterministically.** Every model-compiled or hand-authored overlay must pass strict deterministic validation before entering a library.
@@ -18,9 +18,12 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
 <library>/
   docs/
     <work_id>/
-      doc.json          # DocManifest (schema: 1)
-      blocks.jsonl      # Ordered Block records
-      assets/           # Optional figures or PDF page facsimiles
+      work.json           # WorkRecord (schema: 1): what is true of every version
+      <edition_id>/       # One version: an edition of the original, or a translation
+        doc.json          # DocManifest (schema: 1)
+        blocks.jsonl      # Ordered Block records
+        places.jsonl      # Optional PlaceRow records: where work addresses fall in the text
+        assets/           # Optional figures or PDF page facsimiles
   overlays/
     <overlay_id>/
       overlay.json      # OverlayManifest (schema: 1)
@@ -34,30 +37,54 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
 
 Identifiers (`work_id`, `edition_id`, `overlay_id`, `section_id`, `block_id`) use lowercase ASCII letters, digits, `.`, `-`, and `_`.
 
-## 3. Canonical document bundle
+## 3. Works and their versions
 
-### 3.1 `doc.json` (`DocManifest`)
+A **work** is what its versions share: the *Iliad*. A **version** is one text of it: Monro and Allen's Greek, Murray's English. Everything the reader builds up (read-to mark, highlights, notes, codex entries) belongs to the work, and each version shows it.
+
+### 3.1 `work.json` (`WorkRecord`)
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `schema` | `u32` | Yes | Must be `1` |
-| `work_id` | `string` | Yes | Stable work identifier across editions (e.g. `brothers-karamazov`) |
-| `edition_id` | `string` | Yes | Specific witness or translation (e.g. `garnett-1912`) |
-| `title` | `string` | Yes | Full title of the work |
+| `work_id` | `string` | Yes | Stable work identifier (e.g. `iliad`); same as the directory name |
+| `title` | `string` | Yes | Usual title in the reader's language |
+| `original_title` | `string?` | No | Title in the original language |
 | `authors` | `string[]` | Yes | Ordered author names |
-| `language` | `string` | Yes | BCP-47 language tag (e.g. `en`, `ru`, `grc`) |
-| `source_format` | `string` | Yes | `epub`, `pdf`, `markdown`, `tei`, or `plain` |
-| `source_sha256` | `string` | Yes | SHA-256 hex digest of the ingested source artifact |
-| `canonical_cite_scheme` | `string?` | No | Optional traditional citation scheme (e.g. `bekker`, `stephanus`, `book.line`) |
-| `outline` | `OutlineEntry[]` | Yes | Ordered section tree entries (`id`, `level`, `label`, `title`, `start_ord`) |
+| `language` | `string?` | No | BCP-47 tag of the original (e.g. `grc`) |
+| `written` | `string?` | No | When it was written, as shown to the reader |
+| `levels` | `string[]` | No | Names of the address levels, outermost first (e.g. `["Book", "Line"]`); see §3.4 |
+| `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
+| `details_from` | `map` | No | Where a field came from, by field name (e.g. `{"written": "wd:Q8275"}`); a field not listed came with the text |
 
-### 3.2 `blocks.jsonl` (`Block`)
+A codex marker (`reveal_at`), a `passage:` locator, and an event without an `edition_id` refer to the base version.
+
+### 3.2 `doc.json` (`DocManifest`)
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `schema` | `u32` | Yes | Must be `1` |
+| `work_id` | `string` | Yes | The work this is a version of |
+| `edition_id` | `string` | Yes | This version (e.g. `garnett-1912`); same as the directory name |
+| `title` | `string` | Yes | Title this version carries |
+| `contributors` | `Contributor[]` | No | `{ name, role }`, where `role` is `translator` or `editor` |
+| `language` | `string` | Yes | BCP-47 language tag (e.g. `en`, `ru`, `grc`) |
+| `published` | `string?` | No | When this version was published, as shown to the reader |
+| `license` | `string?` | No | Terms the text is under, when known (e.g. `CC BY-NC-SA 4.0`) |
+| `credits` | `string?` | No | Credit line its source asks for |
+| `source_format` | `string` | Yes | `epub`, `pdf`, `markdown`, `tei`, `plain`, or `glossa` |
+| `source_sha256` | `string` | Yes | SHA-256 hex digest of the ingested source artifact |
+| `block_count` | `u32` | Yes | Number of blocks, so a library can be listed without reading its texts |
+| `places` | `PlacesInfo?` | No | How `places.jsonl` was made; required when that file exists (§3.4) |
+| `outline` | `OutlineEntry[]` | Yes | Ordered section tree entries (`id`, `level`, `label`, `title`, `start_ord`) |
+| `details_from` | `map` | No | As in `work.json` |
+
+### 3.3 `blocks.jsonl` (`Block`)
 
 Each line is one immutable semantic block in strictly increasing `ord` order (`0, 1, 2, ...`):
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `id` | `string` | Yes | Unique block identifier within the work (e.g. `bk01.ch04.p001`) |
+| `id` | `string` | Yes | Unique block identifier within the version (e.g. `bk01.ch04.p001`) |
 | `ord` | `u32` | Yes | Zero-based reading order ordinal |
 | `section_id` | `string` | Yes | Enclosing `OutlineEntry.id` |
 | `kind` | `enum` | Yes | `heading`, `paragraph`, `blockquote`, `verse`, `footnote`, `figure`, or `table` |
@@ -69,9 +96,42 @@ Each line is one immutable semantic block in strictly increasing `ord` order (`0
 
 All string offsets (`start`, `end`) across Pinax v1 are half-open UTF-8 byte ranges `[start, end)` aligned on valid UTF-8 character boundaries.
 
-### 3.3 Replacing a document
+### 3.4 Addresses and `places.jsonl`
 
-A library holds one edition per `work_id`. An ingestor may rewrite `docs/<work_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing an edition is an explicit act: remove the directory, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4).
+An **address** names a passage of the work whatever the version: *Iliad* `6.466`, Mark `4.39`. It has one value per entry of `levels`, joined with `.`. Addresses compare level by level, runs of digits as numbers and the rest as text, so `9.44` has its place between `9.43` and `9.45` even in a version that omits it.
+
+A work without `levels` has no traditional numbering. Its addresses are the block ids of the base version, in block order, and the base version needs no `places.jsonl`.
+
+A **place** is a point in a version's text where an address begins. Each line of `places.jsonl` is one of:
+
+- `{ "block": "<block_id>", "at": [[0, "1.1"], [38, "1.2"]] }`: byte offsets in the block, increasing, each with the address that begins there. Rows follow block order.
+- `{ "missing": ["1.2", "1.45"] }`: this version has nothing for these addresses, first to last (a lost page of the Gothic Mark).
+
+The text of an address runs from the place with the greatest address not after it to the next place in the text. Hence:
+
+- A translation that runs verses 9.43 and 9.44 together has a place for `9.43` only, and both addresses show that text.
+- A version that puts verses in another order lists its places in its own text order.
+- An address inside a `missing` range has no text here, and is shown as absent.
+- Text before the first place, such as a preface, has no address and belongs to its version alone.
+
+`PlacesInfo` in `doc.json` says how far to trust them:
+
+- `{ "source": "native" }`: the numbering came with the text.
+- `{ "source": "aligned", "via": "<edition_id>", "within": 3 }`: Pinax worked them out by comparing this version with `via`, which has its own numbering. Nearly all are right to within `within` steps of the last level.
+
+Where a place may be off, a reader shows a longer passage: it widens the passage by `within` on each side and marks it as approximate. It never asks the user to line versions up. A better alignment replaces `places.jsonl` alone; texts, anchors, and events are untouched.
+
+### 3.5 Reading versions together
+
+`resolve_parallel(work_id, editions, section)` returns the rows of one section of the first version in `editions`, for reading side by side. Each cell holds whole blocks. A row ends where every version starts a block at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do.
+
+### 3.6 Details
+
+The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back. Importing again therefore never undoes a correction. Looking a work up elsewhere, as in Wikidata, writes to the files and names the source in `details_from`.
+
+### 3.7 Adding and replacing a version
+
+Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing a version is an explicit act: remove its directory, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4). The first version ingested becomes the `base`.
 
 An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
 
@@ -105,6 +165,12 @@ When applying an anchor to a target document `D`:
 2. **Section quote:** Search blocks in the section matching `cite_hint` (or `block_id`'s section prefix) for occurrences of `quote.exact`, scoring each candidate by longest common suffix of `quote.prefix` + longest common prefix of `quote.suffix`. If a unique best candidate exists (exact quote with either a single hit or a strictly highest context score > 0), status is `reanchored`.
 3. **Whole-work quote:** Repeat quote search across all blocks of `D`. A unique best candidate yields `reanchored`; tied top scores yield `ambiguous` with candidate offsets.
 4. **Normalized quote fallback:** Normalize ASCII/Unicode punctuation and case (folding typographic quotes/dashes and collapsing whitespace) across `D`. A unique best match yields `reanchored`; ties yield `ambiguous`; zero matches yield `orphaned`.
+
+### Anchors in other versions
+
+An anchor is stored once, against the version it was made in. In any other version of the work it covers the text of the same addresses: from the address its start falls in to the address its end falls in, each widened as §3.4 says. That is a passage, not the same words, so a reader marks it beside the text rather than underlining it. Nothing about it is stored.
+
+When the anchor's own version is no longer in the library, steps 1–4 are tried against the base version. `cite_hint` holds the address of the anchor's start when the work has `levels`, and its section id otherwise.
 
 ## 5. Standoff overlay bundle
 
@@ -207,8 +273,9 @@ Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schem
 ## 7. Personal event logs (`events/<host>-YYYY-MM.jsonl`)
 
 Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
-- `progress` (`doc_id`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
-- `bookmark` (`doc_id`, `block_id`, `label?`)
+- `progress` (`doc_id`, `edition_id?`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
+- `bookmark` (`doc_id`, `edition_id?`, `block_id`, `label?`)
+- `set_details` (`doc_id`, `edition_id?`, `changes`): corrections to the fields of `work.json`, or of that version's `doc.json` (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
@@ -220,7 +287,7 @@ Folding all logs in `(ts, host, line_order)` order yields deterministic state ac
 
 ### 7.1 Read-to mark
 
-Each work has one mark: the last block read. It is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
+Each work has one mark: the last block read, whichever version it was read in. Marks made in different versions are compared by the position of their addresses in the base version. It is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
 - `advance` (default): a chapter was finished. The mark moves only forward, so a log from another device cannot pull it back.
 - `set`: the reader placed the mark, forward or back. The start of the book is its first block.
 
@@ -233,7 +300,7 @@ Positions come from `block_id` in the loaded document; `ord` records where it wa
 
 ### 7.2 Names in more than one book
 
-`names_to_check` finds the labels and aliases of codex nodes in works that no overlay ties to them, and asks the reader about each `(doc_id, node_id)` pair once. Names match as whole words, ignoring case, spaces, and hyphens ("Hay Market" finds "Haymarket"), but a capitalized name needs a capital in the text. Other variant spellings need an alias.
+`names_to_check(doc_id)` finds the labels and aliases of codex nodes in a work that no overlay ties to them, and asks the reader about each `(doc_id, node_id)` pair once. It searches the whole text, so it runs for one work, when asked, and never as part of listing the library. Names match as whole words, ignoring case, spaces, and hyphens ("Hay Market" finds "Haymarket"), but a capitalized name needs a capital in the text. Other variant spellings need an alias.
 
 The latest `name_match.answer` stands:
 - `same`: every mention of the name in `doc_id` is linked to the node. These links are derived whenever the library is loaded or an answer changes, and are never written to an overlay, so a new alias or edition is picked up by itself.
@@ -251,7 +318,18 @@ Outside any one open book, a node shows only if every work whose `reading_order`
   - `notes`: user highlights, crystallized Q&As, and matched `~/wiki` notes anchored to the visible range.
 - `resolve_passage(work_id, locator, window)` → `PassageView` returning the target block plus `window` surrounding blocks before and after.
 
+- `resolve_parallel(work_id, editions, section)` → rows of matching passages (§3.5).
+
 Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
+
+### 8.1 What each request may read
+
+A library is meant to grow to thousands of works, so the files are laid out to let each request read little:
+
+- **Listing the library** reads `work.json`, `doc.json`, `overlay.json`, and the events. It never reads `blocks.jsonl`, `places.jsonl`, or `nodes.jsonl`.
+- **Opening a work** reads the versions shown and the overlays whose `target_works` name it.
+- **Recording an event** appends one line, then folds in that event. It never reads the library again.
+- **Searching every text**, or finding a name in all of them, may use an index. An index is derived: deleting it loses nothing, and it is rebuilt from the files.
 
 ## 9. Strict deterministic validation rules
 
@@ -264,3 +342,10 @@ An overlay fails validation if any of the following hold:
 5. Any `Edge` references a missing `from` or `to` `NodeId`.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
+
+A work fails validation if any of the following hold:
+
+8. `base` names a version that is not there, or a `work_id` or `edition_id` differs from its directory name.
+9. `block_count` differs from the number of blocks.
+10. `places.jsonl` names a missing block, has an offset out of bounds, off a character boundary, or not increasing, has an address without one value per level, or exists without `places` in `doc.json`.
+11. A work without `levels` has a place whose address is not a block id of the base version, or an aligned version's `via` is not a version of the work.
