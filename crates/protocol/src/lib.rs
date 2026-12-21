@@ -6,6 +6,7 @@ pub mod reanchor;
 pub mod resolve;
 pub mod store;
 pub mod validate;
+pub mod wikidata;
 
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
@@ -28,3 +29,4 @@ pub use resolve::{
 };
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};
+pub use wikidata::{WikidataItem, check_wikidata_names, wikidata_ids};

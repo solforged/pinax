@@ -1,11 +1,13 @@
 mod serve;
+mod wikidata;
 
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{EpubIngestOptions, ingest_epub_file, write_ingested};
 use pinax_protocol::{
     HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
-    reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail, validate_library,
+    check_wikidata_names, reanchor_overlay, resolve_hover, resolve_node, resolve_passage,
+    resolve_rail, validate_library, wikidata_ids,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -84,6 +86,10 @@ enum Commands {
     Validate {
         #[arg(long)]
         json: bool,
+        /// Also look up every Wikidata ID and list entries whose name Wikidata does not give that
+        /// item. Needs a network connection.
+        #[arg(long)]
+        wikidata: bool,
     },
     /// Resolve hover card(s) at a byte offset within a document block.
     Hover {
@@ -267,16 +273,36 @@ fn main() -> ExitCode {
 
     match cli.command {
         Commands::Ingest { .. } | Commands::Serve { .. } => unreachable!(),
-        Commands::Validate { json } => {
-            let report = validate_library(&library);
+        Commands::Validate { json, wikidata } => {
+            let mut report = validate_library(&library);
+            let mut names_checked = None;
+            let mut lookup_failed = false;
+            if wikidata {
+                let ids = wikidata_ids(&library);
+                match wikidata::fetch_items(&ids) {
+                    Ok(items) => {
+                        check_wikidata_names(&library, &items, &mut report);
+                        names_checked = Some(ids.len());
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "pinax validate: names not checked, Wikidata lookup failed: {err}"
+                        );
+                        lookup_failed = true;
+                    }
+                }
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
             } else if report.issues.is_empty() {
                 println!(
-                    "pinax validate: OK ({} docs, {} overlays, {} wiki pages)",
+                    "pinax validate: OK ({} docs, {} overlays, {} wiki pages{})",
                     library.docs.len(),
                     library.overlays.len(),
-                    library.wiki_pages.len()
+                    library.wiki_pages.len(),
+                    names_checked
+                        .map(|count| format!(", {count} Wikidata IDs"))
+                        .unwrap_or_default()
                 );
             } else {
                 for issue in &report.issues {
@@ -288,7 +314,7 @@ fn main() -> ExitCode {
                     report.warnings()
                 );
             }
-            if report.is_ok() {
+            if report.is_ok() && !lookup_failed {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE

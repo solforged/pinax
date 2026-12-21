@@ -44,7 +44,7 @@ impl ValidationReport {
         self.errors() == 0
     }
 
-    fn error(&mut self, scope: impl Into<String>, message: impl Into<String>) {
+    pub(crate) fn error(&mut self, scope: impl Into<String>, message: impl Into<String>) {
         self.issues.push(ValidationIssue {
             severity: Severity::Error,
             scope: scope.into(),
@@ -52,7 +52,7 @@ impl ValidationReport {
         });
     }
 
-    fn warn(&mut self, scope: impl Into<String>, message: impl Into<String>) {
+    pub(crate) fn warn(&mut self, scope: impl Into<String>, message: impl Into<String>) {
         self.issues.push(ValidationIssue {
             severity: Severity::Warning,
             scope: scope.into(),
