@@ -1,19 +1,29 @@
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::model::{
-    AnchorRole, Block, DocManifest, DualKeyAnchor, EdgeKind, HistoricalDate, HorizonFacet,
-    InlineMarkKind, LibraryState, Node, NodeId, NodeKind, OutlineEntry, OverlayKind, Provenance,
-    ReviewStatus, SourceRef, TimeSpan, UserEvent,
+    AnchorRole, Block, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, HistoricalDate,
+    HorizonFacet, InlineMarkKind, LibraryState, MarkMove, Node, NodeId, NodeKind, OutlineEntry,
+    OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
 use crate::reanchor::UnplacedAnchor;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// How far a work has been read: everything up to and including `block_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProgressState {
-    pub doc_id: String,
+pub struct ReadMark {
     pub block_id: String,
     pub ord: u32,
+    /// The last chapter read to its end, if any.
+    pub section_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingPosition {
+    pub read_to: Option<ReadMark>,
+    /// Last block whose spoilers may show: the mark, or the end of the open chapter when no unread
+    /// chapter comes before it.
+    pub limit: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,41 +54,25 @@ pub struct NodeOverrideState {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FoldedEvents {
-    pub progress: BTreeMap<String, ProgressState>,
     pub highlights: Vec<HighlightState>,
     pub crystallized: Vec<CrystallizedNote>,
     pub overrides: BTreeMap<NodeId, NodeOverrideState>,
     pub promoted_wiki: BTreeMap<NodeId, String>,
 }
 
-/// Deterministic fold over append-only per-host `UserEvent` logs.
-pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
-    let mut indexed: Vec<(usize, &UserEvent)> = events.iter().enumerate().collect();
-    indexed.sort_by(|(ia, a), (ib, b)| {
-        a.ts()
-            .cmp(&b.ts())
-            .then_with(|| a.host().cmp(b.host()))
-            .then_with(|| ia.cmp(ib))
-    });
+/// Sorts events into the `(ts, host, line)` order that every host agrees on.
+fn in_log_order<'a>(events: impl Iterator<Item = &'a UserEvent>) -> Vec<&'a UserEvent> {
+    let mut ordered: Vec<&UserEvent> = events.collect();
+    ordered.sort_by(|a, b| a.ts().cmp(&b.ts()).then_with(|| a.host().cmp(b.host())));
+    ordered
+}
 
+/// Deterministic fold over append-only per-host `UserEvent` logs. Reading progress needs the
+/// documents too, so `resolve_reading_position` folds that.
+pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
     let mut state = FoldedEvents::default();
-    for (_, ev) in indexed {
+    for ev in in_log_order(events.iter()) {
         match ev {
-            UserEvent::Progress {
-                doc_id,
-                block_id,
-                ord,
-                ..
-            } => {
-                state.progress.insert(
-                    doc_id.clone(),
-                    ProgressState {
-                        doc_id: doc_id.clone(),
-                        block_id: block_id.clone(),
-                        ord: *ord,
-                    },
-                );
-            }
             UserEvent::Highlight {
                 id,
                 anchor,
@@ -135,10 +129,106 @@ pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
                     .promoted_wiki
                     .insert(node_id.clone(), rel_path.clone());
             }
-            UserEvent::Bookmark { .. } | UserEvent::CaptureCard { .. } => {}
+            UserEvent::Progress { .. }
+            | UserEvent::Bookmark { .. }
+            | UserEvent::CaptureCard { .. } => {}
         }
     }
     state
+}
+
+/// Finds the block a work has been read to. Finishing a chapter never moves the mark back; only
+/// the reader does.
+fn marked_block<'a>(library: &LibraryState, doc: &'a CanonicalDoc) -> Option<&'a Block> {
+    let moves = library.events.iter().filter(
+        |ev| matches!(ev, UserEvent::Progress { doc_id, .. } if doc_id == doc.work_id()),
+    );
+    let mut marked: Option<&Block> = None;
+    for ev in in_log_order(moves) {
+        let UserEvent::Progress { block_id, mark, .. } = ev else {
+            continue;
+        };
+        let Some(block) = doc.block_by_id(block_id) else {
+            continue;
+        };
+        if *mark == MarkMove::Set || marked.is_none_or(|m| block.ord > m.ord) {
+            marked = Some(block);
+        }
+    }
+    marked
+}
+
+struct Section<'a> {
+    id: &'a str,
+    first: u32,
+    last: u32,
+}
+
+impl Section<'_> {
+    /// A part divider is a lone heading, not a chapter.
+    fn is_chapter(&self) -> bool {
+        self.last > self.first
+    }
+}
+
+fn sections(doc: &CanonicalDoc) -> Vec<Section<'_>> {
+    doc.blocks
+        .chunk_by(|a, b| a.section_id == b.section_id)
+        .map(|run| Section {
+            id: &run[0].section_id,
+            first: run[0].ord,
+            last: run[run.len() - 1].ord,
+        })
+        .collect()
+}
+
+/// The chapter a new reader starts on, past any preface.
+fn opening_chapter<'s, 'a>(sections: &'s [Section<'a>]) -> Option<&'s Section<'a>> {
+    let mut chapters = sections.iter().filter(|s| s.is_chapter());
+    chapters
+        .clone()
+        .find(|s| s.id.starts_with("chapter"))
+        .or_else(|| chapters.next())
+}
+
+/// Last block that counts as read. Front matter always does.
+fn read_through(sections: &[Section<'_>], marked: Option<&Block>) -> u32 {
+    let front_matter = opening_chapter(sections).map_or(0, |s| s.first.saturating_sub(1));
+    marked.map_or(0, |b| b.ord).max(front_matter)
+}
+
+/// Resolves how far a work has been read and what may show while `open_section` is on screen
+/// (`None` when the whole work is).
+pub fn resolve_reading_position(
+    library: &LibraryState,
+    work_id: &str,
+    open_section: Option<&str>,
+) -> Option<ReadingPosition> {
+    let doc = library.docs.get(work_id)?;
+    let marked = marked_block(library, doc);
+    let sections = sections(doc);
+    let read = read_through(&sections, marked);
+
+    let next = sections.iter().find(|s| s.is_chapter() && s.last > read);
+    let open = match open_section {
+        Some(id) => sections.iter().find(|s| s.id == id),
+        None => next,
+    };
+    let limit = match (open, next) {
+        (Some(open), Some(next)) if open.first > next.first => read,
+        (Some(open), _) => read.max(open.last),
+        (None, _) => read,
+    };
+
+    let read_to = marked.map(|block| ReadMark {
+        block_id: block.id.clone(),
+        ord: block.ord,
+        section_id: sections
+            .iter()
+            .rfind(|s| s.is_chapter() && s.last <= block.ord)
+            .map(|s| s.id.to_owned()),
+    });
+    Some(ReadingPosition { read_to, limit })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -770,8 +860,7 @@ pub struct WorkSummary {
     pub language: String,
     pub block_count: usize,
     pub outline: Vec<OutlineEntry>,
-    pub progress: Option<ProgressState>,
-    pub has_reading_horizons: bool,
+    pub read_to: Option<ReadMark>,
     pub has_historical_eras: bool,
     pub era_dates: Vec<HistoricalDate>,
 }
@@ -822,7 +911,7 @@ pub struct DocView {
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
-    pub has_reading_horizons: bool,
+    pub reading: ReadingPosition,
     pub era_dates: Vec<HistoricalDate>,
     pub active_section: Option<String>,
     pub active_section_title: Option<String>,
@@ -860,11 +949,10 @@ pub fn utf8_byte_to_utf16(text: &str, byte_idx: usize) -> Option<usize> {
 
 /// Summarizes all loaded works, overlays, reading progress, and available horizon axes.
 pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
-    let folded = fold_events(&library.events);
     let mut docs = Vec::with_capacity(library.docs.len());
 
     for doc in library.docs.values() {
-        let (has_reading_horizons, era_dates) = collect_work_horizon_axes(library, doc.work_id());
+        let era_dates = collect_era_dates(library, doc.work_id());
         docs.push(WorkSummary {
             work_id: doc.manifest.work_id.clone(),
             edition_id: doc.manifest.edition_id.clone(),
@@ -873,8 +961,8 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
             language: doc.manifest.language.clone(),
             block_count: doc.blocks.len(),
             outline: doc.manifest.outline.clone(),
-            progress: folded.progress.get(doc.work_id()).cloned(),
-            has_reading_horizons,
+            read_to: resolve_reading_position(library, doc.work_id(), None)
+                .and_then(|position| position.read_to),
             has_historical_eras: !era_dates.is_empty(),
             era_dates,
         });
@@ -909,7 +997,7 @@ pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView
 
 /// Builds a reader-ready document bundle, optionally paginated to one `section_id`.
 /// When `auto_paginate` is true and `section_id` is `None`, books with >200 blocks open on
-/// the user's saved progress section or the first substantive chapter.
+/// the first unread chapter.
 pub fn resolve_doc_view_section(
     library: &LibraryState,
     work_id: &str,
@@ -928,12 +1016,7 @@ pub fn resolve_doc_view_section(
             Some(sec.to_owned())
         }
     } else if auto_paginate && total_blocks > 200 && !doc.manifest.outline.is_empty() {
-        let saved_sec = folded
-            .progress
-            .get(work_id)
-            .and_then(|p| doc.block_by_id(&p.block_id))
-            .map(|b| b.section_id.clone());
-        saved_sec.or_else(|| pick_initial_section(doc))
+        Some(pick_opening_section(doc, marked_block(library, doc)))
     } else {
         None
     };
@@ -1043,7 +1126,7 @@ pub fn resolve_doc_view_section(
         }
     }
 
-    let (has_reading_horizons, era_dates) = collect_work_horizon_axes(library, work_id);
+    let reading = resolve_reading_position(library, work_id, chosen_section.as_deref())?;
 
     Some(DocView {
         manifest: doc.manifest.clone(),
@@ -1051,8 +1134,8 @@ pub fn resolve_doc_view_section(
         spans_by_block,
         inline_marks_by_block,
         highlights_by_block,
-        has_reading_horizons,
-        era_dates,
+        reading,
+        era_dates: collect_era_dates(library, work_id),
         active_section: chosen_section,
         active_section_title,
         prev_section,
@@ -1061,34 +1144,24 @@ pub fn resolve_doc_view_section(
     })
 }
 
-fn is_substantive_section(doc: &crate::model::CanonicalDoc, section_id: &str) -> bool {
-    doc.blocks
-        .iter()
-        .filter(|b| b.section_id == section_id)
-        .take(2)
-        .count()
-        >= 2
-}
-
-fn pick_initial_section(doc: &crate::model::CanonicalDoc) -> Option<String> {
-    // Prefer first chapter-level substantive section (skipping short prefaces/part dividers).
-    if let Some(ch) = doc.manifest.outline.iter().find(|o| {
-        o.id.starts_with("chapter") && is_substantive_section(doc, &o.id)
-    }) {
-        return Some(ch.id.clone());
-    }
-    doc.manifest
-        .outline
-        .iter()
-        .find(|o| is_substantive_section(doc, &o.id))
-        .or_else(|| doc.manifest.outline.first())
-        .map(|o| o.id.clone())
+/// The first unread chapter, or the last one in a finished book.
+fn pick_opening_section(doc: &CanonicalDoc, marked: Option<&Block>) -> String {
+    let sections = sections(doc);
+    let read = read_through(&sections, marked);
+    let mut chapters = sections.iter().filter(|s| s.is_chapter());
+    chapters
+        .clone()
+        .find(|s| s.last > read)
+        .or_else(|| chapters.next_back())
+        .map_or_else(|| doc.manifest.outline[0].id.clone(), |s| s.id.to_owned())
 }
 
 fn neighbor_content_sections(
-    doc: &crate::model::CanonicalDoc,
+    doc: &CanonicalDoc,
     current: &str,
 ) -> (Option<String>, Option<String>) {
+    let sections = sections(doc);
+    let is_chapter = |o: &&OutlineEntry| sections.iter().any(|s| s.id == o.id && s.is_chapter());
     let outline = &doc.manifest.outline;
     let Some(idx) = outline.iter().position(|o| o.id == current) else {
         return (None, None);
@@ -1096,12 +1169,12 @@ fn neighbor_content_sections(
     let prev = outline[..idx]
         .iter()
         .rev()
-        .find(|o| is_substantive_section(doc, &o.id))
+        .find(is_chapter)
         .or_else(|| idx.checked_sub(1).and_then(|i| outline.get(i)))
         .map(|o| o.id.clone());
     let next = outline[idx + 1..]
         .iter()
-        .find(|o| is_substantive_section(doc, &o.id))
+        .find(is_chapter)
         .or_else(|| outline.get(idx + 1))
         .map(|o| o.id.clone());
     (prev, next)
@@ -1256,27 +1329,22 @@ fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> Str
     out
 }
 
-fn collect_work_horizon_axes(library: &LibraryState, work_id: &str) -> (bool, Vec<HistoricalDate>) {
-    let mut has_reading = false;
+fn collect_era_dates(library: &LibraryState, work_id: &str) -> Vec<HistoricalDate> {
     let mut eras = BTreeSet::new();
     for overlay in library.overlays.values() {
         let targets_work = overlay.manifest.target_works.is_empty()
             || overlay.manifest.target_works.iter().any(|w| w == work_id)
             || overlay.anchors.iter().any(|a| a.anchor.doc_id == work_id);
+        if !targets_work {
+            continue;
+        }
         for node in &overlay.nodes {
             for h in &node.horizons {
-                match h {
-                    HorizonFacet::ReadingOrder { work_id: gated, .. } => {
-                        has_reading |= gated == work_id;
-                    }
-                    HorizonFacet::HistoricalEra { at, .. } => {
-                        if targets_work {
-                            eras.insert(*at);
-                        }
-                    }
+                if let HorizonFacet::HistoricalEra { at, .. } = h {
+                    eras.insert(*at);
                 }
             }
         }
     }
-    (has_reading, eras.into_iter().collect())
+    eras.into_iter().collect()
 }

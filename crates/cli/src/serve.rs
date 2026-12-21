@@ -1,9 +1,9 @@
 use chrono::Utc;
 use pinax_protocol::{
-    DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MnemeCard,
+    DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MarkMove, MnemeCard,
     MnemeCardKind, NodeId, SCHEMA_VERSION, TextQuoteSelector, UserEvent, resolve_codex,
     resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
-    resolve_passage, resolve_rail, search_work, validate_library,
+    resolve_passage, resolve_rail, resolve_reading_position, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,8 +71,11 @@ struct CrystallizeReq {
 #[derive(Deserialize)]
 struct ProgressReq {
     doc_id: String,
-    block_id: String,
-    ord: u32,
+    /// Chapter read to its end; `null` with `mark: "set"` puts the mark back at the start.
+    section_id: Option<String>,
+    mark: MarkMove,
+    /// Chapter on screen, so the reply can say what may show there.
+    open_section: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -440,19 +443,41 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let event = UserEvent::Progress {
-                schema: SCHEMA_VERSION,
-                ts: Utc::now(),
-                host: host.to_owned(),
-                doc_id: req.doc_id,
-                block_id: req.block_id,
-                ord: req.ord,
+            let Some(doc) = library.docs.get(&req.doc_id) else {
+                return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
             };
-            if let Err(err) = store.append_event(&event) {
-                return ApiResponse::error(500, format!("failed to write progress: {err}"));
+            let read_to = match (&req.section_id, req.mark) {
+                (Some(id), _) => doc.blocks.iter().rfind(|b| &b.section_id == id),
+                (None, MarkMove::Set) => doc.blocks.first(),
+                (None, MarkMove::Advance) => None,
+            };
+            let Some(block) = read_to else {
+                return ApiResponse::error(400, "'section_id' must name a section of the work");
+            };
+            let open = req.open_section.as_deref();
+            let marked = resolve_reading_position(library, &req.doc_id, open)
+                .and_then(|position| position.read_to)
+                .map(|mark| mark.ord);
+            let moves = match req.mark {
+                MarkMove::Advance => marked.is_none_or(|ord| block.ord > ord),
+                MarkMove::Set => marked != Some(block.ord),
+            };
+            if moves {
+                let event = UserEvent::Progress {
+                    schema: SCHEMA_VERSION,
+                    ts: Utc::now(),
+                    host: host.to_owned(),
+                    doc_id: req.doc_id.clone(),
+                    block_id: block.id.clone(),
+                    ord: block.ord,
+                    mark: req.mark,
+                };
+                if let Err(err) = store.append_event(&event) {
+                    return ApiResponse::error(500, format!("failed to write progress: {err}"));
+                }
+                library.events.push(event);
             }
-            library.events.push(event);
-            ApiResponse::json(200, &serde_json::json!({ "ok": true }))
+            ApiResponse::json(200, &resolve_reading_position(library, &req.doc_id, open))
         }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
@@ -763,6 +788,38 @@ mod tests {
         assert!(!is_same_origin(Some("http://127.0.0.1:9999"), host));
         assert!(!is_same_origin(Some("null"), host));
         assert!(!is_same_origin(Some("http://127.0.0.1:4324"), None));
+    }
+
+    #[test]
+    fn moving_the_mark_is_logged_only_when_it_moves() {
+        let temp = std::env::temp_dir().join(format!("pinax-mark-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let (_, mut lib) = load_fixtures();
+        let post = |lib: &mut LibraryState, section: &str, mark: &str| {
+            let body = format!(
+                r#"{{"doc_id":"brothers-karamazov","section_id":{section},"mark":"{mark}","open_section":"bk01.ch04"}}"#
+            );
+            let path = "/api/v1/events/progress";
+            let resp = dispatch_api(lib, &store, "test-host", "POST", path, body.as_bytes());
+            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+            let logged = fs::read_dir(temp.join("events")).map_or(0, |files| {
+                files
+                    .map(|f| fs::read_to_string(f.unwrap().path()).unwrap().lines().count())
+                    .sum()
+            });
+            (resp.status, json["read_to"]["ord"].as_u64(), json["limit"].as_u64(), logged)
+        };
+
+        assert_eq!(post(&mut lib, r#""bk01.ch01""#, "advance"), (200, Some(1), Some(3), 1));
+        assert_eq!(post(&mut lib, r#""bk01.ch01""#, "advance"), (200, Some(1), Some(3), 1));
+        assert_eq!(post(&mut lib, r#""bk04.ch01""#, "set"), (200, Some(5), Some(5), 2));
+        assert_eq!(post(&mut lib, r#""bk01.ch04""#, "advance"), (200, Some(5), Some(5), 2));
+        assert_eq!(post(&mut lib, "null", "set"), (200, Some(0), Some(0), 3));
+
+        assert_eq!(post(&mut lib, r#""no-such-section""#, "set").0, 400);
+        assert_eq!(post(&mut lib, "null", "advance").0, 400);
+        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]

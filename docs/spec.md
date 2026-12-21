@@ -202,7 +202,7 @@ Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schem
 ## 7. Personal event logs (`events/<host>-YYYY-MM.jsonl`)
 
 Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
-- `progress` (`doc_id`, `block_id`, `ord`)
+- `progress` (`doc_id`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
 - `bookmark` (`doc_id`, `block_id`, `label?`)
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
@@ -211,6 +211,19 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `capture_card` (`deck_id`, `card_id`, `source_locator`)
 
 Folding all logs in `(ts, host, line_order)` order yields deterministic state across hosts with zero database merge conflicts.
+
+### 7.1 Read-to mark
+
+Each work has one mark: the last block read. It is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
+- `advance` (default): a chapter was finished. The mark moves only forward, so a log from another device cannot pull it back.
+- `set`: the reader placed the mark, forward or back. The start of the book is its first block.
+
+Positions come from `block_id` in the loaded document; `ord` records where it was at the time. Events whose block no longer exists are skipped.
+
+`resolve_reading_position(work_id, open_section)` gives the mark and `limit`, the reading cursor for §5.4:
+- With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
+- Otherwise `limit` is the mark, so skipping ahead reveals nothing.
+- Front matter before the first chapter always counts as read. A section holding a single block is a part divider, not a chapter.
 
 ## 8. Query protocol (3 lenses)
 

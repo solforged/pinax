@@ -599,10 +599,22 @@ pub struct OverlayBundle {
     pub bodies: BTreeMap<String, String>,
 }
 
+/// How a `progress` event moves the read-to mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkMove {
+    /// A chapter was finished. Never moves the mark back.
+    #[default]
+    Advance,
+    /// The reader placed the mark, forward or back.
+    Set,
+}
+
 /// Append-only reading and curation events stored in `events/<host>-YYYY-MM.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum UserEvent {
+    /// Everything up to and including `block_id` has been read.
     Progress {
         schema: u32,
         ts: DateTime<Utc>,
@@ -610,6 +622,8 @@ pub enum UserEvent {
         doc_id: String,
         block_id: String,
         ord: u32,
+        #[serde(default)]
+        mark: MarkMove,
     },
     Bookmark {
         schema: u32,

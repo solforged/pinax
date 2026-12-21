@@ -2,9 +2,11 @@ import type {
   DocView,
   HorizonParam,
   LibraryOverview,
+  MarkMove,
   MnemeCardKind,
   PassageView,
   RailView,
+  ReadingPosition,
   ResolvedCard,
   SearchResults,
 } from "./types";
@@ -23,7 +25,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 function appendHorizon(params: URLSearchParams, docId: string | null, horizon: HorizonParam): void {
-  if ((horizon.mode === "reading_order" || horizon.mode === "follow_chapter") && docId) {
+  if (horizon.mode === "reading" && docId) {
     params.set("doc", docId);
     params.set("horizon_ord", String(horizon.ord));
   } else if (horizon.mode === "historical_era") {
@@ -122,6 +124,19 @@ export const api = {
     tags: string[];
   }): Promise<{ ok: boolean; path: string }> {
     return fetchJson("/api/v1/capture-card", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  moveMark(payload: {
+    doc_id: string;
+    section_id: string | null;
+    mark: MarkMove;
+    open_section: string | null;
+  }): Promise<ReadingPosition> {
+    return fetchJson("/api/v1/events/progress", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),

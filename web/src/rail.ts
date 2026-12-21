@@ -251,7 +251,7 @@ function renderCodexBody(
   const shown = filter === "all" ? revealed : revealed.filter((c) => c.kind === filter);
   const cardsHtml =
     shown.length === 0
-      ? `<p class="rail-empty">No entries revealed in this category at the current horizon.</p>`
+      ? `<p class="rail-empty">No entries of this kind so far.</p>`
       : shown
           .map(
             (card) => `
@@ -277,7 +277,7 @@ function renderCodexBody(
 
   const lockedNotice =
     lockedCount > 0
-      ? `<div class="codex-locked-banner">${lockedCount} later ${lockedCount === 1 ? "entry" : "entries"} spoiler-gated past current horizon</div>`
+      ? `<div class="codex-locked-banner">${lockedCount} ${lockedCount === 1 ? "entry" : "entries"} further on</div>`
       : "";
 
   return `${filterBar}${lockedNotice}${cardsHtml}`;
@@ -291,7 +291,7 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
   `;
 
   if (!query.trim()) {
-    return `${inputHtml}<p class="rail-empty">Type a character, patronymic, place, or phrase to search the text and codex up to your current horizon.</p>`;
+    return `${inputHtml}<p class="rail-empty">Type a character, patronymic, place, or phrase to search the text and codex.</p>`;
   }
 
   if (!results) {

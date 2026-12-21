@@ -86,6 +86,7 @@ body {
 .controls {
   display: flex;
   flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: 0.6rem;
   font-family: var(--ui);
@@ -96,6 +97,11 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  max-width: 100%;
+}
+
+.ctrl-select {
+  min-width: 0;
 }
 
 .ctrl-label {
@@ -183,6 +189,16 @@ body {
 
 .toc-item.level-3 {
   padding-left: 1.4rem;
+}
+
+.toc-mark {
+  margin: 0.15rem 0.45rem 0.35rem;
+  padding-top: 0.2rem;
+  border-top: 2px solid var(--rubric);
+  font-family: var(--ui);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--rubric);
 }
 
 .toc-btn {
@@ -736,6 +752,50 @@ body {
   color: var(--ink-muted);
 }
 
+/* Reading position */
+.ahead-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  max-width: 66ch;
+  margin: 0 0 1.6rem 5.4rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper-elev);
+  font-family: var(--ui);
+  font-size: 0.82rem;
+}
+
+.ahead-note span {
+  flex: 1 1 16rem;
+}
+
+.mark-notice {
+  position: fixed;
+  bottom: 1.25rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  max-width: calc(100vw - 2rem);
+  padding: 0.55rem 0.7rem 0.55rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper-elev);
+  box-shadow: 0 8px 22px rgba(34, 30, 26, 0.16);
+  font-family: var(--ui);
+  font-size: 0.84rem;
+}
+
+.mark-notice[hidden] {
+  display: none;
+}
+
 /* Selection quick-annotate bar */
 .selection-bar {
   position: fixed;
@@ -1059,7 +1119,8 @@ body {
     padding: 1.5rem 1rem 2rem;
   }
   .book-header,
-  .chapter-pager {
+  .chapter-pager,
+  .ahead-note {
     margin-left: 0;
   }
   .doc-block {
