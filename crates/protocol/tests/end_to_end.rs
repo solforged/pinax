@@ -1,10 +1,10 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore, MarkMove,
-    MnemeCard, MnemeCardKind, NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome, ReviewStatus,
-    SourceRef, TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay, resolve_doc_view,
-    resolve_hover, resolve_node, resolve_passage, resolve_rail, resolve_reading_position,
-    search_work, validate_library,
+    BlockKind, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore,
+    MarkMove, MnemeCard, MnemeCardKind, NodeId, OkfPage, Provenance, RailNote, ReanchorOutcome,
+    ReviewStatus, SourceRef, TextQuoteSelector, UserEvent, place_anchors, reanchor_overlay,
+    resolve_doc_view, resolve_hover, resolve_node, resolve_passage, resolve_rail,
+    resolve_reading_position, search_work, validate_library,
 };
 use std::path::PathBuf;
 
@@ -358,7 +358,7 @@ fn spoilers_show_through_the_open_chapter_only_when_it_is_next() {
 #[test]
 fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
     let mut library = load_fixture_store().load().unwrap();
-    // Turn the fixture into: a preface, a one-block part divider, then the first chapter.
+    // Turn the fixture into: a preface, a part divider, then the first chapter.
     let doc = library.docs.get_mut(BK).unwrap();
     for (block, section) in doc.blocks.iter_mut().zip([
         "preface", "preface", "part-1", "chapter-1", "chapter-1", "chapter-1",
@@ -373,6 +373,30 @@ fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
     assert_eq!(limit(&library, "preface"), 2);
     move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
     assert_eq!(limit(&library, "chapter-1"), 5);
+}
+
+#[test]
+fn only_sections_of_headings_are_part_dividers() {
+    let mut library = load_fixture_store().load().unwrap();
+    // A chapter, a part page with a subtitle, a one-verse epigraph, then the next chapter.
+    let doc = library.docs.get_mut(BK).unwrap();
+    for (block, (section, kind)) in doc.blocks.iter_mut().zip([
+        ("chapter-1-1", BlockKind::Heading),
+        ("chapter-1-1", BlockKind::Paragraph),
+        ("part-2", BlockKind::Heading),
+        ("part-2", BlockKind::Heading),
+        ("epigraph", BlockKind::Verse),
+        ("chapter-2-1", BlockKind::Paragraph),
+    ]) {
+        block.section_id = section.into();
+        block.kind = kind;
+    }
+
+    let view = resolve_doc_view(&library, BK).unwrap();
+    assert_eq!(view.chapters, ["chapter-1-1", "epigraph", "chapter-2-1"]);
+    // Once the chapter is finished, the epigraph is next, so nothing past it may show yet.
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    assert_eq!(resolve_reading_position(&library, BK, None).unwrap().limit, 4);
 }
 
 #[test]

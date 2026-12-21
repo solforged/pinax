@@ -112,10 +112,12 @@ pub fn ingest_epub_reader<R: Read + Seek>(
 
     // Build TOC map (resolved zip path -> TocLabel) from EPUB 3 nav or EPUB 2 NCX.
     let toc_entries = load_toc(&mut archive, &opf);
-    let mut toc_by_href: BTreeMap<String, TocEntry> = BTreeMap::new();
-    for entry in toc_entries {
-        toc_by_href.entry(entry.zip_path.clone()).or_insert(entry);
+    let mut toc_by_href: BTreeMap<&str, &TocEntry> = BTreeMap::new();
+    for entry in &toc_entries {
+        toc_by_href.entry(&entry.zip_path).or_insert(entry);
     }
+    // Contents page -> its index in `outline`.
+    let mut outline_pages: BTreeMap<&str, usize> = BTreeMap::new();
 
     let mut blocks: Vec<Block> = Vec::new();
     let mut outline: Vec<OutlineEntry> = Vec::new();
@@ -158,22 +160,25 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         }
 
         let start_ord = ord;
-        let toc_meta = toc_by_href.get(&item.zip_path);
+        let toc_meta = toc_by_href.get(item.zip_path.as_str());
         let fallback_title = parsed
             .first_heading
             .clone()
             .or_else(|| parsed.head_title.clone())
             .unwrap_or_else(|| section_id.clone());
 
-        let (level, label, title) = match toc_meta {
-            Some(t) => (t.level, t.label.clone(), t.title.clone()),
-            None => (1, fallback_title.clone(), fallback_title),
+        let (label, title) = match toc_meta {
+            Some(t) => {
+                outline_pages.insert(&t.zip_path, outline.len());
+                (t.label.clone(), t.title.clone())
+            }
+            None => (fallback_title.clone(), fallback_title),
         };
 
-        // Keep part divider pages as level-1 outline entries, even if they only contain one heading.
+        // Part divider pages keep their outline entry, even if they only contain a heading.
         outline.push(OutlineEntry {
             id: section_id.clone(),
-            level,
+            level: 1,
             label,
             title,
             start_ord,
@@ -215,6 +220,8 @@ pub fn ingest_epub_reader<R: Read + Seek>(
             });
         }
     }
+
+    nest_outline(&mut outline, &toc_entries, &outline_pages);
 
     if blocks.is_empty() {
         return Err(IngestError::InvalidEpub(
@@ -459,9 +466,30 @@ struct ParsedOpf {
 
 struct TocEntry {
     zip_path: String,
-    level: u8,
+    depth: u8,
     label: String,
     title: String,
+}
+
+/// Sets each section's level to its depth in the contents, counting only the entries above it that
+/// are sections too. Some books list everything under their title page, which is left out.
+fn nest_outline(
+    outline: &mut [OutlineEntry],
+    toc: &[TocEntry],
+    outline_pages: &BTreeMap<&str, usize>,
+) {
+    let mut above: Vec<u8> = Vec::new();
+    let mut placed = BTreeSet::new();
+    for entry in toc {
+        above.retain(|depth| *depth < entry.depth);
+        let Some(&idx) = outline_pages.get(entry.zip_path.as_str()) else {
+            continue;
+        };
+        if placed.insert(idx) {
+            outline[idx].level = (above.len() as u8 + 1).min(4);
+        }
+        above.push(entry.depth);
+    }
 }
 
 fn parse_container_opf_path(xml: &str) -> Result<String, IngestError> {
@@ -718,10 +746,9 @@ fn parse_epub3_nav(xml: &str, nav_dir: &str) -> Vec<TocEntry> {
                                     .find(|p| !p.is_empty() && !is_book_wrapper_label(p))
                                     .cloned();
                                 let (label, title) = contextualize_toc_title(parent.as_deref(), &clean);
-                                let effective_level = (ol_depth.saturating_sub(1)).clamp(1, 4);
                                 out.push(TocEntry {
                                     zip_path,
-                                    level: effective_level,
+                                    depth: ol_depth,
                                     label,
                                     title,
                                 });
@@ -850,7 +877,7 @@ fn push_ncx_entry(
     let (label, title) = contextualize_toc_title(parent.as_deref(), raw_label);
     out.push(TocEntry {
         zip_path,
-        level: depth.clamp(1, 4),
+        depth,
         label,
         title,
     });
@@ -870,7 +897,9 @@ fn contextualize_toc_title(parent: Option<&str>, raw: &str) -> (String, String) 
         && is_short_numeral
         && p.to_ascii_lowercase().starts_with("part")
     {
-        return (format!("{p}, Ch. {raw}"), format!("{p} — Chapter {raw}"));
+        // "Part II: Underground" is only "Part II" in the short label.
+        let part = p.split(':').next().unwrap_or(p);
+        return (format!("{part}, Ch. {raw}"), format!("{p} — Chapter {raw}"));
     }
     if is_short_numeral {
         return (format!("Ch. {raw}"), format!("Chapter {raw}"));
@@ -975,6 +1004,7 @@ fn parse_xhtml_document(
     let mut in_body = false;
     let mut is_boilerplate = false;
 
+    let mut in_hgroup = false;
     let mut blockquote_depth = 0usize;
     let mut verse_depth = 0usize;
     let mut endnotes_depth = 0usize;
@@ -1059,7 +1089,9 @@ fn parse_xhtml_document(
                     continue;
                 }
 
-                if tag == "blockquote" {
+                if tag == "hgroup" {
+                    in_hgroup = true;
+                } else if tag == "blockquote" {
                     blockquote_depth += 1;
                     if etype.contains("poem") || etype.contains("verse") {
                         verse_depth += 1;
@@ -1078,7 +1110,8 @@ fn parse_xhtml_document(
                         "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "table" | "pre"
                     ) || (tag == "cite" && blockquote_depth > 0))
                 {
-                    let kind = if tag.starts_with('h') {
+                    // Subtitles are paragraphs inside an `hgroup`.
+                    let kind = if tag.starts_with('h') || in_hgroup {
                         BlockKind::Heading
                     } else if tag == "table" {
                         BlockKind::Table
@@ -1294,7 +1327,9 @@ fn parse_xhtml_document(
                     }
                 }
 
-                if tag == "blockquote" {
+                if tag == "hgroup" {
+                    in_hgroup = false;
+                } else if tag == "blockquote" {
                     blockquote_depth = blockquote_depth.saturating_sub(1);
                     verse_depth = verse_depth.saturating_sub(1);
                 } else if tag == "section" && endnotes_depth > 0 {
@@ -1587,11 +1622,11 @@ mod tests {
             ),
             (
                 "epub/toc.xhtml",
-                r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="text/part-1.xhtml">Part I</a><ol><li><a href="text/chapter-1-1.xhtml">I</a></li></ol></li><li><a href="text/endnotes.xhtml">Endnotes</a></li></ol></nav></body></html>"#,
+                r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="text/part-1.xhtml">Part I: The Axe</a><ol><li><a href="text/chapter-1-1.xhtml">I</a></li></ol></li><li><a href="text/endnotes.xhtml">Endnotes</a></li></ol></nav></body></html>"#,
             ),
             (
                 "epub/text/part-1.xhtml",
-                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><section id="part-1"><h2>Part I</h2></section></body></html>"#,
+                r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><section id="part-1"><hgroup><h2>Part I</h2><p>The Axe</p></hgroup></section></body></html>"#,
             ),
             (
                 "epub/text/chapter-1-1.xhtml",
@@ -1615,7 +1650,35 @@ mod tests {
         .unwrap();
 
         assert_eq!(res.doc.manifest.title, "Crime and Punishment");
-        assert_eq!(res.doc.manifest.outline[1].title, "Part I — Chapter I");
+        let outline: Vec<(u8, &str, &str)> = res
+            .doc
+            .manifest
+            .outline
+            .iter()
+            .map(|o| (o.level, o.label.as_str(), o.title.as_str()))
+            .collect();
+        assert_eq!(
+            outline,
+            [
+                (1, "Part I: The Axe", "Part I: The Axe"),
+                (2, "Part I, Ch. I", "Part I: The Axe — Chapter I"),
+                (1, "Endnotes", "Endnotes"),
+            ]
+        );
+        let part_page: Vec<(BlockKind, &str)> = res
+            .doc
+            .blocks
+            .iter()
+            .filter(|b| b.section_id == "part-1")
+            .map(|b| (b.kind, b.text.as_str()))
+            .collect();
+        assert_eq!(
+            part_page,
+            [
+                (BlockKind::Heading, "Part I"),
+                (BlockKind::Heading, "The Axe"),
+            ]
+        );
 
         let para = res
             .doc

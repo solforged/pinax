@@ -223,7 +223,7 @@ Positions come from `block_id` in the loaded document; `ord` records where it wa
 `resolve_reading_position(work_id, open_section)` gives the mark, when it was last moved, and `limit`, the reading cursor for §5.4:
 - With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
 - Otherwise `limit` is the mark, so skipping ahead reveals nothing.
-- Front matter before the first chapter always counts as read. A section holding a single block is a part divider, not a chapter.
+- Front matter before the first chapter always counts as read. A section holding only headings is a part divider, not a chapter.
 
 ## 8. Query protocol (3 lenses)
 
