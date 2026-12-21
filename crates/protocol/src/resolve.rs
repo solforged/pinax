@@ -1,9 +1,9 @@
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::model::{
-    AnchorRole, Block, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, HistoricalDate,
-    HorizonFacet, InlineMarkKind, LibraryState, MarkMove, Node, NodeId, NodeKind, OutlineEntry,
-    OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
+    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind,
+    HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, Node, NodeId, NodeKind,
+    OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
 use crate::reanchor::UnplacedAnchor;
 use chrono::{DateTime, Utc};
@@ -167,13 +167,9 @@ struct Section<'a> {
     id: &'a str,
     first: u32,
     last: u32,
-}
-
-impl Section<'_> {
-    /// A part divider is a lone heading, not a chapter.
-    fn is_chapter(&self) -> bool {
-        self.last > self.first
-    }
+    /// Can be read to its end. A part divider is only headings, and a mark on the book's first
+    /// block means nothing has been read, so a section ending there cannot be finished.
+    is_chapter: bool,
 }
 
 fn sections(doc: &CanonicalDoc) -> Vec<Section<'_>> {
@@ -183,13 +179,15 @@ fn sections(doc: &CanonicalDoc) -> Vec<Section<'_>> {
             id: &run[0].section_id,
             first: run[0].ord,
             last: run[run.len() - 1].ord,
+            is_chapter: run[run.len() - 1].ord > 0
+                && run.iter().any(|b| b.kind != BlockKind::Heading),
         })
         .collect()
 }
 
 /// The chapter a new reader starts on, past any preface.
 fn opening_chapter<'s, 'a>(sections: &'s [Section<'a>]) -> Option<&'s Section<'a>> {
-    let mut chapters = sections.iter().filter(|s| s.is_chapter());
+    let mut chapters = sections.iter().filter(|s| s.is_chapter);
     chapters
         .clone()
         .find(|s| s.id.starts_with("chapter"))
@@ -214,7 +212,7 @@ pub fn resolve_reading_position(
     let sections = sections(doc);
     let read = read_through(&sections, marked.map(|(block, _)| block));
 
-    let next = sections.iter().find(|s| s.is_chapter() && s.last > read);
+    let next = sections.iter().find(|s| s.is_chapter && s.last > read);
     let open = match open_section {
         Some(id) => sections.iter().find(|s| s.id == id),
         None => next,
@@ -230,7 +228,7 @@ pub fn resolve_reading_position(
         ord: block.ord,
         section_id: sections
             .iter()
-            .rfind(|s| s.is_chapter() && s.last <= block.ord)
+            .rfind(|s| s.is_chapter && s.last <= block.ord)
             .map(|s| s.id.to_owned()),
         marked_at,
     });
@@ -918,6 +916,8 @@ pub struct DocView {
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
     pub reading: ReadingPosition,
+    /// Sections with something to read, so the mark can be put at their end.
+    pub chapters: Vec<String>,
     pub era_dates: Vec<HistoricalDate>,
     pub active_section: Option<String>,
     pub active_section_title: Option<String>,
@@ -1142,6 +1142,11 @@ pub fn resolve_doc_view_section(
         inline_marks_by_block,
         highlights_by_block,
         reading,
+        chapters: sections(doc)
+            .into_iter()
+            .filter(|s| s.is_chapter)
+            .map(|s| s.id.to_owned())
+            .collect(),
         era_dates: collect_era_dates(library, work_id),
         active_section: chosen_section,
         active_section_title,
@@ -1155,7 +1160,7 @@ pub fn resolve_doc_view_section(
 fn pick_opening_section(doc: &CanonicalDoc, marked: Option<&Block>) -> String {
     let sections = sections(doc);
     let read = read_through(&sections, marked);
-    let mut chapters = sections.iter().filter(|s| s.is_chapter());
+    let mut chapters = sections.iter().filter(|s| s.is_chapter);
     chapters
         .clone()
         .find(|s| s.last > read)
@@ -1168,7 +1173,7 @@ fn neighbor_content_sections(
     current: &str,
 ) -> (Option<String>, Option<String>) {
     let sections = sections(doc);
-    let is_chapter = |o: &&OutlineEntry| sections.iter().any(|s| s.id == o.id && s.is_chapter());
+    let is_chapter = |o: &&OutlineEntry| sections.iter().any(|s| s.id == o.id && s.is_chapter);
     let outline = &doc.manifest.outline;
     let Some(idx) = outline.iter().position(|o| o.id == current) else {
         return (None, None);

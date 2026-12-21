@@ -141,6 +141,8 @@ export interface DocView {
   inline_marks_by_block: Record<string, InlineMarkView[]>;
   highlights_by_block: Record<string, HighlightState[]>;
   reading: ReadingPosition;
+  /** Sections with something to read; part dividers are left out. */
+  chapters: string[];
   era_dates: string[];
   active_section: string | null;
   active_section_title: string | null;

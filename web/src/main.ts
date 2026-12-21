@@ -297,10 +297,7 @@ function drawMark(doc: DocView): void {
   barRuler.innerHTML = renderRuler(outline, doc.total_blocks, doc.reading.read_to);
   barMark.textContent = describeReadTo(outline, doc.total_blocks, doc.reading.read_to);
 
-  // A part divider is a lone heading, so there is nothing in it to finish.
-  const chapters = outline.filter(
-    (entry, i) => (outline[i + 1]?.start_ord ?? doc.total_blocks) - entry.start_ord > 1,
-  );
+  const chapters = outline.filter((entry) => doc.chapters.includes(entry.id));
   markSelect.innerHTML = [
     `<option value="">Not started</option>`,
     ...chapters.map(
