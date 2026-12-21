@@ -23,4 +23,6 @@ nix develop -c cargo run -p pinax -- --library .local/library ingest /path/to/bo
 nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```
 
+`pinax validate` checks a library without a network connection. Add `--wikidata` to look up every Wikidata ID as well and list entries whose name doesn't match the item. If the item is right but goes by another name, add that name to the entry's aliases.
+
 The server answers to IP addresses and `localhost`. To open the reader under another name, such as a Tailscale one, pass it with `--allow-host <name>`.

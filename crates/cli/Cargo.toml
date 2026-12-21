@@ -13,3 +13,4 @@ pinax-protocol.workspace = true
 serde = { workspace = true }
 serde_json.workspace = true
 tiny_http.workspace = true
+ureq.workspace = true

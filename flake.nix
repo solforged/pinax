@@ -32,6 +32,10 @@
 
           cargoLock.lockFile = ./Cargo.lock;
 
+          # nixpkgs builds aws-lc-sys, the TLS library behind `validate --wikidata`, against this.
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.aws-lc ];
+
           meta = {
             description = "Standoff annotation, reference-web, and selective-study protocol for curated personal libraries";
             license = pkgs.lib.licenses.mit;

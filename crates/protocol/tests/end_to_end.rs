@@ -2,10 +2,11 @@ use chrono::{DateTime, Utc};
 use pinax_protocol::{
     BlockKind, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore,
     MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage, Provenance, RailNote,
-    ReanchorOutcome, ReviewStatus, SourceRef, TextQuoteSelector, UserEvent, link_confirmed_names,
-    names_to_check, place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover,
-    resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
-    resolve_reading_position, search_work, validate_library,
+    ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
+    ValidationReport, WikidataItem, check_wikidata_names, link_confirmed_names, names_to_check,
+    place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover, resolve_library_overview,
+    resolve_node, resolve_passage, resolve_rail, resolve_reading_position, search_work,
+    validate_library, wikidata_ids,
 };
 use std::path::PathBuf;
 
@@ -38,6 +39,70 @@ fn fixture_library_passes_strict_validation_cleanly() {
         "unexpected warnings: {:?}",
         report.issues
     );
+}
+
+#[test]
+fn wikidata_names_expose_ids_that_belong_to_something_else() {
+    let library = load_fixture_store().load().unwrap();
+    let check = |change: &dyn Fn(u64, &mut WikidataItem)| {
+        let items = wikidata_ids(&library)
+            .into_iter()
+            .map(|id| {
+                let names = library
+                    .overlays
+                    .values()
+                    .flat_map(|overlay| &overlay.nodes)
+                    .filter(|node| node.id == NodeId::Wikidata(id))
+                    .map(|node| format!("{} (as Wikidata has it)", node.label.to_uppercase()))
+                    .collect();
+                let mut item = WikidataItem::Found {
+                    id,
+                    names,
+                    description: None,
+                };
+                change(id, &mut item);
+                (id, item)
+            })
+            .collect();
+        let mut report = ValidationReport::default();
+        check_wikidata_names(&library, &items, &mut report);
+        report.issues
+    };
+
+    // Case and a note in parentheses do not make it another name.
+    assert_eq!(check(&|_, _| {}), []);
+
+    // Belinsky once carried the ID of a town in Saxony.
+    let issues = check(&|id, item| {
+        if id == 192885 {
+            *item = WikidataItem::Found {
+                id,
+                names: vec!["Falkenstein".into()],
+                description: Some("town in Saxony".into()),
+            };
+        }
+    });
+    assert!(!issues.is_empty());
+    for issue in &issues {
+        assert_eq!(issue.severity, Severity::Warning);
+        assert!(issue.scope.ends_with("node:wd:Q192885"), "{}", issue.scope);
+        assert!(issue.message.contains("\"Falkenstein\" (town in Saxony)"));
+    }
+
+    let issues = check(&|id, item| match item {
+        WikidataItem::Found { id: current, .. } if id == 192885 => *current = 7,
+        _ => {}
+    });
+    assert!(issues.iter().all(|issue| issue.message.contains("wd:Q7")));
+    assert!(!issues.is_empty());
+
+    let issues = check(&|id, item| {
+        if id == 192885 {
+            *item = WikidataItem::Missing;
+        }
+    });
+    assert!(issues.iter().all(|issue| issue.severity == Severity::Error));
+    assert!(!issues.is_empty());
 }
 
 #[test]

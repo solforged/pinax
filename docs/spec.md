@@ -124,6 +124,8 @@ Node IDs use a tagged string grammar parsed at the boundary:
 - `work:<work_id>/<slug>` — Fictional characters, places, or motifs scoped to one work (e.g. `work:brothers-karamazov/alexei-karamazov`).
 - `local:<slug>` — Library-local concepts or reference nodes without a Wikidata QID.
 
+Validation is offline and only checks that a QID is well formed. `pinax validate --wikidata` also looks each one up: an item that does not exist is an error, while one that Wikidata has merged into another, or that shares no name with the entry's label and aliases, is a warning. Names are compared by their letters and digits, ignoring case and anything in parentheses. An entry whose ID leads to a namesake still passes.
+
 ### 5.3 `nodes.jsonl` (`Node`)
 
 | Field | Type | Required | Description |
