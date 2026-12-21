@@ -73,6 +73,8 @@ All string offsets (`start`, `end`) across Pinax v1 are half-open UTF-8 byte ran
 
 A library holds one edition per `work_id`. An ingestor may rewrite `docs/<work_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing an edition is an explicit act: remove the directory, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4).
 
+An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
+
 ## 4. Dual-key standoff anchors
 
 A `DualKeyAnchor` binds a span inside a document by fast exact edition coordinates plus a W3C-inspired `TextQuoteSelector`:

@@ -7,6 +7,7 @@ use pinax_protocol::{
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sha2::{Digest, Sha256};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Seek};
@@ -32,6 +33,73 @@ pub enum IngestError {
         "{dir} already holds edition '{edition_id}' from a different source file; use another work id, or remove that directory first to replace the text"
     )]
     DifferentSource { dir: PathBuf, edition_id: String },
+    #[error("nothing was written, because text from the book would be lost:{}", list_lost(.0))]
+    Incomplete(ImportReport),
+}
+
+/// Lost text, in letters per 1,000 kept, above which a book is not written.
+const MAX_LOST_PER_1000: usize = 5;
+
+/// How much of the book's text reached its blocks, and where the rest went.
+#[derive(Clone, Debug, Default)]
+pub struct ImportReport {
+    /// Letters and digits in the blocks.
+    pub kept: usize,
+    pub left_out: Vec<LeftOut>,
+}
+
+/// Text of one source file that is not in the blocks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftOut {
+    pub file: String,
+    pub reason: LeftOutReason,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeftOutReason {
+    /// Left out on purpose: title page, contents, page numbers, links back from notes.
+    SetAside { letters: usize },
+    /// In the file, but in no block.
+    Lost { letters: usize },
+    /// The whole file could not be read.
+    Unreadable { error: String },
+}
+
+impl ImportReport {
+    pub fn lost_letters(&self) -> usize {
+        self.left_out
+            .iter()
+            .map(|part| match part.reason {
+                LeftOutReason::Lost { letters } => letters,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// Whether enough text went missing that the book should not be stored as it is.
+    pub fn is_incomplete(&self) -> bool {
+        self.lost_letters() * 1000 > self.kept * MAX_LOST_PER_1000
+            || self
+                .left_out
+                .iter()
+                .any(|part| matches!(part.reason, LeftOutReason::Unreadable { .. }))
+    }
+}
+
+fn list_lost(report: &ImportReport) -> String {
+    report
+        .left_out
+        .iter()
+        .filter_map(|part| match &part.reason {
+            LeftOutReason::SetAside { .. } => None,
+            LeftOutReason::Lost { letters } => {
+                Some(format!("\n  {}: {letters} letters", part.file))
+            }
+            LeftOutReason::Unreadable { error } => {
+                Some(format!("\n  {}: unreadable ({error})", part.file))
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +113,7 @@ pub struct EpubIngestOptions {
 pub struct IngestResult {
     pub doc: CanonicalDoc,
     pub notes_overlay: Option<OverlayBundle>,
+    pub report: ImportReport,
 }
 
 const BOILERPLATE_TYPES: &[&str] = &[
@@ -125,26 +194,49 @@ pub fn ingest_epub_reader<R: Read + Seek>(
     let mut note_refs: Vec<PendingNoteRef> = Vec::new();
     let mut footnotes_by_html_id: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut ord: u32 = 0;
+    let mut report = ImportReport::default();
 
     for idref in &opf.spine {
         let Some(item) = opf.manifest.get(idref) else {
+            report.left_out.push(LeftOut {
+                file: idref.clone(),
+                reason: LeftOutReason::Unreadable {
+                    error: "missing from the book's file list".to_owned(),
+                },
+            });
             continue;
         };
-        if !item.media_type.contains("html") && !item.media_type.contains("xml") {
+        if item.media_type.starts_with("image/") {
             continue;
         }
-        // Skip the navigation document itself.
-        if item.is_nav {
-            continue;
-        }
+        let mut leave_out = |reason| {
+            report.left_out.push(LeftOut {
+                file: item.zip_path.clone(),
+                reason,
+            });
+        };
+        let xhtml = match read_zip_string(&mut archive, &item.zip_path) {
+            Ok(xhtml) => xhtml,
+            Err(err) => {
+                leave_out(LeftOutReason::Unreadable {
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let source_letters = visible_letters(&xhtml);
         let stem = file_stem_slug(&item.zip_path);
-        if !opts.include_boilerplate && BOILERPLATE_STEMS.contains(&stem.as_str()) {
+        // The navigation document and front matter named as such.
+        if item.is_nav
+            || (!opts.include_boilerplate && BOILERPLATE_STEMS.contains(&stem.as_str()))
+        {
+            if source_letters > 0 {
+                leave_out(LeftOutReason::SetAside {
+                    letters: source_letters,
+                });
+            }
             continue;
         }
-
-        let Ok(xhtml) = read_zip_string(&mut archive, &item.zip_path) else {
-            continue;
-        };
 
         let mut section_id = make_unique_id(&stem, &mut used_sections);
         if section_id.is_empty() {
@@ -152,9 +244,17 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         }
 
         let parsed = parse_xhtml_document(&xhtml, &section_id, opts.include_boilerplate);
-        if parsed.is_boilerplate && !opts.include_boilerplate {
-            continue;
+        let kept: usize = parsed.blocks.iter().map(|b| letters(&b.text)).sum();
+        if parsed.skipped_letters > 0 {
+            leave_out(LeftOutReason::SetAside {
+                letters: parsed.skipped_letters,
+            });
         }
+        let lost = source_letters.saturating_sub(kept + parsed.skipped_letters);
+        if lost > 0 {
+            leave_out(LeftOutReason::Lost { letters: lost });
+        }
+        report.kept += kept;
         if parsed.blocks.is_empty() {
             continue;
         }
@@ -188,8 +288,19 @@ pub fn ingest_epub_reader<R: Read + Seek>(
             if let Some(ref html_id) = raw_block.source_html_id
                 && raw_block.kind == BlockKind::Footnote
             {
+                // A note of several paragraphs opens at its first and reads as all of them.
                 let key = format!("{}#{}", item.zip_path, html_id);
-                footnotes_by_html_id.insert(key, (raw_block.id.clone(), raw_block.text.clone()));
+                match footnotes_by_html_id.entry(key) {
+                    Entry::Vacant(slot) => {
+                        slot.insert((raw_block.id.clone(), raw_block.text.clone()));
+                    }
+                    Entry::Occupied(mut slot) if letters(&raw_block.text) > 0 => {
+                        let text = &mut slot.get_mut().1;
+                        text.push('\n');
+                        text.push_str(&raw_block.text);
+                    }
+                    Entry::Occupied(_) => {}
+                }
             }
             blocks.push(Block {
                 id: raw_block.id,
@@ -259,6 +370,7 @@ pub fn ingest_epub_reader<R: Read + Seek>(
     Ok(IngestResult {
         doc: CanonicalDoc { manifest, blocks },
         notes_overlay,
+        report,
     })
 }
 
@@ -283,6 +395,9 @@ fn ensure_same_source(doc_dir: &Path, manifest: &DocManifest) -> Result<(), Inge
 
 /// Writes an ingested document (and optional deterministic endnotes overlay) into `<library_root>`.
 pub fn write_ingested(library_root: &Path, result: &IngestResult) -> Result<PathBuf, IngestError> {
+    if result.report.is_incomplete() {
+        return Err(IngestError::Incomplete(result.report.clone()));
+    }
     let doc_dir = library_root.join("docs").join(&result.doc.manifest.work_id);
     ensure_same_source(&doc_dir, &result.doc.manifest)?;
     fs::create_dir_all(&doc_dir).map_err(|source| IngestError::Io {
@@ -942,15 +1057,20 @@ struct PendingNoteRef {
 }
 
 struct ParsedXhtml {
-    is_boilerplate: bool,
     head_title: Option<String>,
     first_heading: Option<String>,
     blocks: Vec<RawBlock>,
     note_refs: Vec<RawNoteRef>,
+    /// Letters in parts left out on purpose.
+    skipped_letters: usize,
 }
 
+/// Text being gathered into one block.
 struct ActiveBlock {
+    /// Element that opened the block; empty for text directly inside a container such as `div`.
     tag: String,
+    /// Tables open inside this table.
+    nested_tables: usize,
     kind: BlockKind,
     text: String,
     inline_marks: Vec<InlineMark>,
@@ -967,7 +1087,8 @@ impl ActiveBlock {
     fn push_text(&mut self, raw: &str) {
         for ch in raw.chars() {
             if ch.is_whitespace() {
-                if !self.text.is_empty() {
+                // No space opens a block or a line.
+                if !self.text.is_empty() && !self.text.ends_with('\n') {
                     self.pending_space = true;
                 }
             } else {
@@ -986,6 +1107,319 @@ impl ActiveBlock {
             self.text.push('\n');
         }
     }
+
+    /// Where the next text pushed will start.
+    fn next_start(&self) -> usize {
+        self.text.len() + usize::from(self.pending_space)
+    }
+
+    /// Whether block-level elements inside this one stay part of it rather than ending it.
+    fn holds_blocks(&self) -> bool {
+        self.tag.starts_with('h') || matches!(self.tag.as_str(), "table" | "pre")
+    }
+}
+
+/// Block-level elements: text on either side of their tags is never one paragraph.
+fn is_block_level(tag: &str) -> bool {
+    matches!(
+        tag,
+        "address" | "article" | "aside" | "blockquote" | "caption" | "center" | "dd" | "details"
+            | "div" | "dl" | "dt" | "fieldset" | "figcaption" | "figure" | "footer" | "form"
+            | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup" | "hr" | "li" | "main"
+            | "nav" | "ol" | "p" | "pre" | "section" | "summary" | "table" | "tbody" | "td"
+            | "tfoot" | "th" | "thead" | "tr" | "ul"
+    )
+}
+
+/// Elements with no content, which HTML-style files leave unclosed.
+fn is_void(tag: &str) -> bool {
+    matches!(
+        tag,
+        "area" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source"
+            | "wbr"
+    )
+}
+
+/// Letters and digits in `text`: the measure of how much of a book was kept.
+fn letters(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// Letters an XHTML file shows outside its `head`. Counted apart from the block parser, so text
+/// the parser fails to place still shows up as lost.
+fn visible_letters(xhtml: &str) -> usize {
+    let mut rest = xhtml;
+    let mut count = 0;
+    while let Some(open) = rest.find('<') {
+        count += letters(&unescape_html_entities(&rest[..open]));
+        rest = &rest[open..];
+        let close = if rest.starts_with("<!--") {
+            "-->"
+        } else if rest.starts_with("<head>") || rest.starts_with("<head ") {
+            "</head>"
+        } else if rest.starts_with("<![CDATA[") {
+            "]]>"
+        } else {
+            ">"
+        };
+        // Markup that never closes hides nothing: only its opening tag is passed over.
+        let end = match (rest.find(close), rest.find('>')) {
+            (Some(at), _) => at + close.len(),
+            (None, Some(at)) => at + 1,
+            (None, None) => rest.len(),
+        };
+        if let Some(raw) = rest[..end].strip_prefix("<![CDATA[") {
+            count += letters(raw);
+        }
+        rest = &rest[end..];
+    }
+    count + letters(&unescape_html_entities(rest))
+}
+
+/// Blocks gathered so far from one XHTML file, and where the parser stands in it.
+struct PageParser<'a> {
+    section_id: &'a str,
+    in_hgroup: bool,
+    blockquote_depth: usize,
+    verse_depth: usize,
+    endnotes_depth: usize,
+    current_li_id: Option<String>,
+    current_page: Option<String>,
+    active: Option<ActiveBlock>,
+    /// Blocks numbered so far under each id prefix.
+    counts: BTreeMap<&'static str, usize>,
+    blocks: Vec<RawBlock>,
+    note_refs: Vec<RawNoteRef>,
+    first_heading: Option<String>,
+}
+
+impl PageParser<'_> {
+    /// Starts a block at element `tag`, or at bare text when `tag` is empty.
+    fn open(&mut self, tag: &str, etype: &str, html_id: Option<String>) {
+        // Subtitles are paragraphs inside an `hgroup`.
+        let kind = if tag.starts_with('h') || self.in_hgroup {
+            BlockKind::Heading
+        } else if tag == "table" {
+            BlockKind::Table
+        } else if self.endnotes_depth > 0 || etype.contains("footnote") {
+            BlockKind::Footnote
+        } else if self.verse_depth > 0 {
+            BlockKind::Verse
+        } else if self.blockquote_depth > 0 {
+            BlockKind::Blockquote
+        } else {
+            BlockKind::Paragraph
+        };
+        let source_html_id = if kind == BlockKind::Footnote {
+            self.current_li_id.clone().or(html_id)
+        } else {
+            html_id
+        };
+        self.active = Some(ActiveBlock {
+            tag: tag.to_owned(),
+            nested_tables: 0,
+            kind,
+            text: String::new(),
+            inline_marks: Vec::new(),
+            open_marks: Vec::new(),
+            pending_noterefs: Vec::new(),
+            finished_noterefs: Vec::new(),
+            cite: source_html_id
+                .clone()
+                .filter(|_| kind == BlockKind::Footnote),
+            source_html_id,
+            page_milestone: self.current_page.take(),
+            pending_space: false,
+        });
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.active.is_none() {
+            if text.trim().is_empty() {
+                return;
+            }
+            self.open("", "", None);
+        }
+        if let Some(blk) = &mut self.active {
+            blk.push_text(text);
+        }
+    }
+
+    fn line_break(&mut self) {
+        let Some(blk) = &mut self.active else { return };
+        // A blank line ends a paragraph that has no element of its own.
+        if blk.tag.is_empty() && blk.text.ends_with('\n') {
+            self.finish();
+        } else {
+            blk.push_break();
+        }
+    }
+
+    /// Ends the open block, if any, and stores it when it holds text.
+    fn finish(&mut self) {
+        let Some(mut done) = self.active.take() else {
+            return;
+        };
+        if done.text.trim().is_empty() {
+            // The page mark belongs to whatever text comes next.
+            self.current_page = self.current_page.take().or(done.page_milestone);
+            return;
+        }
+        let bare = done.tag.is_empty();
+        if bare {
+            done.text.truncate(done.text.trim_end().len());
+            for mark in &mut done.inline_marks {
+                mark.end = mark.end.min(done.text.len());
+            }
+        }
+        if done.kind == BlockKind::Heading && self.first_heading.is_none() {
+            self.first_heading = Some(done.text.trim().to_owned());
+        }
+        // Bare text has its own numbering, so finding more of it never renumbers the rest.
+        let prefix = match done.kind {
+            _ if bare => "b",
+            BlockKind::Heading => "h",
+            BlockKind::Footnote => "fn",
+            BlockKind::Blockquote | BlockKind::Verse => "q",
+            BlockKind::Table => "t",
+            _ => "p",
+        };
+        let count = self.counts.entry(prefix).or_default();
+        *count += 1;
+        let id = format!("{}.{prefix}{count:03}", self.section_id);
+
+        let text = done.text;
+        let in_text = |start: usize, end: usize| {
+            start < end
+                && end <= text.len()
+                && text.is_char_boundary(start)
+                && text.is_char_boundary(end)
+        };
+        done.inline_marks.retain(|m| in_text(m.start, m.end));
+        for (start, end, href) in done.finished_noterefs {
+            if in_text(start, end) {
+                self.note_refs.push(RawNoteRef {
+                    block_id: id.clone(),
+                    start,
+                    end,
+                    exact: text[start..end].to_owned(),
+                    prefix: tail_chars(&text[..start], 20),
+                    suffix: head_chars(&text[end..], 20),
+                    href,
+                });
+            }
+        }
+        self.blocks.push(RawBlock {
+            id,
+            kind: done.kind,
+            text,
+            inline_marks: done.inline_marks,
+            cite: done.cite,
+            page_milestone: done.page_milestone,
+            source_html_id: done.source_html_id,
+        });
+    }
+
+    fn start_tag(&mut self, tag: &str, e: &BytesStart<'_>) {
+        let etype = attr_value_local(e, b"type").unwrap_or_default();
+        let html_id = attr_value(e, b"id");
+
+        if is_block_level(tag) {
+            match &mut self.active {
+                Some(blk) if blk.holds_blocks() => {
+                    if tag == "table" && blk.tag == "table" {
+                        blk.nested_tables += 1;
+                    }
+                    if matches!(tag, "tr" | "caption") {
+                        blk.push_break();
+                    } else {
+                        blk.push_text(" ");
+                    }
+                }
+                _ => self.finish(),
+            }
+        }
+
+        if tag == "hgroup" {
+            self.in_hgroup = true;
+        } else if tag == "blockquote" {
+            self.blockquote_depth += 1;
+            if etype.contains("poem") || etype.contains("verse") {
+                self.verse_depth += 1;
+            }
+        } else if etype.contains("endnotes") || etype.contains("footnotes") {
+            self.endnotes_depth += 1;
+        } else if tag == "li" && self.endnotes_depth > 0 {
+            self.current_li_id = html_id.clone();
+        }
+
+        if self.active.is_none() {
+            // A `cite` beside a quotation's paragraphs is its credit line; anywhere else it is
+            // inline.
+            if matches!(
+                tag,
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "table" | "pre"
+            ) || (tag == "cite" && self.blockquote_depth > 0)
+            {
+                self.open(tag, &etype, html_id);
+            } else if !is_block_level(tag) && !is_void(tag) {
+                self.open("", "", None);
+            }
+        }
+        if tag == "br" {
+            self.line_break();
+        }
+        // Inline marks and note links inside the open block.
+        if let Some(blk) = &mut self.active {
+            if let Some(mk) = inline_mark_for_tag(tag, &etype, blk.kind) {
+                blk.open_marks.push((mk, blk.next_start()));
+            }
+            if tag == "a"
+                && etype.split_whitespace().any(|t| t == "noteref")
+                && let Some(href) = attr_value(e, b"href")
+            {
+                blk.pending_noterefs.push((blk.next_start(), href));
+            }
+        }
+    }
+
+    fn end_tag(&mut self, tag: &str) {
+        if let Some(blk) = &mut self.active {
+            if tag == "table" && blk.nested_tables > 0 {
+                blk.nested_tables -= 1;
+            } else if blk.tag == tag || (is_block_level(tag) && !blk.holds_blocks()) {
+                self.finish();
+            } else {
+                if is_block_level(tag) {
+                    blk.push_text(" ");
+                }
+                let end = blk.text.len();
+                if tag == "a"
+                    && let Some((start, href)) = blk.pending_noterefs.pop()
+                    && start < end
+                {
+                    blk.finished_noterefs.push((start, end, href));
+                }
+                if matches!(tag, "em" | "i" | "strong" | "b" | "sup" | "code" | "abbr")
+                    && let Some((kind, start)) = blk.open_marks.pop()
+                    && start < end
+                {
+                    blk.inline_marks.push(InlineMark { kind, start, end });
+                }
+            }
+        }
+
+        if tag == "hgroup" {
+            self.in_hgroup = false;
+        } else if tag == "blockquote" {
+            self.blockquote_depth = self.blockquote_depth.saturating_sub(1);
+            self.verse_depth = self.verse_depth.saturating_sub(1);
+        } else if tag == "section" {
+            self.endnotes_depth = self.endnotes_depth.saturating_sub(1);
+        } else if tag == "li" && self.endnotes_depth > 0 {
+            self.current_li_id = None;
+        }
+    }
 }
 
 fn parse_xhtml_document(
@@ -995,362 +1429,127 @@ fn parse_xhtml_document(
 ) -> ParsedXhtml {
     let mut reader = Reader::from_str(xhtml);
     reader.config_mut().check_end_names = false;
-    let mut buf = Vec::new();
+    reader.config_mut().allow_unmatched_ends = true;
 
     let mut in_head = false;
     let mut in_title = false;
-    let mut head_title_buf = String::new();
-    let mut head_title = None;
+    let mut head_title = String::new();
     let mut in_body = false;
-    let mut is_boilerplate = false;
-
-    let mut in_hgroup = false;
-    let mut blockquote_depth = 0usize;
-    let mut verse_depth = 0usize;
-    let mut endnotes_depth = 0usize;
+    // Open elements inside a part that is left out on purpose.
     let mut skip_depth = 0usize;
-    let mut current_li_id: Option<String> = None;
-    let mut current_page: Option<String> = None;
+    let mut skipped_letters = 0usize;
+    let mut page = PageParser {
+        section_id,
+        in_hgroup: false,
+        blockquote_depth: 0,
+        verse_depth: 0,
+        endnotes_depth: 0,
+        current_li_id: None,
+        current_page: None,
+        active: None,
+        counts: BTreeMap::new(),
+        blocks: Vec::new(),
+        note_refs: Vec::new(),
+        first_heading: None,
+    };
 
-    let mut active: Option<ActiveBlock> = None;
-    let mut blocks: Vec<RawBlock> = Vec::new();
-    let mut note_refs: Vec<RawNoteRef> = Vec::new();
-    let mut first_heading: Option<String> = None;
-
-    let mut h_count = 0usize;
-    let mut p_count = 0usize;
-    let mut q_count = 0usize;
-    let mut fn_count = 0usize;
-    let mut t_count = 0usize;
-
-    loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => {
-                let tag_bytes = local_name(e.name().as_ref()).to_vec();
-                let tag = String::from_utf8_lossy(&tag_bytes).to_ascii_lowercase();
-
+    // Text after a syntax error is reported as lost by the caller's letter count.
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(e) => {
+                let tag = tag_name(e.name().as_ref());
                 if tag == "head" {
                     in_head = true;
-                    buf.clear();
-                    continue;
-                }
-                if in_head && tag == "title" {
-                    in_title = true;
-                    head_title_buf.clear();
-                    buf.clear();
-                    continue;
-                }
-                if tag == "body" {
+                } else if in_head {
+                    in_title = tag == "title";
+                } else if tag == "body" {
                     in_body = true;
-                    if let Some(et) = attr_value_local(&e, b"type")
-                        && has_boilerplate_type(&et)
+                    if !include_boilerplate
+                        && attr_value_local(&e, b"type").is_some_and(|t| has_boilerplate_type(&t))
                     {
-                        is_boilerplate = true;
+                        skip_depth = 1;
                     }
-                    buf.clear();
-                    continue;
-                }
-                if !in_body {
-                    buf.clear();
-                    continue;
-                }
-
-                if skip_depth > 0 {
-                    skip_depth += 1;
-                    buf.clear();
-                    continue;
-                }
-
-                let etype = attr_value_local(&e, b"type").unwrap_or_default();
-                let html_id = attr_value(&e, b"id");
-
-                // Skip backlink anchors inside endnotes (e.g., `↩`) and script/style tags.
-                if matches!(tag.as_str(), "script" | "style" | "nav")
-                    || (tag == "a" && etype.split_whitespace().any(|t| t == "backlink"))
-                {
-                    skip_depth = 1;
-                    buf.clear();
-                    continue;
-                }
-
-                if tag == "section" && has_boilerplate_type(&etype) && !include_boilerplate {
-                    is_boilerplate = true;
-                }
-
-                if etype
-                    .split_whitespace()
-                    .any(|t| matches!(t, "pagebreak"))
-                {
-                    if let Some(lbl) = attr_value(&e, b"title") {
-                        current_page = Some(lbl);
+                } else if skip_depth > 0 {
+                    skip_depth += usize::from(!is_void(&tag));
+                } else if in_body {
+                    let etype = attr_value_local(&e, b"type").unwrap_or_default();
+                    let is_type = |name: &str| etype.split_whitespace().any(|t| t == name);
+                    let page_break = is_type("pagebreak");
+                    if page_break && let Some(label) = attr_value(&e, b"title") {
+                        page.current_page = Some(label);
                     }
-                    skip_depth = 1;
-                    buf.clear();
-                    continue;
-                }
-
-                if tag == "hgroup" {
-                    in_hgroup = true;
-                } else if tag == "blockquote" {
-                    blockquote_depth += 1;
-                    if etype.contains("poem") || etype.contains("verse") {
-                        verse_depth += 1;
-                    }
-                } else if etype.contains("endnotes") || etype.contains("footnotes") {
-                    endnotes_depth += 1;
-                } else if tag == "li" && endnotes_depth > 0 {
-                    current_li_id = html_id.clone();
-                }
-
-                // Start a new semantic block when not already inside one. A `cite` beside a
-                // quotation's paragraphs is its credit line; anywhere else it is inline.
-                if active.is_none()
-                    && (matches!(
-                        tag.as_str(),
-                        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "p" | "table" | "pre"
-                    ) || (tag == "cite" && blockquote_depth > 0))
-                {
-                    // Subtitles are paragraphs inside an `hgroup`.
-                    let kind = if tag.starts_with('h') || in_hgroup {
-                        BlockKind::Heading
-                    } else if tag == "table" {
-                        BlockKind::Table
-                    } else if endnotes_depth > 0 || etype.contains("footnote") {
-                        BlockKind::Footnote
-                    } else if verse_depth > 0 {
-                        BlockKind::Verse
-                    } else if blockquote_depth > 0 {
-                        BlockKind::Blockquote
-                    } else {
-                        BlockKind::Paragraph
-                    };
-                    let src_id = if kind == BlockKind::Footnote {
-                        current_li_id.clone().or(html_id)
-                    } else {
-                        html_id
-                    };
-                    let cite = if kind == BlockKind::Footnote {
-                        src_id.clone()
-                    } else {
-                        None
-                    };
-                    active = Some(ActiveBlock {
-                        tag: tag.clone(),
-                        kind,
-                        text: String::new(),
-                        inline_marks: Vec::new(),
-                        open_marks: Vec::new(),
-                        pending_noterefs: Vec::new(),
-                        finished_noterefs: Vec::new(),
-                        source_html_id: src_id,
-                        cite,
-                        page_milestone: current_page.take(),
-                        pending_space: false,
-                    });
-                } else if let Some(ref mut blk) = active {
-                    // Track inline marks and internal noteref links inside the active block.
-                    if let Some(mk) = inline_mark_for_tag(&tag, &etype, blk.kind) {
-                        let start = if blk.pending_space {
-                            blk.text.len() + 1
-                        } else {
-                            blk.text.len()
-                        };
-                        blk.open_marks.push((mk, start));
-                    }
-                    if tag == "a"
-                        && etype.split_whitespace().any(|t| t == "noteref")
-                        && let Some(href) = attr_value(&e, b"href")
+                    // Printed page numbers, links back from notes (`↩`), scripts, in-page
+                    // contents lists, and front matter.
+                    if page_break
+                        || matches!(tag.as_str(), "script" | "style" | "nav")
+                        || (tag == "a" && is_type("backlink"))
+                        || (tag == "section"
+                            && !include_boilerplate
+                            && has_boilerplate_type(&etype))
                     {
-                        let start = if blk.pending_space {
-                            blk.text.len() + 1
-                        } else {
-                            blk.text.len()
-                        };
-                        blk.pending_noterefs.push((start, href));
-                    }
-                    if tag == "br" {
-                        blk.push_break();
+                        skip_depth = 1;
+                    } else {
+                        page.start_tag(&tag, &e);
                     }
                 }
             }
-            Ok(Event::Empty(e)) => {
-                if !in_body || skip_depth > 0 {
-                    buf.clear();
-                    continue;
-                }
-                let tag_bytes = local_name(e.name().as_ref()).to_vec();
-                let tag = String::from_utf8_lossy(&tag_bytes).to_ascii_lowercase();
-                let etype = attr_value_local(&e, b"type").unwrap_or_default();
-                if etype.split_whitespace().any(|t| t == "pagebreak")
-                    && let Some(lbl) = attr_value(&e, b"title")
+            Event::Empty(e) if in_body && skip_depth == 0 => {
+                let tag = tag_name(e.name().as_ref());
+                if attr_value_local(&e, b"type")
+                    .is_some_and(|t| t.split_whitespace().any(|t| t == "pagebreak"))
+                    && let Some(label) = attr_value(&e, b"title")
                 {
-                    current_page = Some(lbl);
+                    page.current_page = Some(label);
                 }
-                if tag == "br"
-                    && let Some(ref mut blk) = active
+                if tag == "br" {
+                    page.line_break();
+                } else if is_block_level(&tag)
+                    && page.active.as_ref().is_some_and(|blk| !blk.holds_blocks())
                 {
-                    blk.push_break();
+                    page.finish();
                 }
             }
-            Ok(Event::Text(t)) => {
-                if in_head && in_title {
-                    head_title_buf.push_str(&decode_xml_text(&t));
-                } else if in_body && skip_depth == 0
-                    && let Some(ref mut blk) = active
-                {
-                    blk.push_text(&decode_xml_text(&t));
+            Event::Text(t) => {
+                let text = decode_xml_text(&t);
+                if in_title {
+                    head_title.push_str(&text);
+                } else if skip_depth > 0 {
+                    skipped_letters += letters(&text);
+                } else if in_body {
+                    page.text(&text);
                 }
             }
-            Ok(Event::End(e)) => {
-                let tag_bytes = local_name(e.name().as_ref()).to_vec();
-                let tag = String::from_utf8_lossy(&tag_bytes).to_ascii_lowercase();
-
+            Event::CData(t) if in_body && skip_depth == 0 => {
+                page.text(&String::from_utf8_lossy(&t));
+            }
+            Event::End(e) => {
+                let tag = tag_name(e.name().as_ref());
                 if tag == "head" {
                     in_head = false;
-                    buf.clear();
-                    continue;
-                }
-                if in_head && tag == "title" {
                     in_title = false;
-                    let clean = collapse_ws(&head_title_buf);
-                    if !clean.is_empty() {
-                        head_title = Some(clean);
-                    }
-                    buf.clear();
-                    continue;
-                }
-                if tag == "body" {
+                } else if in_head {
+                    in_title = false;
+                } else if tag == "body" {
                     in_body = false;
-                    buf.clear();
-                    continue;
-                }
-                if skip_depth > 0 {
+                    skip_depth = 0;
+                } else if skip_depth > 0 {
                     skip_depth -= 1;
-                    buf.clear();
-                    continue;
-                }
-
-                if let Some(ref mut blk) = active {
-                    if blk.tag == tag {
-                        let finished = active.take().unwrap();
-                        let trimmed = finished.text.trim();
-                        if !trimmed.is_empty() {
-                            let id = match finished.kind {
-                                BlockKind::Heading => {
-                                    h_count += 1;
-                                    if first_heading.is_none() {
-                                        first_heading = Some(trimmed.to_owned());
-                                    }
-                                    format!("{section_id}.h{h_count:03}")
-                                }
-                                BlockKind::Footnote => {
-                                    fn_count += 1;
-                                    format!("{section_id}.fn{fn_count:03}")
-                                }
-                                BlockKind::Blockquote | BlockKind::Verse => {
-                                    q_count += 1;
-                                    format!("{section_id}.q{q_count:03}")
-                                }
-                                BlockKind::Table => {
-                                    t_count += 1;
-                                    format!("{section_id}.t{t_count:03}")
-                                }
-                                _ => {
-                                    p_count += 1;
-                                    format!("{section_id}.p{p_count:03}")
-                                }
-                            };
-
-                            let text = finished.text;
-                            let valid_marks: Vec<InlineMark> = finished
-                                .inline_marks
-                                .into_iter()
-                                .filter(|m| {
-                                    m.start < m.end
-                                        && m.end <= text.len()
-                                        && text.is_char_boundary(m.start)
-                                        && text.is_char_boundary(m.end)
-                                })
-                                .collect();
-
-                            for (ns, ne, href) in finished.finished_noterefs {
-                                if ns < ne
-                                    && ne <= text.len()
-                                    && text.is_char_boundary(ns)
-                                    && text.is_char_boundary(ne)
-                                {
-                                    let exact = text[ns..ne].to_owned();
-                                    let prefix = tail_chars(&text[..ns], 20);
-                                    let suffix = head_chars(&text[ne..], 20);
-                                    note_refs.push(RawNoteRef {
-                                        block_id: id.clone(),
-                                        start: ns,
-                                        end: ne,
-                                        exact,
-                                        prefix,
-                                        suffix,
-                                        href,
-                                    });
-                                }
-                            }
-
-                            blocks.push(RawBlock {
-                                id,
-                                kind: finished.kind,
-                                text,
-                                inline_marks: valid_marks,
-                                cite: finished.cite,
-                                page_milestone: finished.page_milestone,
-                                source_html_id: finished.source_html_id,
-                            });
-                        }
-                    } else {
-                        // Close inline marks or noteref links inside the active block.
-                        if tag == "a"
-                            && let Some((start, href)) = blk.pending_noterefs.pop()
-                        {
-                            let end = blk.text.len();
-                            if start < end {
-                                blk.finished_noterefs.push((start, end, href));
-                            }
-                        }
-                        if matches!(
-                            tag.as_str(),
-                            "em" | "i" | "strong" | "b" | "sup" | "code" | "abbr"
-                        ) && let Some((kind, start)) = blk.open_marks.pop()
-                        {
-                            let end = blk.text.len();
-                            if start < end {
-                                blk.inline_marks.push(InlineMark { kind, start, end });
-                            }
-                        }
-                    }
-                }
-
-                if tag == "hgroup" {
-                    in_hgroup = false;
-                } else if tag == "blockquote" {
-                    blockquote_depth = blockquote_depth.saturating_sub(1);
-                    verse_depth = verse_depth.saturating_sub(1);
-                } else if tag == "section" && endnotes_depth > 0 {
-                    endnotes_depth = endnotes_depth.saturating_sub(1);
-                } else if tag == "li" && endnotes_depth > 0 {
-                    current_li_id = None;
+                } else if in_body {
+                    page.end_tag(&tag);
                 }
             }
-            Ok(Event::Eof) => break,
-            Err(_) => break,
+            Event::Eof => break,
             _ => {}
         }
-        buf.clear();
     }
+    page.finish();
 
     ParsedXhtml {
-        is_boilerplate,
-        head_title,
-        first_heading,
-        blocks,
-        note_refs,
+        head_title: Some(collapse_ws(&head_title)).filter(|t| !t.is_empty()),
+        first_heading: page.first_heading,
+        blocks: page.blocks,
+        note_refs: page.note_refs,
+        skipped_letters,
     }
 }
 
@@ -1389,6 +1588,10 @@ fn read_zip_string<R: Read + Seek>(
         source,
     })?;
     Ok(s)
+}
+
+fn tag_name(full: &[u8]) -> String {
+    String::from_utf8_lossy(local_name(full)).to_ascii_lowercase()
 }
 
 fn local_name(full: &[u8]) -> &[u8] {
@@ -1713,6 +1916,82 @@ mod tests {
             .insert(ov.manifest.overlay_id.clone(), ov);
         let report = validate_library(&lib);
         assert_eq!(report.errors(), 0, "issues: {:?}", report.issues);
+    }
+
+    /// Texts of the blocks in one page's body, with a mark for those outside a paragraph tag.
+    fn texts(body: &str) -> Vec<(bool, String)> {
+        let xhtml = format!("<html><head><title>T</title></head><body>{body}</body></html>");
+        parse_xhtml_document(&xhtml, "s", false)
+            .blocks
+            .into_iter()
+            .map(|b| (b.id.starts_with("s.b"), b.text))
+            .collect()
+    }
+
+    #[test]
+    fn keeps_text_that_no_paragraph_tag_wraps() {
+        let bare = |t: &str| (true, t.to_owned());
+        let tagged = |t: &str| (false, t.to_owned());
+
+        assert_eq!(texts("<blockquote><blockquote>One.</blockquote></blockquote><blockquote>Two.</blockquote>"), [bare("One."), bare("Two.")]);
+        assert_eq!(texts("<div>Lead <i>in</i>.<p>Body.</p>Tail.</div>"), [bare("Lead in."), tagged("Body."), bare("Tail.")]);
+        assert_eq!(texts("<div>One line<br/>next line<br/><br/>New paragraph</div>"), [bare("One line\nnext line"), bare("New paragraph")]);
+        assert_eq!(texts("<ul><li>Adler, M., 400</li><li>Aeschylus, 412</li></ul>"), [bare("Adler, M., 400"), bare("Aeschylus, 412")]);
+        assert_eq!(texts("<dl><dt>Praxis</dt><dd>Action</dd></dl>loose"), [bare("Praxis"), bare("Action"), bare("loose")]);
+        assert_eq!(texts("<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>"), [tagged("a b\nc")]);
+        // A stray closing tag, or one that never comes, loses nothing after it.
+        assert_eq!(texts("</div><p>Kept.</p><p>And <b>this"), [tagged("Kept."), tagged("And this")]);
+        assert_eq!(texts("<div><a id=\"x\"/><p>Only this.</p> </div>"), [tagged("Only this.")]);
+    }
+
+    #[test]
+    fn a_book_that_would_lose_text_is_not_written() {
+        let book = |second: &str| {
+            let epub = build_test_epub(&[
+                (
+                    "META-INF/container.xml",
+                    r#"<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "content.opf",
+                    r#"<package><metadata/><manifest><item id="t" href="titlepage.xhtml" media-type="application/xhtml+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/><itemref idref="a"/><itemref idref="b"/></spine></package>"#,
+                ),
+                ("titlepage.xhtml", "<html><body><p>Title</p></body></html>"),
+                ("a.xhtml", "<html><body><p>First chapter.</p></body></html>"),
+                ("b.xhtml", second),
+            ]);
+            let opts = EpubIngestOptions {
+                work_id: "w".into(),
+                edition_id: "e".into(),
+                include_boilerplate: false,
+            };
+            ingest_epub_reader(epub, &opts, "00".repeat(32)).unwrap()
+        };
+        let title_page = LeftOut {
+            file: "titlepage.xhtml".into(),
+            reason: LeftOutReason::SetAside { letters: 5 },
+        };
+
+        let whole = book("<html><body><p>Second.</p></body></html>");
+        assert_eq!(whole.report.left_out, [title_page]);
+        assert!(!whole.report.is_incomplete());
+
+        // The syntax error hides the rest of the file from the parser.
+        let broken = book("<html><body><p>Second.</p><!-- <p>Never closed</p></body></html>");
+        let library = std::env::temp_dir().join(format!("pinax-lossy-{}", std::process::id()));
+        let err = write_ingested(&library, &broken).unwrap_err();
+        assert!(err.to_string().contains("b.xhtml: "), "{err}");
+        assert!(!library.exists());
+    }
+
+    #[test]
+    fn marks_notes_and_pages_survive_in_unwrapped_text() {
+        let page = r##"<html xmlns:epub="x"><body><span epub:type="pagebreak" title="7"/><div><i>Was</i> there<a epub:type="noteref" href="n.xhtml#n1">1</a></div></body></html>"##;
+        let parsed = parse_xhtml_document(page, "s", false);
+        let block = &parsed.blocks[0];
+        assert_eq!((block.text.as_str(), block.page_milestone.as_deref()), ("Was there1", Some("7")));
+        assert_eq!(&block.text[block.inline_marks[0].start..block.inline_marks[0].end], "Was");
+        assert_eq!(parsed.note_refs[0].exact, "1");
     }
 
     #[test]

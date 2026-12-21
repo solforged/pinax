@@ -3,7 +3,9 @@ mod wikidata;
 
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
-use pinax_ingest::{EpubIngestOptions, ingest_epub_file, write_ingested};
+use pinax_ingest::{
+    EpubIngestOptions, ImportReport, LeftOutReason, ingest_epub_file, write_ingested,
+};
 use pinax_protocol::{
     HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
     check_wikidata_names, reanchor_overlay, resolve_hover, resolve_node, resolve_passage,
@@ -198,6 +200,29 @@ fn build_horizon(
     }
 }
 
+/// Says how much of the book's text was kept, and names the files the rest was in.
+fn print_report(report: &ImportReport) {
+    let lost = report.lost_letters();
+    println!(
+        "  text kept: {:.2}% ({} letters)",
+        100.0 * report.kept as f64 / (report.kept + lost).max(1) as f64,
+        report.kept
+    );
+    for part in &report.left_out {
+        match &part.reason {
+            LeftOutReason::SetAside { letters } => {
+                println!("  left out on purpose: {} ({letters} letters)", part.file);
+            }
+            LeftOutReason::Lost { letters } => {
+                println!("  lost: {} ({letters} letters)", part.file);
+            }
+            LeftOutReason::Unreadable { error } => {
+                println!("  unreadable: {} ({error})", part.file);
+            }
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let host = cli.host.clone();
@@ -230,6 +255,7 @@ fn main() -> ExitCode {
                         None => String::new(),
                     }
                 );
+                print_report(&res.report);
                 ExitCode::SUCCESS
             }
             Err(err) => {
