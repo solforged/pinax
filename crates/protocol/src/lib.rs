@@ -17,8 +17,10 @@ pub use reanchor::{
     reanchor_anchor, reanchor_overlay,
 };
 pub use resolve::{
-    FoldedEvents, HorizonCursor, PassageView, RailEvent, RailNote, RailPassage, RailView,
-    ResolvedCard, fold_events, resolve_hover, resolve_node, resolve_passage, resolve_rail,
+    BlockSpanView, DocView, FoldedEvents, HorizonCursor, LibraryOverview, OverlaySummary,
+    PassageView, RailEvent, RailNote, RailPassage, RailView, ResolvedCard, WorkSummary,
+    fold_events, resolve_doc_view, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_passage, resolve_rail,
 };
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

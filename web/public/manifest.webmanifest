@@ -1,0 +1,9 @@
+{
+  "name": "Pinax Reference Reader",
+  "short_name": "Pinax",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f4eb",
+  "theme_color": "#9b2c22",
+  "description": "Standoff annotation, nested codex, and synchronized historical reader"
+}

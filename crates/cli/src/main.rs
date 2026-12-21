@@ -1,3 +1,5 @@
+mod serve;
+
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_protocol::{
@@ -50,6 +52,15 @@ impl From<CliCardKind> for MnemeCardKind {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Serve the local/Tailscale HTTP+JSON protocol daemon and optional built Web PWA.
+    Serve {
+        /// Address and port to bind (e.g. 127.0.0.1:4324 or 0.0.0.0:4324 for Tailscale).
+        #[arg(long, default_value = "127.0.0.1:4324")]
+        bind: String,
+        /// Optional directory of built web assets (defaults to ./web/dist when present).
+        #[arg(long)]
+        web_dir: Option<PathBuf>,
+    },
     /// Validate all loaded documents, overlays, anchors, protocol links, and spoiler horizons.
     Validate {
         #[arg(long)]
@@ -152,7 +163,23 @@ fn build_horizon(
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let host = cli.host.clone();
     let store = LibraryStore::new(cli.library, cli.wiki, cli.host);
+
+    if let Commands::Serve { bind, web_dir } = cli.command {
+        let resolved_web_dir = web_dir.or_else(|| {
+            let candidate = PathBuf::from("web/dist");
+            candidate.is_dir().then_some(candidate)
+        });
+        return match serve::run_server(store, &bind, resolved_web_dir, host) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("pinax serve: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let library = match store.load() {
         Ok(lib) => lib,
         Err(err) => {
@@ -162,6 +189,7 @@ fn main() -> ExitCode {
     };
 
     match cli.command {
+        Commands::Serve { .. } => unreachable!(),
         Commands::Validate { json } => {
             let report = validate_library(&library);
             if json {
