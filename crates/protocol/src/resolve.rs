@@ -1,9 +1,10 @@
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
+use crate::matches::{NameMatch, names_to_check};
 use crate::model::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind,
-    HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, Node, NodeId, NodeKind,
-    OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
+    HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
+    NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
 use crate::reanchor::UnplacedAnchor;
 use chrono::{DateTime, Utc};
@@ -59,6 +60,8 @@ pub struct FoldedEvents {
     pub highlights: Vec<HighlightState>,
     pub crystallized: Vec<CrystallizedNote>,
     pub overrides: BTreeMap<NodeId, NodeOverrideState>,
+    /// Standing answers by work, then node.
+    pub name_answers: BTreeMap<String, BTreeMap<NodeId, NameAnswer>>,
     pub promoted_wiki: BTreeMap<NodeId, String>,
 }
 
@@ -123,6 +126,19 @@ pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
                     model: model.clone(),
                     target_node: target_node.clone(),
                 });
+            }
+            UserEvent::NameMatch {
+                doc_id,
+                node_id,
+                answer,
+                ..
+            } => {
+                let answers = state.name_answers.entry(doc_id.clone()).or_default();
+                if *answer == NameAnswer::Unsure {
+                    answers.remove(node_id);
+                } else {
+                    answers.insert(node_id.clone(), *answer);
+                }
             }
             UserEvent::PromoteWiki {
                 node_id, rel_path, ..
@@ -400,7 +416,8 @@ enum ReadingGate<'a> {
     },
 }
 
-/// Gates a node by the most trusted layer with reading-order facets for the work being read.
+/// Gates a node by the most trusted layer with reading-order facets for the work being read. A
+/// node scoped to another work is gated by how far that one has been read.
 fn reading_gate<'a>(
     library: &LibraryState,
     node_id: &NodeId,
@@ -410,45 +427,40 @@ fn reading_gate<'a>(
     let HorizonCursor::ReadingOrder { doc_id, ord } = horizon else {
         return ReadingGate::Open;
     };
+    let (gating_work, read_to) = match node_id {
+        NodeId::WorkScoped { work, .. } if work != doc_id => (
+            work,
+            resolve_reading_position(library, work, None).map_or(0, |p| p.limit),
+        ),
+        _ => (doc_id, *ord),
+    };
     let gates_work = |facet: &HorizonFacet| {
-        matches!(facet, HorizonFacet::ReadingOrder { work_id, .. } if work_id == doc_id)
+        matches!(facet, HorizonFacet::ReadingOrder { work_id, .. } if work_id == gating_work)
     };
 
-    if let Some(&(node, _)) = layers
+    // Facets for other works say nothing about this one, so shared nodes stay open.
+    let Some(&(node, _)) = layers
         .iter()
         .find(|(node, _)| node.horizons.iter().any(gates_work))
-    {
-        let doc = library.docs.get(doc_id);
-        return node
-            .horizons
-            .iter()
-            .filter_map(|facet| match facet {
-                HorizonFacet::ReadingOrder {
-                    work_id, reveal_at, ..
-                } if work_id == doc_id => {
-                    let revealed_ord = doc?.ord_of_marker(reveal_at)?;
-                    (revealed_ord <= *ord).then_some((revealed_ord, facet))
-                }
-                _ => None,
-            })
-            .max_by_key(|(revealed_ord, _)| *revealed_ord)
-            .map_or(ReadingGate::Hidden { node }, |(_, facet)| {
-                ReadingGate::Revealed { node, facet }
-            });
-    }
-
-    // Facets for other works say nothing about this one, so shared nodes stay open. A node scoped
-    // to another work belongs to a story whose reading position is unknown here, so it stays hidden.
-    if matches!(node_id, NodeId::WorkScoped { work, .. } if work != doc_id)
-        && let Some(&(node, _)) = layers.iter().find(|(node, _)| {
-            node.horizons
-                .iter()
-                .any(|facet| matches!(facet, HorizonFacet::ReadingOrder { .. }))
+    else {
+        return ReadingGate::Open;
+    };
+    let doc = library.docs.get(gating_work);
+    node.horizons
+        .iter()
+        .filter_map(|facet| match facet {
+            HorizonFacet::ReadingOrder {
+                work_id, reveal_at, ..
+            } if work_id == gating_work => {
+                let revealed_ord = doc?.ord_of_marker(reveal_at)?;
+                (revealed_ord <= read_to).then_some((revealed_ord, facet))
+            }
+            _ => None,
         })
-    {
-        return ReadingGate::Hidden { node };
-    }
-    ReadingGate::Open
+        .max_by_key(|(revealed_ord, _)| *revealed_ord)
+        .map_or(ReadingGate::Hidden { node }, |(_, facet)| {
+            ReadingGate::Revealed { node, facet }
+        })
 }
 
 /// Selects the latest `historical_era` facet at or before a historical cursor.
@@ -641,6 +653,37 @@ pub fn resolve_node(
         links,
         sources,
     })
+}
+
+/// Resolves a node for the library as a whole, where no one book is open: every book that gates it
+/// must already show it.
+pub(crate) fn resolve_node_at_marks(
+    library: &LibraryState,
+    node_id: &NodeId,
+) -> Option<ResolvedCard> {
+    let layers = node_layers(library, node_id);
+    let gating_works: BTreeSet<&str> = layers
+        .iter()
+        .flat_map(|(node, _)| &node.horizons)
+        .filter_map(|facet| match facet {
+            HorizonFacet::ReadingOrder { work_id, .. } => Some(work_id.as_str()),
+            HorizonFacet::HistoricalEra { .. } => None,
+        })
+        .collect();
+
+    let mut shown = None;
+    for work_id in gating_works {
+        let horizon = HorizonCursor::ReadingOrder {
+            doc_id: work_id.to_owned(),
+            ord: resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit),
+        };
+        let card = resolve_node(library, node_id, &horizon)?;
+        if card.spoiler_gated {
+            return Some(card);
+        }
+        shown = Some(card);
+    }
+    shown.or_else(|| resolve_node(library, node_id, &HorizonCursor::Unrestricted))
 }
 
 fn find_matching_wiki<'a>(
@@ -865,8 +908,20 @@ pub struct WorkSummary {
     pub block_count: usize,
     pub outline: Vec<OutlineEntry>,
     pub read_to: Option<ReadMark>,
+    /// Codex entries tied to this work, not counting its own notes.
+    pub codex_count: usize,
+    pub shares_with: Vec<SharedEntries>,
     pub has_historical_eras: bool,
     pub era_dates: Vec<HistoricalDate>,
+}
+
+/// Codex entries that both a work and `work_id` mention.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedEntries {
+    pub work_id: String,
+    pub labels: Vec<String>,
+    /// Entries the reader has not met yet, counted but never named.
+    pub not_met: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -886,6 +941,7 @@ pub struct LibraryOverview {
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
+    pub names_to_check: Vec<NameMatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -956,6 +1012,15 @@ pub fn utf8_byte_to_utf16(text: &str, byte_idx: usize) -> Option<usize> {
 /// Summarizes all loaded works, overlays, reading progress, and available horizon axes.
 pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
     let mut docs = Vec::with_capacity(library.docs.len());
+    let mut mentioned: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
+    for span in library.overlays.values().flat_map(|ov| &ov.anchors) {
+        if library.docs.contains_key(&span.anchor.doc_id) {
+            mentioned
+                .entry(&span.anchor.doc_id)
+                .or_default()
+                .insert(&span.target);
+        }
+    }
 
     for doc in library.docs.values() {
         let era_dates = collect_era_dates(library, doc.work_id());
@@ -969,6 +1034,14 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
             outline: doc.manifest.outline.clone(),
             read_to: resolve_reading_position(library, doc.work_id(), None)
                 .and_then(|position| position.read_to),
+            codex_count: codex_node_ids(library, doc.work_id())
+                .iter()
+                .filter(|id| {
+                    let layers = node_layers(library, id);
+                    layers.first().is_none_or(|(n, _)| n.kind != NodeKind::Passage)
+                })
+                .count(),
+            shares_with: shared_entries(library, &mentioned, doc.work_id()),
             has_historical_eras: !era_dates.is_empty(),
             era_dates,
         });
@@ -993,7 +1066,42 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         overlays,
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
+        names_to_check: names_to_check(library),
     }
+}
+
+fn shared_entries(
+    library: &LibraryState,
+    mentioned: &BTreeMap<&str, BTreeSet<&NodeId>>,
+    work_id: &str,
+) -> Vec<SharedEntries> {
+    let Some(own) = mentioned.get(work_id) else {
+        return Vec::new();
+    };
+    let mut shared = Vec::new();
+    for (&other, ids) in mentioned.iter().filter(|(other, _)| **other != work_id) {
+        let mut labels = Vec::new();
+        let mut not_met = 0;
+        for card in own
+            .intersection(ids)
+            .filter_map(|id| resolve_node_at_marks(library, id))
+        {
+            if card.spoiler_gated {
+                not_met += 1;
+            } else {
+                labels.push(card.label);
+            }
+        }
+        if !labels.is_empty() || not_met > 0 {
+            labels.sort();
+            shared.push(SharedEntries {
+                work_id: other.to_owned(),
+                labels,
+                not_met,
+            });
+        }
+    }
+    shared
 }
 
 /// Builds a full-document view (backwards-compatible wrapper returning all blocks).
@@ -1192,6 +1300,23 @@ fn neighbor_content_sections(
     (prev, next)
 }
 
+/// Nodes tied to `work_id`: linked from its text, or defined by an overlay that covers it.
+fn codex_node_ids<'a>(library: &'a LibraryState, work_id: &str) -> BTreeSet<&'a NodeId> {
+    let mut ids = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        let targets_work = overlay.manifest.target_works.iter().any(|w| w == work_id);
+        for span in &overlay.anchors {
+            if span.anchor.doc_id == work_id {
+                ids.insert(&span.target);
+            }
+        }
+        if targets_work {
+            ids.extend(overlay.nodes.iter().map(|node| &node.id));
+        }
+    }
+    ids
+}
+
 /// Returns all distinct codex nodes relevant to `work_id`, resolved through the epistemic cascade
 /// and active `HorizonCursor` (revealed entries first, sorted by kind then label).
 pub fn resolve_codex(
@@ -1199,23 +1324,8 @@ pub fn resolve_codex(
     work_id: &str,
     horizon: &HorizonCursor,
 ) -> Vec<ResolvedCard> {
-    let mut target_ids: BTreeSet<NodeId> = BTreeSet::new();
-    for overlay in library.overlays.values() {
-        let targets_work = overlay.manifest.target_works.iter().any(|w| w == work_id);
-        for span in &overlay.anchors {
-            if span.anchor.doc_id == work_id {
-                target_ids.insert(span.target.clone());
-            }
-        }
-        if targets_work {
-            for node in &overlay.nodes {
-                target_ids.insert(node.id.clone());
-            }
-        }
-    }
-
-    let mut cards: Vec<ResolvedCard> = target_ids
-        .iter()
+    let mut cards: Vec<ResolvedCard> = codex_node_ids(library, work_id)
+        .into_iter()
         .filter_map(|id| resolve_node(library, id, horizon))
         .collect();
 
@@ -1316,7 +1426,7 @@ pub fn search_work(
     })
 }
 
-fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> String {
+pub(crate) fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> String {
     // Walk char boundaries safely even if lowercasing shifted byte length slightly.
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= 160 {

@@ -1,0 +1,285 @@
+//! Codex names that also appear in books their codex was not written for. The reader says whether
+//! each one means the same thing; the links for those that do are derived here, never stored.
+
+use crate::model::{
+    AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, NodeId, NodeKind, OverlayBundle,
+    OverlayKind, OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SpanAnchor,
+};
+use crate::resolve::{
+    build_snippet, fold_events, resolve_node_at_marks, resolve_reading_position,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Holds the derived links. Stored overlays cannot take this name, since `:` is not valid in an ID.
+const CONFIRMED_OVERLAY: &str = "events:name-match";
+
+/// A codex name found in another book, waiting for the reader's answer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NameMatch {
+    pub doc_id: String,
+    pub node_id: NodeId,
+    pub label: String,
+    /// Works whose codex describes the node.
+    pub known_from: Vec<String>,
+    /// The name as this book spells it, in order of first appearance.
+    pub spellings: Vec<String>,
+    pub mentions: usize,
+    /// The first mention in context, once the reader has got that far.
+    pub quote: Option<String>,
+}
+
+/// A name reduced to what editions agree on: "Hay Market" and "Haymarket" are the same.
+struct Name {
+    key: Vec<char>,
+    capitalized: bool,
+}
+
+fn key_char(c: char) -> Option<char> {
+    match c {
+        '-' | '\u{2060}' => None,
+        '’' => Some('\''),
+        c if c.is_whitespace() => None,
+        c => c.to_lowercase().next(),
+    }
+}
+
+impl Name {
+    fn new(raw: &str) -> Self {
+        Self {
+            key: raw.chars().filter_map(key_char).collect(),
+            capitalized: raw.starts_with(char::is_uppercase),
+        }
+    }
+
+    /// Byte length of this name at the start of `text`, if it is there as whole words.
+    fn match_len(&self, text: &str) -> Option<usize> {
+        if self.capitalized && !text.starts_with(char::is_uppercase) {
+            return None;
+        }
+        let mut wanted = self.key.iter().copied().peekable();
+        for (at, c) in text.char_indices() {
+            let Some(found) = key_char(c) else { continue };
+            if wanted.next() != Some(found) {
+                return None;
+            }
+            if wanted.peek().is_none() {
+                let end = at + c.len_utf8();
+                return (!text[end..].starts_with(char::is_alphanumeric)).then_some(end);
+            }
+        }
+        None
+    }
+}
+
+struct Mention<'a> {
+    block: &'a Block,
+    start: usize,
+    end: usize,
+}
+
+impl<'a> Mention<'a> {
+    fn text(&self) -> &'a str {
+        &self.block.text[self.start..self.end]
+    }
+}
+
+/// Finds every place `doc` uses one of the names, in reading order. Where one name of a node
+/// contains another, as in "Saint Petersburg", the longest wins.
+fn find_mentions<'n, 'd>(
+    doc: &'d CanonicalDoc,
+    names: &BTreeMap<&'n NodeId, BTreeSet<&str>>,
+) -> BTreeMap<&'n NodeId, Vec<Mention<'d>>> {
+    let mut by_first: HashMap<char, Vec<(&'n NodeId, Name)>> = HashMap::new();
+    for (&id, spellings) in names {
+        for name in spellings.iter().map(|raw| Name::new(raw)) {
+            if let Some(&first) = name.key.first() {
+                by_first.entry(first).or_default().push((id, name));
+            }
+        }
+    }
+    for bucket in by_first.values_mut() {
+        bucket.sort_by_key(|(_, name)| std::cmp::Reverse(name.key.len()));
+    }
+
+    let mut found: BTreeMap<&NodeId, Vec<Mention>> = BTreeMap::new();
+    for block in &doc.blocks {
+        let mut in_word = false;
+        for (start, c) in block.text.char_indices() {
+            let starts_word = c.is_alphanumeric() && !in_word;
+            in_word = c.is_alphanumeric();
+            if !starts_word {
+                continue;
+            }
+            let bucket = key_char(c).and_then(|first| by_first.get(&first));
+            for (id, name) in bucket.into_iter().flatten() {
+                let Some(len) = name.match_len(&block.text[start..]) else {
+                    continue;
+                };
+                let mentions = found.entry(*id).or_default();
+                let is_inside_last = mentions
+                    .last()
+                    .is_some_and(|last| last.block.ord == block.ord && start < last.end);
+                if !is_inside_last {
+                    mentions.push(Mention {
+                        block,
+                        start,
+                        end: start + len,
+                    });
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Names of the nodes that no overlay ties to `work_id`, neither by covering it nor by a link.
+fn names_from_elsewhere<'a>(
+    library: &'a LibraryState,
+    work_id: &str,
+) -> BTreeMap<&'a NodeId, BTreeSet<&'a str>> {
+    let mut names: BTreeMap<&NodeId, BTreeSet<&str>> = BTreeMap::new();
+    for node in library.overlays.values().flat_map(|ov| &ov.nodes) {
+        if node.kind != NodeKind::Passage {
+            let spellings = names.entry(&node.id).or_default();
+            spellings.insert(&node.label);
+            spellings.extend(node.aliases.iter().map(String::as_str));
+        }
+    }
+    for overlay in library.overlays.values() {
+        if overlay.manifest.target_works.iter().any(|w| w == work_id) {
+            for node in &overlay.nodes {
+                names.remove(&node.id);
+            }
+        }
+        for span in &overlay.anchors {
+            if span.anchor.doc_id == work_id {
+                names.remove(&span.target);
+            }
+        }
+    }
+    names
+}
+
+/// Rebuilds the links for every name the reader has confirmed, in memory only.
+pub fn link_confirmed_names(library: &mut LibraryState) {
+    library.overlays.remove(CONFIRMED_OVERLAY);
+
+    let mut anchors = Vec::new();
+    for (work_id, answers) in &fold_events(&library.events).name_answers {
+        let Some(doc) = library.docs.get(work_id) else {
+            continue;
+        };
+        let mut names = names_from_elsewhere(library, work_id);
+        names.retain(|id, _| answers.get(id) == Some(&NameAnswer::Same));
+        for (id, mentions) in find_mentions(doc, &names) {
+            for mention in mentions {
+                anchors.push(SpanAnchor {
+                    id: format!("name-{:04}", anchors.len() + 1),
+                    anchor: doc.anchor_at(mention.block, mention.start, mention.end),
+                    target: id.clone(),
+                    role: AnchorRole::Mention,
+                    horizon_tag: None,
+                    confidence: None,
+                    provenance: Provenance::Grounded,
+                });
+            }
+        }
+    }
+    if anchors.is_empty() {
+        return;
+    }
+
+    let works: BTreeSet<String> = anchors.iter().map(|a| a.anchor.doc_id.clone()).collect();
+    library.overlays.insert(
+        CONFIRMED_OVERLAY.to_owned(),
+        OverlayBundle {
+            manifest: OverlayManifest {
+                schema: SCHEMA_VERSION,
+                overlay_id: CONFIRMED_OVERLAY.to_owned(),
+                kind: OverlayKind::Codex,
+                target_works: works.into_iter().collect(),
+                provenance: Provenance::Grounded,
+                status: ReviewStatus::Reviewed,
+                compiler: None,
+            },
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            anchors,
+            bodies: BTreeMap::new(),
+        },
+    );
+}
+
+/// Lists the names still to be answered, by book, most mentioned first. An entry its own book has
+/// not introduced yet is left out until it has.
+pub fn names_to_check(library: &LibraryState) -> Vec<NameMatch> {
+    let answers = fold_events(&library.events).name_answers;
+    let mut matches = Vec::new();
+    for doc in library.docs.values() {
+        let work_id = doc.work_id();
+        let mut names = names_from_elsewhere(library, work_id);
+        if let Some(answered) = answers.get(work_id) {
+            names.retain(|id, _| !answered.contains_key(id));
+        }
+        let limit = resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit);
+
+        let mut in_book = Vec::new();
+        for (id, mentions) in find_mentions(doc, &names) {
+            let Some(card) = resolve_node_at_marks(library, id).filter(|c| !c.spoiler_gated) else {
+                continue;
+            };
+            let mut spellings: Vec<String> = Vec::new();
+            for mention in &mentions {
+                if !spellings.iter().any(|s| s == mention.text()) {
+                    spellings.push(mention.text().to_owned());
+                }
+            }
+            in_book.push(NameMatch {
+                doc_id: work_id.to_owned(),
+                node_id: id.clone(),
+                label: card.label,
+                known_from: works_describing(library, id),
+                spellings,
+                mentions: mentions.len(),
+                quote: mentions
+                    .first()
+                    .filter(|m| m.block.ord <= limit)
+                    .map(|m| build_snippet(&m.block.text, m.start, m.end - m.start)),
+            });
+        }
+        in_book.sort_by_key(|m| std::cmp::Reverse(m.mentions));
+        matches.append(&mut in_book);
+    }
+    matches
+}
+
+fn works_describing(library: &LibraryState, node_id: &NodeId) -> Vec<String> {
+    let works: BTreeSet<&String> = library
+        .overlays
+        .values()
+        .filter(|ov| ov.nodes.iter().any(|n| &n.id == node_id))
+        .flat_map(|ov| &ov.manifest.target_works)
+        .collect();
+    works.into_iter().cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_match_whole_words_across_spacing_and_case() {
+        let len = |name: &str, text: &str| Name::new(name).match_len(text);
+
+        assert_eq!(len("Hay Market", "Haymarket; let me out"), Some(9));
+        assert_eq!(len("Haymarket", "Hay-Market."), Some(10));
+        assert_eq!(len("Carpenter's Lane", "Carpenter’s Lane"), Some(18));
+        assert_eq!(len("rouble", "Rouble notes"), Some(6));
+
+        assert_eq!(len("rouble", "roubles"), None);
+        // A proper name is not the common word it is spelled like.
+        assert_eq!(len("Rose", "rose from his chair"), None);
+        assert_eq!(len("Hay Market", "Hay"), None);
+    }
+}

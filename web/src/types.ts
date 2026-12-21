@@ -42,9 +42,31 @@ export interface WorkSummary {
   block_count: number;
   outline: OutlineEntry[];
   read_to: ReadMark | null;
+  codex_count: number;
+  shares_with: SharedEntries[];
   has_historical_eras: boolean;
   era_dates: string[];
 }
+
+export interface SharedEntries {
+  work_id: string;
+  labels: string[];
+  /** Entries the reader has not met yet, counted but never named. */
+  not_met: number;
+}
+
+/** A codex name found in another book, waiting for an answer. */
+export interface NameMatch {
+  doc_id: string;
+  node_id: string;
+  label: string;
+  known_from: string[];
+  spellings: string[];
+  mentions: number;
+  quote: string | null;
+}
+
+export type NameAnswer = "same" | "different" | "unsure";
 
 export interface OverlaySummary {
   overlay_id: string;
@@ -69,6 +91,7 @@ export interface LibraryOverview {
   overlays: OverlaySummary[];
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
+  names_to_check: NameMatch[];
 }
 
 export interface InlineMark {

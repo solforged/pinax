@@ -1,5 +1,12 @@
 import { escapeHtml } from "./markdown";
-import type { LibraryOverview, OutlineEntry, ReadMark, WorkSummary } from "./types";
+import type {
+  LibraryOverview,
+  NameAnswer,
+  NameMatch,
+  OutlineEntry,
+  ReadMark,
+  WorkSummary,
+} from "./types";
 
 /** More parts than this would crowd the bar, so it is drawn plain. */
 const MAX_RULER_PARTS = 24;
@@ -33,12 +40,50 @@ export function describeReadTo(
   return `Read to ${section?.label ?? readTo.section_id}`;
 }
 
-function describeCodex(library: LibraryOverview, workId: string): string {
-  const entries = library.overlays
-    .filter((overlay) => overlay.kind === "codex" && overlay.target_works.includes(workId))
-    .reduce((sum, overlay) => sum + overlay.node_count, 0);
-  if (entries === 0) return "None";
-  return `${entries} ${entries === 1 ? "entry" : "entries"}`;
+function countOf(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function titleOf(library: LibraryOverview, workId: string): string {
+  return library.docs.find((work) => work.work_id === workId)?.title ?? workId;
+}
+
+/** What this book has in common with each other one, by name where the reader has met it. */
+function renderShared(library: LibraryOverview, work: WorkSummary): string {
+  return work.shares_with
+    .map(({ work_id, labels, not_met }) => {
+      const later = not_met > 0 ? [`${not_met} you haven’t met yet`] : [];
+      return `<p class="catalogue-shared">Shares with <cite>${escapeHtml(titleOf(library, work_id))}</cite>: ${escapeHtml([...labels, ...later].join(", "))}</p>`;
+    })
+    .join("");
+}
+
+function renderNameMatch(library: LibraryOverview, match: NameMatch, index: number): string {
+  const known = match.known_from.map((id) => `<cite>${escapeHtml(titleOf(library, id))}</cite>`);
+  const spellings = match.spellings.map((spelling) => `“${escapeHtml(spelling)}”`).join(", ");
+  return `
+    <li>
+      <div>
+        <h3 id="name-${index}">${escapeHtml(match.label)}</h3>
+        <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${spellings}, ${countOf(match.mentions, "time", "times")}.</p>
+        ${match.quote ? `<blockquote>${escapeHtml(match.quote)}</blockquote>` : ""}
+      </div>
+      <div class="name-answers" role="group" aria-labelledby="name-${index}">
+        <button type="button" class="ctrl-btn" data-name="${index}" data-answer="same">Same</button>
+        <button type="button" class="ctrl-btn" data-name="${index}" data-answer="different">Different</button>
+      </div>
+    </li>`;
+}
+
+function renderNamesToCheck(library: LibraryOverview): string {
+  if (library.names_to_check.length === 0) return "";
+  const items = library.names_to_check.map((match, i) => renderNameMatch(library, match, i));
+  return `
+    <section class="name-checks">
+      <h2>Names in more than one book</h2>
+      <p>If a name means the same thing in both, its codex entry will open from either book.</p>
+      <ul>${items.join("")}</ul>
+    </section>`;
 }
 
 /** Books being read come first, latest first; the rest follow by title. */
@@ -64,7 +109,11 @@ function renderUnplaced(library: LibraryOverview): string {
     </details>`;
 }
 
-export function renderCatalogue(container: HTMLElement, library: LibraryOverview): void {
+export function renderCatalogue(
+  container: HTMLElement,
+  library: LibraryOverview,
+  onAnswerName: (match: NameMatch, answer: NameAnswer) => void,
+): void {
   if (library.docs.length === 0) {
     container.innerHTML = `
       <h1>Library</h1>
@@ -90,12 +139,15 @@ export function renderCatalogue(container: HTMLElement, library: LibraryOverview
             ${renderRuler(work.outline, work.block_count, work.read_to)}
             <span class="${started ? "read-to" : ""}">${escapeHtml(status)}</span>
           </td>
-          <td role="cell" class="catalogue-codex"><span>Codex: </span>${describeCodex(library, work.work_id)}</td>
+          <td role="cell" class="catalogue-codex">
+            <span>Codex: </span>${work.codex_count > 0 ? countOf(work.codex_count, "entry", "entries") : "None"}
+            ${renderShared(library, work)}
+          </td>
         </tr>`;
     })
     .join("");
 
-  const books = `${library.docs.length} ${library.docs.length === 1 ? "book" : "books"}`;
+  const books = countOf(library.docs.length, "book", "books");
   // Roles are spelled out because the narrow layout turns rows into blocks, which drops them.
   container.innerHTML = `
     <h1>Library</h1>
@@ -110,5 +162,15 @@ export function renderCatalogue(container: HTMLElement, library: LibraryOverview
         </tr>
       </thead>
       <tbody role="rowgroup">${rows}</tbody>
-    </table>`;
+    </table>
+    ${renderNamesToCheck(library)}`;
+
+  for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-answer]")) {
+    btn.addEventListener("click", () => {
+      onAnswerName(
+        library.names_to_check[Number(btn.dataset.name)]!,
+        btn.dataset.answer as NameAnswer,
+      );
+    });
+  }
 }

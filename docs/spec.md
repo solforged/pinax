@@ -152,7 +152,8 @@ Gating runs before the precedence stack (§6.1), so no layer can bypass it. When
 - Only facets whose `reveal_at` resolves to `block.ord <= cursor_ord` are visible.
 - The visible facet with the greatest `reveal_at` ordinal supplies the card's summary, body, and sources. A facet without a `body` shows none; the base body is never substituted. Label, aliases, and dates have no reveal point of their own and appear once the node is introduced.
 - If *none* have been revealed yet at `cursor_ord`, the resolver returns a minimal spoiler-safe stub: `label` + `"Not yet introduced at this point in the text."`, with no aliases, dates, links, sources, or wiki path.
-- If the node has no facets for `W`, the precedence stack applies unchanged, except that a `work:` node scoped to a different work with reading-order facets returns the stub, because the reading position in that work is unknown.
+- A `work:` node scoped to a different work is gated the same way, by its own work's facets and that work's `limit` with nothing open (§7.1).
+- If the node has no facets for the work that gates it, the precedence stack applies unchanged.
 
 When resolving at a historical cursor date `D`:
 - Visible `historical_era` facets satisfy `facet.at <= D`, choosing the latest applicable facet.
@@ -207,6 +208,7 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
+- `name_match` (`doc_id`, `node_id`, `answer`): whether a name in `doc_id` means that codex entry (§7.2)
 - `promote_wiki` (`node_id`, `rel_path`)
 - `capture_card` (`deck_id`, `card_id`, `source_locator`)
 
@@ -224,6 +226,17 @@ Positions come from `block_id` in the loaded document; `ord` records where it wa
 - With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
 - Otherwise `limit` is the mark, so skipping ahead reveals nothing.
 - Front matter before the first chapter always counts as read. A section holding only headings is a part divider, not a chapter.
+
+### 7.2 Names in more than one book
+
+`names_to_check` finds the labels and aliases of codex nodes in works that no overlay ties to them, and asks the reader about each `(doc_id, node_id)` pair once. Names match as whole words, ignoring case, spaces, and hyphens ("Hay Market" finds "Haymarket"), but a capitalized name needs a capital in the text. Other variant spellings need an alias.
+
+The latest `name_match.answer` stands:
+- `same`: every mention of the name in `doc_id` is linked to the node. These links are derived whenever the library is loaded or an answer changes, and are never written to an overlay, so a new alias or edition is picked up by itself.
+- `different`: the pair is not asked about again.
+- `unsure`: withdraws the earlier answer.
+
+Outside any one open book, a node shows only if every work whose `reading_order` facets gate it already shows it at that work's own `limit`. Until then `names_to_check` leaves it out, and `WorkSummary.shares_with` counts it without its name. A mention is quoted only within the `limit` of the book it is in.
 
 ## 8. Query protocol (3 lenses)
 
