@@ -123,7 +123,7 @@ Where a place may be off, a reader shows a longer passage: it widens the passage
 
 ### 3.5 Reading versions together
 
-`resolve_parallel(work_id, editions, section)` returns the rows of one section of the first version in `editions`, for reading side by side. Each cell holds whole blocks. A row ends where every version starts a block at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do.
+`resolve_parallel(work_id, editions, section)` returns the rows of one section of the first version in `editions`, for reading side by side. Each cell holds whole blocks, or whole lines of a verse block. A row ends where every version starts a block or a line at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
 
 ### 3.6 Details
 
@@ -347,5 +347,5 @@ A work fails validation if any of the following hold:
 
 8. `base` names a version that is not there, or a `work_id` or `edition_id` differs from its directory name.
 9. `block_count` differs from the number of blocks.
-10. `places.jsonl` names a missing block, has an offset out of bounds, off a character boundary, or not increasing, has an address without one value per level, or exists without `places` in `doc.json`.
+10. `places.jsonl` names a missing block, has an offset out of bounds, off a character boundary, or not increasing, has an address without one value per level or the same address twice, or exists without `places` in `doc.json`.
 11. A work without `levels` has a place whose address is not a block id of the base version, or an aligned version's `via` is not a version of the work.
