@@ -9,8 +9,8 @@ use pinax_protocol::{
     OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
     check_answers, check_changes, check_differences, check_note_change,
     check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
-    link_confirmed_names, list_entries, list_notes, look_around_author, open_work, quotations_of,
-    quote_for_sheet, read_entry_change, read_words, resolve_codex,
+    link_confirmed_names, list_entries, list_notes, list_people, look_around_author, open_work,
+    quotations_of, quote_for_sheet, read_entry_change, read_words, resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, review_entry, search_work, validate_library,
@@ -523,6 +523,7 @@ pub fn dispatch_api(
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
         }
+        ("GET", "/api/v1/people") => ApiResponse::json(200, &list_people(library)),
         ("GET", p) if p.starts_with("/api/v1/authors/") => {
             let name = percent_decode(&p["/api/v1/authors/".len()..]);
             ApiResponse::json(200, &look_around_author(library, &name))
