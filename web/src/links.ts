@@ -1,4 +1,5 @@
 import { escapeHtml } from "./markdown";
+import type { Person } from "./types";
 import { linkTo } from "./versions";
 
 /** A passage to open in the reader. */
@@ -30,6 +31,27 @@ export function hrefOfWork(workId: string): string {
 /** Everything by an author. Leads on to their codex entry when there is one. */
 export function hrefOfAuthor(name: string): string {
   return `#author/${encodeURIComponent(name)}`;
+}
+
+/** Someone's codex entry, or the page of an author who has none. */
+export function hrefOfPerson({ name, entry }: Person): string {
+  return entry ? hrefOfEntry(entry) : hrefOfAuthor(name);
+}
+
+/** What everyone writes about an entry, or only `writer`. */
+export function hrefOfWords(nodeId: string, writer?: Person): string {
+  const parts = writer ? [nodeId, writer.entry ?? writer.name] : [nodeId];
+  return `#words/${parts.map(encodeURIComponent).join("/")}`;
+}
+
+/** The entry that the address of such a page names, and the writer. */
+export function wordsIn(hash: string): { nodeId: string; writer: string | null } | null {
+  const [, nodeId, writer] = /^#words\/([^/]+)(?:\/([^/]+))?$/.exec(hash) ?? [];
+  if (!nodeId) return null;
+  return {
+    nodeId: decodeURIComponent(nodeId),
+    writer: writer === undefined ? null : decodeURIComponent(writer),
+  };
 }
 
 export function hrefOfSearch(text: string): string {

@@ -1,7 +1,9 @@
 import { describeReadTo, hrefOf, workProgress } from "./catalogue";
+import { nameOfYear, sayDates } from "./dates";
 import { hrefOfSearch, hrefOfWork, renderAuthors } from "./links";
 import { escapeHtml } from "./markdown";
-import type { Author, LibraryOverview, TimeSpan, WorkSummary } from "./types";
+import { renderLife } from "./relations";
+import type { Around, Author, LibraryOverview, TimeSpan, WorkSummary } from "./types";
 
 /** The years a chart of works covers. */
 interface Chart {
@@ -44,27 +46,6 @@ function planChart(works: WorkSummary[], life: TimeSpan | null): Chart | null {
     life: life && { from: at(born[0]!), to: died.length > 0 ? at(died[0]!) : 100 },
     hasPrinted: printed.length > 0,
   };
-}
-
-function nameOfYear(year: number): string {
-  return year < 0 ? `${-year} BC` : String(year);
-}
-
-/** Puts dates stored as `1837-11-10` or `1881-02/1881-03` in words, and leaves others alone. */
-function sayDates(text: string): string {
-  const said = text.replace(
-    /\b(\d{4})-(0[1-9]|1[0-2])(?:-(\d\d))?\b/g,
-    (_, year: string, month: string, day?: string) => {
-      const date = Date.UTC(Number(year), Number(month) - 1, Number(day ?? 1));
-      return new Intl.DateTimeFormat("en", {
-        year: "numeric",
-        month: "short",
-        ...(day ? { day: "numeric" } : {}),
-        timeZone: "UTC",
-      }).format(date);
-    },
-  );
-  return said === text ? text : said.replace("/", " – ");
 }
 
 /** What there is to say of a work under its title. */
@@ -168,9 +149,14 @@ export function renderWrote(
 }
 
 /** What the library knows of someone without a codex entry. */
-export function renderAuthorPage(library: LibraryOverview, { name, wrote }: Author): string {
+export function renderAuthorPage(
+  library: LibraryOverview,
+  { name, wrote }: Author,
+  around: Around,
+): string {
+  const works = renderWrote(library, wrote, (other) => other === name, null);
   return `
     <h2 class="entry-name">${escapeHtml(name)}</h2>
     <p class="entry-about">Not in your codex yet. <a href="${hrefOfSearch(name)}">Look for this name in your books</a></p>
-    ${renderWrote(library, wrote, (other) => other === name, null) || `<p class="page-note">Nothing in your library is under this name.</p>`}`;
+    ${works ? renderLife(library, works, { name, entry: null }, around) : `<p class="page-note">Nothing in your library is under this name.</p>`}`;
 }

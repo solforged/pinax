@@ -17,6 +17,7 @@ import {
   hrefOfReview,
   hrefOfSearch,
   type PassageLink,
+  wordsIn,
 } from "./links";
 import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
@@ -25,6 +26,7 @@ import { parseTags, renderNotes } from "./notes";
 import { quotesShown, renderQuotes, sameRow, shortName, showQuotes } from "./quotes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, markChosen, renderDocument, type TextSelection } from "./reader";
+import { worksInFull } from "./relations";
 import {
   type EntryEdit,
   firstToCheck,
@@ -48,6 +50,7 @@ import {
   savedVersions,
   versionName,
   versionsOnScreen,
+  versionsToQuote,
 } from "./versions";
 import type {
   AboutWork,
@@ -1310,8 +1313,8 @@ async function putBack(workId: string, removed: string): Promise<boolean> {
 /** What the codex page was last drawn from. */
 let codexDrawn = "";
 
-/** Shows the codex, with the entry the URL names. Looking again leaves the page alone when nothing
- * has changed. */
+/** Shows the codex, with the entry the URL names, or what is written about it. Looking again leaves
+ * the page alone when nothing has changed. */
 async function showCodex(library: LibraryOverview, isLookingAgain = false): Promise<void> {
   const asked = location.hash;
   const { page, named } = pageOf(asked)!;
@@ -1322,8 +1325,17 @@ async function showCodex(library: LibraryOverview, isLookingAgain = false): Prom
   }
   const readOpen = async (): Promise<OpenInCodex | null> => {
     if (!named) return null;
-    if (page === "author") return { author: author ?? { name: named, entry: null, wrote: [] } };
-    return { nodeId: named, entry: await api.getEntry(named).catch(() => null) };
+    if (page === "author") {
+      const around = await api.getAround(named);
+      return { kind: "author", author: author ?? { name: named, entry: null, wrote: [] }, around };
+    }
+    const asksWords = page === "words" ? wordsIn(asked) : null;
+    if (asksWords) {
+      const quoting = { prefer: versionsToQuote(library), whole: worksInFull() };
+      const words = await api.getWords(asksWords.nodeId, quoting).catch(() => null);
+      return { kind: "words", ...asksWords, words };
+    }
+    return { kind: "entry", nodeId: named, entry: await api.getEntry(named).catch(() => null) };
   };
   const [list, open] = await Promise.all([api.getEntries(), readOpen()]);
   if (location.hash !== asked) return;
@@ -1336,6 +1348,7 @@ async function showCodex(library: LibraryOverview, isLookingAgain = false): Prom
       onOpenPassage: openPassage,
       onAnswerName: answerNameFromList,
       onPutBack: (entry) => void putBackEntry(entry),
+      onQuoteInFull: () => void route(),
     });
   });
 }
@@ -1543,7 +1556,7 @@ function focusReview(): void {
 
 /** The page a hash is of, and what it names there; null for the reader and the library. */
 function pageOf(hash: string): { page: string; named: string | null } | null {
-  const [, page, named] = /^#(about|author|codex|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
+  const [, page, named] = /^#(about|author|codex|words|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
   return page ? { page, named: named === undefined ? null : decodeURIComponent(named) } : null;
 }
 
@@ -1559,7 +1572,7 @@ async function route(): Promise<void> {
     await showAbout(library, named);
     return;
   }
-  if (page === "codex" || (page === "author" && named)) {
+  if (page === "codex" || ((page === "author" || page === "words") && named)) {
     await showCodex(library);
     return;
   }

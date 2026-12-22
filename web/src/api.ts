@@ -2,6 +2,7 @@ import type { TextSelection } from "./reader";
 import type {
   AboutWork,
   AddedBook,
+  Around,
   BookCheck,
   BookToAdd,
   CheckedText,
@@ -31,6 +32,7 @@ import type {
   SearchResults,
   VersionId,
   WikidataItem,
+  Words,
   WorkLinks,
 } from "./types";
 
@@ -115,6 +117,20 @@ export const api = {
   getEntry(nodeId: string, whole: string[] = []): Promise<EntryView> {
     const params = new URLSearchParams(whole.length > 0 ? { whole: whole.join(",") } : {});
     return fetchJson(`/api/v1/entries/${encodeURIComponent(nodeId)}?${params.toString()}`);
+  },
+
+  /** What everyone writes about an entry. Quotes the versions in `prefer`, given as `work/version`,
+   * before others, and the works in `whole` to their end. */
+  getWords(nodeId: string, options: { prefer: string[]; whole: string[] }): Promise<Words> {
+    const params = new URLSearchParams();
+    if (options.prefer.length > 0) params.set("prefer", options.prefer.join(","));
+    if (options.whole.length > 0) params.set("whole", options.whole.join(","));
+    return fetchJson(`/api/v1/words/${encodeURIComponent(nodeId)}?${params.toString()}`);
+  },
+
+  /** Whom an author without a codex entry writes about, and who quotes them. */
+  getAround(name: string): Promise<Around> {
+    return fetchJson(`/api/v1/authors/${encodeURIComponent(name)}`);
   },
 
   /** What an entry says as far as the reader has read, and what each text rests on. Passages of the

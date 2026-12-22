@@ -39,6 +39,34 @@ test("an author leads to what they wrote, and back", async () => {
   await pinax.see(".book-title", "The Brothers Karamazov");
 });
 
+test("a person leads to whom they write about, and to what each writer says", async () => {
+  await using pinax = await Pinax.open("#codex/wd:Q9061");
+  await pinax.see(".around", "Writes about Ludwig Feuerbach 1845");
+  await pinax.see(".around", "Written about by Leszek Kołakowski");
+  await pinax.click('.around a[href="#words/wd%3AQ76422/wd%3AQ9061"]');
+  await pinax.see(".entry-name", "Karl Marx on Ludwig Feuerbach");
+  // In the reader's language, one passage at first.
+  await pinax.see(".thread q", "materialism (that of Feuerbach included)");
+  await pinax.click(".thread [data-show-all]");
+  await pinax.see(".thread q", "Feuerbach starts out from");
+  await pinax.click(".writers a:first-child");
+  await pinax.see(".entry-name", "2 writers on Ludwig Feuerbach");
+  await pinax.see(".thread .words > a", "Karl Marx | Leszek Kołakowski");
+  await pinax.back();
+  await pinax.see(".entry-name", "Karl Marx on Ludwig Feuerbach");
+
+  // What is further on in a book shows only when asked for.
+  await pinax.go("#author/Fyodor Dostoyevsky");
+  await pinax.click(".around a");
+  await pinax.see(".entry-name", "Fyodor Dostoyevsky on Vissarion Belinsky");
+  await pinax.see(".thread", "1 passage further on");
+  expect(await pinax.text(".thread q")).toBe("");
+  await pinax.click(".thread [data-in-full]");
+  await pinax.see(".thread q", "still quoted Belinsky");
+  await pinax.click("[data-as-read]");
+  await pinax.see(".thread q", "Belinsky", true);
+});
+
 test("the codex keeps back what is ahead until it has been read", async () => {
   const zosima = `#codex/${encodeURIComponent(`work:${NOVEL}/zosima`)}`;
   await using pinax = await Pinax.open(zosima);
@@ -284,6 +312,7 @@ test("every page fits the window it is in", async () => {
     ["#codex/wd:Q9061", ".entry-name", "Karl Marx"],
     ["#author/Fyodor Dostoyevsky", ".entry-name", "Fyodor Dostoyevsky"],
     ["#codex/local:praxis", ".entry-name", "Revolutionary praxis"],
+    ["#words/wd:Q76422", ".entry-name", "2 writers on Ludwig Feuerbach"],
     ["#notes", ".note-list", "contemplative materialism"],
     ["#find/praxis", ".found-work", "praxis"],
     ["#review/wd:Q9235", ".review-entry", "Hegel"],

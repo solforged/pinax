@@ -194,6 +194,49 @@ export interface Author {
   wrote: string[];
 }
 
+/** Someone, by their codex entry if the reader has met it, or else by name alone. */
+export interface Person {
+  name: string;
+  entry: string | null;
+}
+
+/** Someone who writes about a person, or whom that person writes about. */
+export interface Relation extends Person {
+  /** Ids of the works where the one writes about the other, oldest first. */
+  works: string[];
+  /** How many times the one quotes the other. Suggestions nobody has checked do not count. */
+  quotes: number;
+}
+
+export interface Around {
+  /** Whom this person writes about, those in the most works first. */
+  writes_about: Relation[];
+  /** Who writes about this person, oldest first. */
+  written_about_by: Relation[];
+  /** People this person may write about too, once the reader has said that a name means them. */
+  names_to_check: number;
+}
+
+/** What one writer says of an entry in one work. */
+export interface WordsInWork {
+  writer: Person;
+  work_id: string;
+  edition_id: string;
+  /** The first paragraphs that name the entry or quote them, as far as the reader has read. */
+  passages: SearchHitBlock[];
+  seen: number;
+  later: number;
+  quotes: number;
+}
+
+/** An entry in the words of everyone who writes about it, by when they were written. */
+export interface Words {
+  subject: Person;
+  words: WordsInWork[];
+  /** Other books that use its name, where the reader has not said whether they mean it. */
+  books_to_check: number;
+}
+
 export interface LibraryOverview {
   docs: WorkSummary[];
   /** Everyone they are by, in order of name. */
@@ -586,6 +629,8 @@ export interface EntryView {
   in_library: string[];
   /** Ids of the works this person wrote, oldest first. */
   wrote: string[];
+  /** For a person, whom they write about and who writes about them. */
+  around: Around;
   works: { work_id: string; mentions: Mention[]; later: number }[];
   connections: Connection[];
   names_to_check: NameMatch[];
