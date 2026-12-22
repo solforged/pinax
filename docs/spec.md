@@ -31,6 +31,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
       edges.jsonl       # Edge records
       anchors.jsonl     # SpanAnchor records
       quotes.jsonl      # Quotation records
+      perspectives.jsonl  # Perspective records
       bodies/           # Optional Markdown bodies (<slug>.md)
   events/
     <host>-YYYY-MM.jsonl  # Append-only per-host UserEvent log (schema: 1)
@@ -200,7 +201,7 @@ When the anchor's own version is no longer in the library, steps 1–4 are tried
 - `target_works`: list of `work_id`s this overlay targets (empty means library-wide reference pack)
 - `provenance`: `curated | grounded | generated`
 - `status`: `draft | reviewed | stable`
-- `compiler`: optional `{ pipeline_version, models, prompt_hash, refpacks }`
+- `compiler`: optional `{ pipeline_version, models, prompt_hash, refpacks }`. `models` says who wrote what is in the overlay, so what different models wrote goes in different overlays (§5.8).
 
 ### 5.2 Canonical `NodeId`
 
@@ -220,6 +221,7 @@ Validation is offline and only checks that a QID is well formed. `pinax validate
 | `kind` | `enum` | Yes | `entity`, `concept`, `event`, `work`, or `passage` |
 | `label` | `string` | Yes | Primary display title |
 | `aliases` | `string[]` | No | Alternate names, patronymics, nicknames, and epithets |
+| `siglum` | `string?` | No | Stands for the entry in the margin beside its perspectives (§5.8), such as `NML`; without one, the first three letters of its last name do |
 | `time_span` | `TimeSpan?` | No | Historical date/range (`start`, `end?`, `precision`, `display`) using `HistoricalDate` (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`, supporting negative BCE years like `-0399`) |
 | `summary` | `string` | Yes | Concise hover summary in CommonMark (may contain protocol links) |
 | `body_file` | `string?` | No | Optional relative path under `bodies/` for extended commentary |
@@ -266,6 +268,27 @@ A quotation says that words in one text quote one address of another work: `{ an
 Since it names an address, a quotation holds in every version of the quoted work, whatever translation the quoting text uses.
 
 What an excerpt skips is never stored. Two quotations in the order of the quoting text belong to one excerpt when the second quotes the same address or a later one, and they are in the same block, or in neighboring blocks with no words between them. The addresses between the two are skipped. This says only that the excerpt lacks them, not why, nor that the author passes over them elsewhere.
+
+### 5.8 `perspectives.jsonl` (`Perspective`)
+
+A perspective is how one person, school, or model reads a codex entry. Layers of one node are merged into a single card (§6.1); perspectives on one never are, but stand side by side, each under its holder's name.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | Yes | Unique in the overlay |
+| `holder` | `NodeId` | Yes | Whose reading it is |
+| `subject` | `NodeId` | Yes | The entry it is a reading of |
+| `dated` | `HistoricalDate?` | No | When they held it. One holder may have several perspectives on a subject, such as Marx in `1859` and in `1881` |
+| `gist` | `string` | Yes | The reading in a sentence or two of CommonMark |
+| `body_file` | `string?` | No | Relative path under `bodies/` for a longer account |
+| `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving it out is a validation warning |
+| `criteria` | `map` | No | Short CommonMark answers by key, such as `{"break_date": "1845"}`. Keys follow the rule for identifiers, and perspectives are compared on those they share |
+| `evidence` | `Evidence[]` | No | `{ bearing, anchor }`, where `bearing` is `supports` or `resists` and `anchor` is the words of a text that bear on the reading |
+| `provenance` | `Provenance` | Yes | `curated`, `grounded`, or `generated` |
+
+Two questions are kept apart: whose reading it is (`holder`), and who wrote this account of it (`compiler.models` of the overlay; a person when there is none). Three models asked for Kautsky's view of one entry give three overlays with the same `holder` and `subject`. A model asked for its own view is itself the `holder`, with a node of its own.
+
+Nothing says how far into a book a perspective gives away. So it is held back until every `reading_order` facet of its holder and subject is within the `limit` of its work (§7.1), and then all of it shows, evidence included.
 
 ## 6. Epistemic cascade, `~/wiki`, and Mneme interop
 
@@ -355,7 +378,7 @@ These look across the whole library, where no one book is open. Each book then s
 
 - `find_in_library(text, …)` → `FindResults`: codex entries by name or alias, the reader's own notes by their words, tags or quote, and for each work the passages in one of its versions, with the other versions that match. A reader can ask for a work to be searched to its end.
 - `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. A `passage` node belongs to its edition's notes and is left out.
-- `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2).
+- `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2). Also the `perspectives` on the entry and those it `holds`, by date, with a count of those still held back (§5.8), and for a person the works they `wrote`, by date. A work is theirs when one of its `authors` is the label or an alias of their entry and of no other person's.
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
 - `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.
 
@@ -378,7 +401,7 @@ An overlay fails validation if any of the following hold:
 2. Any `SpanAnchor` references a missing `doc_id` or `block_id` (when the target doc is loaded), has out-of-bounds or non-char-boundary byte offsets, or `block.text[start..end] != quote.exact`.
 3. Any inline `node:` link in a node's summary, body, or horizon facet points to a nonexistent `NodeId` across loaded overlays/wiki.
 4. Any inline `passage:` link points to a loaded work with a nonexistent locator (§3.1).
-5. Any `Edge` references a missing `from` or `to` `NodeId`, or any `Quotation` an address that a loaded work does not have. Rule 2 covers the anchor of a quotation too.
+5. Any `Edge` references a missing `from` or `to` `NodeId`, any `Quotation` an address that a loaded work does not have, or any `Perspective` a missing `holder`, `subject`, or `body_file`. A `Perspective` also fails with a duplicate `id` in its overlay or a malformed key in `criteria`. Rules 2 to 4 cover the anchors of quotations and evidence, and the links of a perspective, too.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
 

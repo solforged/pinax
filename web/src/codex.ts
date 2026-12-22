@@ -7,6 +7,7 @@ import {
 } from "./links";
 import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { describeSpellings, titleOf } from "./names";
+import { renderAuthor, renderPerspectives, wirePerspectives } from "./perspectives";
 import { wireProtocolLinks } from "./rail";
 import type { TooltipStack } from "./tooltips";
 import type {
@@ -113,7 +114,7 @@ function renderQuestion(library: LibraryOverview, match: NameMatch, index: numbe
 }
 
 function renderEntry(library: LibraryOverview, entry: EntryView): string {
-  const { card, works, connections, names_to_check } = entry;
+  const { card, works, connections, names_to_check, perspectives, perspectives_ahead } = entry;
   if (card.spoiler_gated) {
     return `<p class="page-note">You haven’t reached this entry yet. It opens once you’ve read far enough.</p>`;
   }
@@ -138,6 +139,9 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderProtocolMarkdown(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
+    ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
+    ${renderAuthor(library, entry)}
+    ${perspectives_ahead > 0 ? `<p class="further-on">${perspectives_ahead} ${perspectives_ahead === 1 ? "perspective" : "perspectives"} further on</p>` : ""}
     ${books.length > 0 ? `<section><h2>In your books</h2>${books.join("")}</section>` : ""}
     ${ties.length > 0 ? `<section><h2>Connected to</h2><ul class="ties">${ties.join("")}</ul></section>` : ""}
     ${sources.length > 0 ? `<section><h2>Sources</h2><ul class="ties">${[...new Set(sources)].map((title) => `<li>${escapeHtml(title)}</li>`).join("")}</ul></section>` : ""}`;
@@ -223,11 +227,21 @@ export function renderCodex(
   }
 
   const article = container.querySelector<HTMLElement>(".entry")!;
-  wirePassageLinks(article, cb.onOpenPassage);
-  wireProtocolLinks(article, cb.tooltips, (nodeId) => {
-    location.hash = hrefOfEntry(nodeId);
-  });
+  const wireLinks = (part: HTMLElement): void => {
+    wirePassageLinks(part, cb.onOpenPassage);
+    wireProtocolLinks(part, cb.tooltips, (nodeId) => {
+      location.hash = hrefOfEntry(nodeId);
+    });
+  };
+  wireLinks(article);
   wireShowAll(article);
+  const perspectives = article.querySelector<HTMLElement>("[data-perspectives]");
+  if (perspectives) {
+    wirePerspectives(perspectives, () => {
+      perspectives.innerHTML = renderPerspectives(library, open!.entry!);
+      wireLinks(perspectives);
+    });
+  }
   for (const btn of article.querySelectorAll<HTMLElement>("[data-answer]")) {
     const index = Number(btn.closest<HTMLElement>("[data-question]")!.dataset.question);
     btn.addEventListener("click", () => {

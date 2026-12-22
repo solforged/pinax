@@ -598,6 +598,9 @@ pub struct Node {
     pub label: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
+    /// Stands for the entry in the margin beside its perspectives, such as `NML`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siglum: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_span: Option<TimeSpan>,
     pub summary: String,
@@ -670,6 +673,48 @@ pub struct Quotation {
     pub provenance: Provenance,
 }
 
+/// How one person, school or model reads a codex entry. Several stand side by side, and none
+/// replaces another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Perspective {
+    /// Unique in its overlay.
+    pub id: String,
+    /// Whose reading it is. Whoever wrote this account of it is in the overlay's `compiler`.
+    pub holder: NodeId,
+    /// The entry it is a reading of.
+    pub subject: NodeId,
+    /// When they held it, which tells two readings by one holder apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dated: Option<HistoricalDate>,
+    /// The reading in a sentence or two of CommonMark.
+    pub gist: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_file: Option<String>,
+    /// Where the holder says so, in CommonMark: a title, a page, or a `passage:` link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Short answers, by a key that other perspectives on the subject use too.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub criteria: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<Evidence>,
+    pub provenance: Provenance,
+}
+
+/// Words of a text that bear on a perspective.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    pub bearing: Bearing,
+    pub anchor: DualKeyAnchor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Bearing {
+    Supports,
+    Resists,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayBundle {
     pub manifest: OverlayManifest,
@@ -677,6 +722,7 @@ pub struct OverlayBundle {
     pub edges: Vec<Edge>,
     pub anchors: Vec<SpanAnchor>,
     pub quotes: Vec<Quotation>,
+    pub perspectives: Vec<Perspective>,
     /// Loaded optional Markdown body text keyed by `body_file` relative path.
     pub bodies: BTreeMap<String, String>,
 }

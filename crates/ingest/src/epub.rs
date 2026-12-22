@@ -513,6 +513,7 @@ fn build_notes_overlay(
                     kind: NodeKind::Passage,
                     label: format!("Editorial Note {}", nr.exact.trim()),
                     aliases: Vec::new(),
+                    siglum: None,
                     time_span: None,
                     summary: fn_text.clone(),
                     body_file: None,
@@ -569,6 +570,7 @@ fn build_notes_overlay(
         edges: Vec::new(),
         anchors,
         quotes: Vec::new(),
+        perspectives: Vec::new(),
         bodies: BTreeMap::new(),
     })
 }

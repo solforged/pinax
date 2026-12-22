@@ -149,9 +149,12 @@ pub fn list_notes(library: &LibraryState) -> Vec<NoteView> {
 
 /// Where an anchor comes in the order of the work, then of its version. A preface that the work's
 /// own order does not know comes first.
-type TextOrder = (Option<u32>, u32, usize);
+pub(crate) type TextOrder = (Option<u32>, u32, usize);
 
-fn find_place(library: &LibraryState, anchor: &DualKeyAnchor) -> Option<(TextOrder, NotePlace)> {
+pub(crate) fn find_place(
+    library: &LibraryState,
+    anchor: &DualKeyAnchor,
+) -> Option<(TextOrder, NotePlace)> {
     let work = library.works.get(&anchor.doc_id)?;
     let version = work.version(Some(&anchor.edition_id))?;
     let block = version.block(&anchor.block_id)?;

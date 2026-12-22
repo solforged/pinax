@@ -459,10 +459,10 @@ pub fn resolve_hover(
 }
 
 /// One overlay's definition of a node, with its loaded Markdown body.
-type NodeLayer<'a> = (&'a Node, Option<&'a String>);
+pub(crate) type NodeLayer<'a> = (&'a Node, Option<&'a String>);
 
 /// Gathers all overlay definitions of a node, highest trust first.
-fn node_layers<'a>(library: &'a LibraryState, node_id: &NodeId) -> Vec<NodeLayer<'a>> {
+pub(crate) fn node_layers<'a>(library: &'a LibraryState, node_id: &NodeId) -> Vec<NodeLayer<'a>> {
     let mut layers: Vec<NodeLayer<'a>> = Vec::new();
     for overlay in library.overlays.values() {
         for node in &overlay.nodes {
@@ -768,6 +768,25 @@ pub fn resolve_node_at_marks(
         shown = Some(card);
     }
     shown.or_else(|| resolve_node(library, node_id, &HorizonCursor::Unrestricted))
+}
+
+/// Whether the reader has reached everything the codex holds back about a node, in every book.
+pub(crate) fn is_wholly_met(library: &LibraryState, node_id: &NodeId) -> bool {
+    let layers = node_layers(library, node_id);
+    let mut facets = layers.iter().flat_map(|(node, _)| &node.horizons);
+    facets.all(|facet| match facet {
+        HorizonFacet::HistoricalEra { .. } => true,
+        HorizonFacet::ReadingOrder {
+            work_id, reveal_at, ..
+        } => {
+            let revealed = library
+                .works
+                .get(work_id)
+                .and_then(|work| work.locate(work.base(), reveal_at));
+            let position = resolve_reading_position(library, work_id, None, None);
+            revealed.is_some_and(|(ord, _)| ord <= position.map_or(0, |p| p.limit))
+        }
+    })
 }
 
 fn find_matching_wiki<'a>(

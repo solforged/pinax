@@ -434,6 +434,7 @@ mod tests {
             kind: NodeKind::Entity,
             label: "Georg Wilhelm Friedrich Hegel".into(),
             aliases: vec!["Hegel".into(), "G. W. F. Hegel".into()],
+            siglum: None,
             time_span: None,
             summary: "German idealist philosopher who shaped [Marx](node:wd:Q9061).".into(),
             body_file: None,

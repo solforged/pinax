@@ -6,6 +6,7 @@ pub mod links;
 pub mod matches;
 pub mod model;
 pub mod notes;
+pub mod perspectives;
 pub mod places;
 pub mod quotes;
 pub mod reanchor;
@@ -34,6 +35,7 @@ pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
 pub use matches::{KnownName, NameMatch, known_names, link_confirmed_names, names_to_check};
 pub use model::*;
 pub use notes::{NoteContent, NoteError, NotePlace, NoteView, check_note_change, list_notes};
+pub use perspectives::{EntryName, EvidenceView, PerspectiveView};
 pub use places::{
     AddressKey, ParallelRow, Place, PlaceError, PlaceRow, Places, PlacesInfo, Position,
     parallel_rows,

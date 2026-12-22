@@ -1,0 +1,164 @@
+import { hrefOfEntry, hrefOfWork, passageLinkAttributes } from "./links";
+import { escapeHtml, renderProtocolMarkdown } from "./markdown";
+import { titleOf } from "./names";
+import type { EntryView, EvidenceView, LibraryOverview, PerspectiveView } from "./types";
+
+/** The perspectives being compared, kept while their entry is redrawn. */
+const compared = { nodeId: "", keys: new Set<string>() };
+
+/** The year of a date such as `1845-04` or `-0045`. */
+function yearOf({ dated }: PerspectiveView): string {
+  const [, isBc, year] = /^(-?)0*(\d+)/.exec(dated ?? "") ?? [];
+  return year ? `${year}${isBc ? " BC" : ""}` : "";
+}
+
+/** The models that wrote the account, or nothing when a person did. */
+function writerOf({ written_by, provenance }: PerspectiveView): string {
+  if (written_by.length > 0) return written_by.join(", ");
+  return provenance === "generated" ? "an unnamed model" : "";
+}
+
+/** A siglum, with as much more as it takes to tell it from the others: a year, then a writer. */
+function shortLabels(all: PerspectiveView[]): string[] {
+  const parts = all.map((p) => [p.siglum, yearOf(p), writerOf(p) || "by hand"].filter(Boolean));
+  return parts.map((own) => {
+    for (let length = 1; length < own.length; length++) {
+      const label = own.slice(0, length).join(" ");
+      const same = parts.filter((other) => other.slice(0, length).join(" ") === label);
+      if (same.length === 1) return label;
+    }
+    return own.join(" ");
+  });
+}
+
+/** Turns a key such as `break_date` into a heading. */
+function nameCriterion(key: string): string {
+  const words = key.replace(/[_.-]+/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function renderEvidence(
+  library: LibraryOverview,
+  { evidence }: PerspectiveView,
+  bearing: EvidenceView["bearing"],
+): string {
+  const items = evidence
+    .filter((piece) => piece.bearing === bearing)
+    .map(({ work_id, quote, place }) => {
+      const title = titleOf(library, work_id);
+      const words = `<small>${escapeHtml(title)}${place ? `, ${escapeHtml(place.section_title)}` : ", not in your library"}</small><q>${escapeHtml(quote)}</q>`;
+      if (!place) return `<li class="passage-quote">${words}</li>`;
+      const link = passageLinkAttributes({
+        workId: work_id,
+        editionId: place.edition_id,
+        sectionId: place.section_id,
+        blockId: place.block_id,
+      });
+      return `<li><a class="passage-link" ${link}>${words}</a></li>`;
+    });
+  return items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : "";
+}
+
+function renderSlip(library: LibraryOverview, p: PerspectiveView): string {
+  const criteria = Object.entries(p.criteria).map(
+    ([key, text]) =>
+      `<div><dt>${escapeHtml(nameCriterion(key))}</dt><dd>${renderProtocolMarkdown(text)}</dd></div>`,
+  );
+  const evidence = (["supports", "resists"] as const).map((bearing) => {
+    const items = renderEvidence(library, p, bearing);
+    return items && `<h4>${bearing === "supports" ? "For it" : "Against it"}</h4>${items}`;
+  });
+  const source = p.source ? renderProtocolMarkdown(p.source) : "No source given";
+  const writer = writerOf(p);
+  return `
+    <article class="slip">
+      <span class="siglum" aria-hidden="true">${escapeHtml(p.siglum)}</span>
+      <h3><a href="${hrefOfEntry(p.holder.node_id)}">${escapeHtml(p.holder.label)}</a> <small>${yearOf(p)}</small></h3>
+      <p class="slip-gist">${renderProtocolMarkdown(p.gist)}</p>
+      ${p.body ? `<div class="entry-body">${renderProtocolMarkdown(p.body.trim())}</div>` : ""}
+      ${criteria.length > 0 ? `<dl>${criteria.join("")}</dl>` : ""}
+      ${evidence.join("")}
+      <p class="slip-source">${source}${writer && ` · Account by ${escapeHtml(writer)}`}</p>
+    </article>`;
+}
+
+/** Sets perspectives in columns. A criterion gets a row when two of them say something of it. */
+function renderComparison(library: LibraryOverview, columns: PerspectiveView[]): string {
+  const row = (name: string, cells: string[], least = 1): string =>
+    cells.filter(Boolean).length >= least
+      ? `<tr><th scope="row">${escapeHtml(name)}</th>${cells.map((cell) => `<td>${cell || "–"}</td>`).join("")}</tr>`
+      : "";
+  const criteria = [...new Set(columns.flatMap((p) => Object.keys(p.criteria)))].sort();
+  const heads = columns.map(
+    (p) =>
+      `<th scope="col"><span class="siglum" aria-hidden="true">${escapeHtml(p.siglum)}</span> <a href="${hrefOfEntry(p.holder.node_id)}">${escapeHtml(p.holder.label)}</a> <small>${yearOf(p)}</small></th>`,
+  );
+  return `
+    <div class="comparison" tabindex="0" role="region" aria-label="Comparison">
+      <table>
+        <thead><tr><td></td>${heads.join("")}</tr></thead>
+        <tbody>
+          ${row("Reading", columns.map((p) => renderProtocolMarkdown(p.gist)))}
+          ${criteria.map((key) => row(nameCriterion(key), columns.map((p) => renderProtocolMarkdown(p.criteria[key] ?? "")), 2)).join("")}
+          ${row("For it", columns.map((p) => renderEvidence(library, p, "supports")))}
+          ${row("Against it", columns.map((p) => renderEvidence(library, p, "resists")))}
+          ${row("Source", columns.map((p) => renderProtocolMarkdown(p.source ?? "None given")))}
+          ${row("Account by", columns.map((p) => escapeHtml(writerOf(p))))}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+/** How others read an entry: one after another, or in columns once two are chosen. */
+export function renderPerspectives(library: LibraryOverview, entry: EntryView): string {
+  const { card, perspectives } = entry;
+  if (compared.nodeId !== card.node_id) {
+    compared.nodeId = card.node_id;
+    compared.keys.clear();
+  }
+  const labels = shortLabels(perspectives);
+  const chosen: PerspectiveView[] = [];
+  const picks = perspectives.map((p, i) => {
+    const key = `${p.overlay_id}/${p.id}`;
+    const isChosen = compared.keys.has(key);
+    if (isChosen) chosen.push(p);
+    const writer = writerOf(p);
+    const about = [p.holder.label, yearOf(p), writer && `account by ${writer}`].filter(Boolean);
+    return `<label title="${escapeHtml(about.join(", "))}"><input type="checkbox" data-compare="${escapeHtml(key)}" aria-label="${escapeHtml(about.join(", "))}"${isChosen ? " checked" : ""} />${escapeHtml(labels[i]!)}</label>`;
+  });
+  return `
+    <h2>Perspectives</h2>
+    ${picks.length > 1 ? `<fieldset class="picks"><legend>Compare</legend>${picks.join("")}</fieldset>` : ""}
+    ${chosen.length > 1 ? renderComparison(library, chosen) : perspectives.map((p) => renderSlip(library, p)).join("")}`;
+}
+
+/** Redraws the perspectives when the reader chooses which to compare. */
+export function wirePerspectives(section: HTMLElement, redraw: () => void): void {
+  section.addEventListener("change", (ev) => {
+    const key = (ev.target as HTMLElement).dataset.compare;
+    if (!key) return;
+    if (!compared.keys.delete(key)) compared.keys.add(key);
+    redraw();
+    section.querySelector<HTMLElement>(`[data-compare="${CSS.escape(key)}"]`)?.focus();
+  });
+}
+
+/** What a person wrote, and how they read other entries. */
+export function renderAuthor(library: LibraryOverview, { wrote, holds }: EntryView): string {
+  const works = wrote.map((workId) => {
+    const written = library.docs.find((work) => work.work_id === workId)?.written ?? "";
+    return `<li><a href="${hrefOfWork(workId)}">${escapeHtml(titleOf(library, workId))}</a> <small>${escapeHtml(written)}</small></li>`;
+  });
+  const held = holds.map((p) => {
+    const writer = writerOf(p);
+    const about = [yearOf(p), writer && `Account by ${writer}`].filter(Boolean).join(" · ");
+    return `
+      <li>
+        <a href="${hrefOfEntry(p.subject.node_id)}">${escapeHtml(p.subject.label)}</a> <small>${escapeHtml(about)}</small>
+        <p>${renderProtocolMarkdown(p.gist)}</p>
+      </li>`;
+  });
+  return `
+    ${works.length > 0 ? `<section><h2>Wrote</h2><ul class="ties">${works.join("")}</ul></section>` : ""}
+    ${held.length > 0 ? `<section><h2>Perspectives held</h2><ul class="ties held">${held.join("")}</ul></section>` : ""}`;
+}

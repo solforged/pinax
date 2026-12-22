@@ -347,9 +347,51 @@ export interface Connection {
   is_outward: boolean;
 }
 
+interface EntryName {
+  node_id: string;
+  label: string;
+}
+
+/** Words of a text that bear on a perspective. */
+export interface EvidenceView {
+  bearing: "supports" | "resists";
+  work_id: string;
+  quote: string;
+  /** Null when the library does not have the work. */
+  place: NoteView["place"];
+}
+
+/** How one person, school or model reads an entry. */
+export interface PerspectiveView {
+  overlay_id: string;
+  /** Unique in its overlay. */
+  id: string;
+  holder: EntryName;
+  siglum: string;
+  subject: EntryName;
+  /** A date such as `1845`, `1845-04` or `-0045`. */
+  dated: string | null;
+  gist: string;
+  body: string | null;
+  source: string | null;
+  criteria: Record<string, string>;
+  evidence: EvidenceView[];
+  provenance: Provenance;
+  /** Models that wrote this account of the reading, which need not be the holder. */
+  written_by: string[];
+}
+
 /** Everything the library has on an entry; one not met yet has only its card. */
 export interface EntryView {
   card: ResolvedCard;
+  /** How others read this entry, oldest first. */
+  perspectives: PerspectiveView[];
+  /** How this entry reads others. */
+  holds: PerspectiveView[];
+  /** Perspectives of either kind that would tell what is still ahead. */
+  perspectives_ahead: number;
+  /** Ids of the works this person wrote, oldest first. */
+  wrote: string[];
   works: { work_id: string; mentions: Mention[]; later: number }[];
   connections: Connection[];
   names_to_check: NameMatch[];

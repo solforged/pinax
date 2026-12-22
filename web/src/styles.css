@@ -1428,6 +1428,178 @@ body {
   color: var(--lapis);
 }
 
+.held p {
+  margin: 0.1rem 0 0.3rem;
+  font-family: var(--serif);
+  font-size: 1.06rem;
+  line-height: 1.45;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin: 0.4rem 0 0.9rem;
+  padding: 0;
+  border: none;
+}
+
+.picks legend {
+  padding: 0;
+  color: var(--ink-muted);
+}
+
+.picks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+
+.siglum {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--rubric);
+}
+
+/* The siglum hangs in a margin of its own beside the slip. */
+.slip {
+  position: relative;
+  padding: 0.85rem 0 0.9rem 3.6rem;
+  border-top: 1px solid var(--rule);
+}
+
+.slip > .siglum {
+  position: absolute;
+  top: 1.15rem;
+  left: 0;
+  max-width: 3.3rem;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+
+.slip :is(h3, h4) {
+  margin: 0;
+}
+
+.slip h3 {
+  font-family: var(--serif);
+  font-size: 1.14rem;
+}
+
+.slip h4 {
+  margin-top: 0.7rem;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+:is(.slip h3, .comparison thead) a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:is(.slip h3, .comparison thead) a:hover {
+  text-decoration: underline;
+}
+
+:is(.slip h3, .comparison thead) small {
+  margin-left: 0.3rem;
+  font-family: var(--ui);
+}
+
+.slip :is(.slip-gist, .entry-body, dd),
+.comparison td {
+  font-family: var(--serif);
+  font-size: 1.06rem;
+  line-height: 1.45;
+}
+
+.slip-gist {
+  margin: 0.2rem 0 0;
+}
+
+.slip dl {
+  margin: 0.7rem 0 0;
+}
+
+.slip dl div {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 0.8rem;
+  padding: 0.2rem 0;
+}
+
+.slip dt {
+  color: var(--ink-muted);
+  line-height: 1.6;
+}
+
+.slip dd {
+  margin: 0;
+}
+
+.slip-source {
+  margin: 0.7rem 0 0;
+  color: var(--ink-muted);
+}
+
+/* Only the comparison takes the width that columns need. */
+.entry:has(.comparison) {
+  max-width: none;
+}
+
+.entry:has(.comparison) > :not([data-perspectives]) {
+  max-width: calc(700px - 4.4rem);
+}
+
+.comparison td small {
+  font-family: var(--ui);
+}
+
+.comparison {
+  overflow-x: auto;
+}
+
+.comparison table {
+  border-collapse: collapse;
+}
+
+.comparison :is(th, td) {
+  padding: 0.6rem 1.2rem 0.6rem 0;
+  border-top: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+.comparison thead :is(th, td) {
+  border-top: none;
+}
+
+.comparison thead th {
+  font-family: var(--serif);
+  font-size: 1.14rem;
+}
+
+.comparison thead .siglum {
+  display: block;
+  font-family: var(--ui);
+}
+
+.comparison tbody th {
+  min-width: 6.5rem;
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.comparison td {
+  min-width: 15rem;
+}
+
+.comparison thead td {
+  min-width: 0;
+}
+
 .visually-hidden {
   position: absolute;
   clip-path: inset(50%);
@@ -3094,6 +3266,18 @@ b.rail-card-title {
   }
   .entry-list a {
     padding-block: 0.65rem;
+  }
+  .picks label {
+    min-height: 44px;
+  }
+  .slip dl div {
+    display: block;
+  }
+  .comparison tbody th {
+    min-width: 5rem;
+  }
+  .comparison td {
+    min-width: 9.5rem;
   }
   .entry {
     max-width: 66ch;
