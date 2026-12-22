@@ -8,10 +8,10 @@ import {
   renderRuler,
   selectWork,
 } from "./catalogue";
-import { renderCodex } from "./codex";
+import { type OpenInCodex, renderCodex } from "./codex";
 import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
-import type { PassageLink } from "./links";
+import { hrefOfEntry, hrefOfSearch, type PassageLink } from "./links";
 import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
@@ -1260,22 +1260,26 @@ let codexDrawn = "";
 
 /** Shows the codex, with the entry the URL names. Looking again leaves the page alone when nothing
  * has changed. */
-async function showCodex(
-  library: LibraryOverview,
-  nodeId: string | null,
-  isLookingAgain = false,
-): Promise<void> {
+async function showCodex(library: LibraryOverview, isLookingAgain = false): Promise<void> {
   const asked = location.hash;
-  const [list, entry] = await Promise.all([
-    api.getEntries(),
-    nodeId ? api.getEntry(nodeId).catch(() => null) : null,
-  ]);
+  const { page, named } = pageOf(asked)!;
+  const author = library.authors.find(({ name }) => page === "author" && name === named);
+  if (author?.entry) {
+    location.replace(hrefOfEntry(author.entry));
+    return;
+  }
+  const readOpen = async (): Promise<OpenInCodex | null> => {
+    if (!named) return null;
+    if (page === "author") return { author: author ?? { name: named, entry: null, wrote: [] } };
+    return { nodeId: named, entry: await api.getEntry(named).catch(() => null) };
+  };
+  const [list, open] = await Promise.all([api.getEntries(), readOpen()]);
   if (location.hash !== asked) return;
-  const drawn = JSON.stringify([asked, library, list, entry]);
+  const drawn = JSON.stringify([asked, library, list, open]);
   if (isLookingAgain && drawn === codexDrawn) return;
   codexDrawn = drawn;
   showPage("codex", asked, () => {
-    renderCodex(codexEl, library, list, nodeId ? { nodeId, entry } : null, {
+    renderCodex(codexEl, library, list, open, {
       tooltips,
       onOpenPassage: openPassage,
       onAnswerName: answerNameFromList,
@@ -1329,7 +1333,7 @@ async function showFind(library: LibraryOverview, query: string | null): Promise
       onOpenPassage: openPassage,
       onQuery: (asked) => {
         if (root.dataset.view !== "find") return; // The reader has left while it was typed.
-        pageHash = asked ? `#find/${encodeURIComponent(asked)}` : "#find";
+        pageHash = asked ? hrefOfSearch(asked) : "#find";
         history.replaceState(null, "", pageHash);
       },
     });
@@ -1340,20 +1344,25 @@ async function showFind(library: LibraryOverview, query: string | null): Promise
   if (root.dataset.view === "find") window.scrollTo({ top: places.get(pageHash) ?? 0 });
 }
 
+/** The page a hash is of, and what it names there; null for the reader and the library. */
+function pageOf(hash: string): { page: string; named: string | null } | null {
+  const [, page, named] = /^#(about|author|codex|notes|find)(?:\/(.+))?$/.exec(hash) ?? [];
+  return page ? { page, named: named === undefined ? null : decodeURIComponent(named) } : null;
+}
+
 /** Shows the page, or the work, versions, and section, that the URL names, or else the library. */
 async function route(): Promise<void> {
   const asked = location.hash;
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
 
-  const [, page, detail] = /^#(about|codex|notes|find)(?:\/(.+))?$/.exec(asked) ?? [];
-  const named = detail === undefined ? null : decodeURIComponent(detail);
+  const { page, named } = pageOf(asked) ?? { page: "", named: null };
   if (page === "about" && named && library.docs.some((doc) => doc.work_id === named)) {
     await showAbout(library, named);
     return;
   }
-  if (page === "codex") {
-    await showCodex(library, named);
+  if (page === "codex" || (page === "author" && named)) {
+    await showCodex(library);
     return;
   }
   if (page === "notes") {
@@ -1415,8 +1424,7 @@ async function refreshLibrary(): Promise<void> {
   const library = await api.getLibrary().catch(() => null);
   if (!library || root.dataset.view !== page) return;
   if (page === "codex") {
-    const [, nodeId] = /^#codex\/(.+)$/.exec(location.hash) ?? [];
-    await showCodex(library, nodeId ? decodeURIComponent(nodeId) : null, true).catch(() => {});
+    await showCodex(library, true).catch(() => {});
     return;
   }
   if (JSON.stringify(library) !== JSON.stringify(state.library)) await showLibrary(library);

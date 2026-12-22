@@ -1,4 +1,4 @@
-import { hrefOfEntry, hrefOfWork, passageLinkAttributes } from "./links";
+import { hrefOfEntry, passageLinkAttributes } from "./links";
 import { escapeHtml, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
 import { titleOf } from "./names";
 import type {
@@ -199,12 +199,9 @@ export function renderSheetProblems(problems: SheetProblem[]): string {
     .join("");
 }
 
-/** What a person wrote, and how they read other entries. */
-export function renderAuthor(library: LibraryOverview, { wrote, holds }: EntryView): string {
-  const works = wrote.map((workId) => {
-    const written = library.docs.find((work) => work.work_id === workId)?.written ?? "";
-    return `<li><a href="${hrefOfWork(workId)}">${escapeHtml(titleOf(library, workId))}</a> <small>${escapeHtml(written)}</small></li>`;
-  });
+/** How a person reads other entries. */
+export function renderHeld({ holds }: EntryView): string {
+  if (holds.length === 0) return "";
   const held = holds.map((p) => {
     const writer = writerOf(p);
     const about = [yearOf(p), writer && `Account by ${writer}`].filter(Boolean).join(" · ");
@@ -214,7 +211,5 @@ export function renderAuthor(library: LibraryOverview, { wrote, holds }: EntryVi
         <p>${renderProtocolMarkdown(p.gist)}</p>
       </li>`;
   });
-  return `
-    ${works.length > 0 ? `<section><h2>Wrote</h2><ul class="ties">${works.join("")}</ul></section>` : ""}
-    ${held.length > 0 ? `<section><h2>Perspectives held</h2><ul class="ties held">${held.join("")}</ul></section>` : ""}`;
+  return `<section><h2>Perspectives held</h2><ul class="ties held">${held.join("")}</ul></section>`;
 }

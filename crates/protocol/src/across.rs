@@ -1,10 +1,11 @@
 //! Looking across every book at once. No one book is open here, so each shows only what the
 //! reader's mark in it allows, and the rest is counted.
 
+use crate::authors::{works_by, works_that_are};
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::notes::{NoteContent, NotePlace, list_notes};
-use crate::perspectives::{PerspectiveView, find_perspectives, works_by};
+use crate::perspectives::{PerspectiveView, find_perspectives};
 use crate::resolve::{
     ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
 };
@@ -125,6 +126,8 @@ pub struct EntryView {
     pub holds: Vec<PerspectiveView>,
     /// Perspectives of either kind that would tell the reader what is still ahead.
     pub perspectives_ahead: usize,
+    /// Ids of the works in the library that this entry is.
+    pub in_library: Vec<String>,
     /// Ids of the works this person wrote, oldest first.
     pub wrote: Vec<String>,
     pub works: Vec<MentionsInWork>,
@@ -142,6 +145,7 @@ pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryV
             perspectives: Vec::new(),
             holds: Vec::new(),
             perspectives_ahead: 0,
+            in_library: Vec::new(),
             wrote: Vec::new(),
             works: Vec::new(),
             connections: Vec::new(),
@@ -150,8 +154,9 @@ pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryV
     }
     let found = find_perspectives(library, node_id);
     Some(EntryView {
-        wrote: works_by(library, &card),
         card,
+        in_library: works_that_are(library, node_id),
+        wrote: works_by(library, node_id),
         perspectives: found.on_it,
         holds: found.held,
         perspectives_ahead: found.ahead,

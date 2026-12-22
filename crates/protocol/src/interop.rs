@@ -146,6 +146,7 @@ impl OkfPage {
     pub fn node_kind(&self) -> NodeKind {
         match self.doc_type.as_str() {
             "concept" => NodeKind::Concept,
+            "work" => NodeKind::Work,
             _ => NodeKind::Entity,
         }
     }

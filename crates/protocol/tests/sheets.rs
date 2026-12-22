@@ -1,8 +1,8 @@
 //! Sheets read from disk, against the fixture library.
 
 use pinax_protocol::{
-    Bearing, EntryView, LibraryState, LibraryStore, NodeId, NodeKind, Provenance, ReviewStatus,
-    describe_entry, quote_for_sheet, validate_library,
+    Bearing, EntryView, HorizonFacet, LibraryState, LibraryStore, NodeId, NodeKind, Provenance,
+    ReviewStatus, describe_entry, quote_for_sheet, resolve_library_overview, validate_library,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -394,4 +394,58 @@ fn a_saved_sheet_counts_as_a_change() {
     assert_ne!(before, after);
     shelf.write("praxis.md", &format!("{PRAXIS}## Perspectives\n"));
     assert_ne!(shelf.store().files().unwrap(), after);
+}
+
+#[test]
+fn a_work_and_its_author_are_told_from_an_entry_of_the_same_name() {
+    const THESES: &str = "marx-theses-on-feuerbach";
+    // A book may be called what its subject is called.
+    let sheet = "---\ntype: work\ntitle: Karl Marx\nx-pinax-id: wd:Q623153\n\
+        description: Eleven notes on Feuerbach.\n---\n## Perspectives\n### Feuerbach\ngist:: Unread.\nsource:: None\n";
+    let mut library = Shelf::new("works", &[("theses.md", sheet)]).load();
+    assert_eq!(problems(&library), Vec::<String>::new());
+    let (marx, theses) = ("wd:Q9061", "wd:Q623153");
+    let authors = |library: &LibraryState| -> Vec<(String, Option<String>, Vec<String>)> {
+        let authors = resolve_library_overview(library).authors.into_iter();
+        authors.map(|a| (a.name, a.entry.map(|id| id.to_string()), a.wrote)).collect()
+    };
+    let entry_of_work = |library: &LibraryState| {
+        let docs = resolve_library_overview(library).docs;
+        let work = docs.into_iter().find(|work| work.work_id == THESES).unwrap();
+        work.entry.map(|id| id.to_string())
+    };
+
+    assert!(authors(&library).contains(&("Karl Marx".into(), Some(marx.into()), vec![THESES.into()])));
+    assert_eq!(entry(&library, marx).wrote, [THESES]);
+    assert_eq!(entry(&library, theses).card.kind, NodeKind::Work);
+    assert!(entry(&library, theses).wrote.is_empty());
+
+    // The two are one only once they share an item.
+    assert_eq!(entry_of_work(&library), None);
+    assert!(entry(&library, theses).in_library.is_empty());
+    library.events.push(
+        serde_json::from_str(&format!(
+            r#"{{"op":"set_details","schema":1,"ts":"2026-12-21T10:00:00Z","host":"test","doc_id":"{THESES}","changes":{{"wikidata":"{theses}"}}}}"#
+        ))
+        .unwrap(),
+    );
+    assert_eq!(entry_of_work(&library).as_deref(), Some(theses));
+    assert_eq!(entry(&library, theses).in_library, [THESES]);
+
+    // No one is led to an entry that would tell what is still ahead.
+    for overlay in library.overlays.values_mut() {
+        for node in &mut overlay.nodes {
+            if [marx, theses].contains(&node.id.to_string().as_str()) {
+                node.horizons.push(HorizonFacet::ReadingOrder {
+                    work_id: THESES.into(),
+                    reveal_at: "th11".into(),
+                    summary: String::new(),
+                    body: None,
+                    sources: Vec::new(),
+                });
+            }
+        }
+    }
+    assert_eq!(entry_of_work(&library), None);
+    assert!(authors(&library).contains(&("Karl Marx".into(), None, vec![THESES.into()])));
 }

@@ -81,12 +81,15 @@ export interface WorkSummary {
   authors: string[];
   language: string | null;
   written: string | null;
+  first_printed: string | null;
   details_from: Record<string, string>;
   /** Shelves the reader has put it on, and why they have it. */
   shelves: string[];
   why_here: string | null;
   /** The Wikidata item it is, as `wd:Q8275`. */
   wikidata: string | null;
+  /** The codex entry for that item, if the reader has met it. */
+  entry: string | null;
   /** Details that Wikidata gives otherwise, for the reader to settle. */
   differs: Differences;
   /** Every version, the base first. */
@@ -150,8 +153,19 @@ export interface SheetProblem {
   subject: string | null;
 }
 
+/** A name that works in the library are under. */
+export interface Author {
+  name: string;
+  /** The codex entry they are, if the reader has met it. */
+  entry: string | null;
+  /** Ids of the works under this name, oldest first. */
+  wrote: string[];
+}
+
 export interface LibraryOverview {
   docs: WorkSummary[];
+  /** Everyone they are by, in order of name. */
+  authors: Author[];
   overlays: OverlaySummary[];
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
@@ -444,6 +458,8 @@ export interface EntryView {
   holds: PerspectiveView[];
   /** Perspectives of either kind that would tell what is still ahead. */
   perspectives_ahead: number;
+  /** Ids of the works in the library that this entry is. */
+  in_library: string[];
   /** Ids of the works this person wrote, oldest first. */
   wrote: string[];
   works: { work_id: string; mentions: Mention[]; later: number }[];

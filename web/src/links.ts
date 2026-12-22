@@ -17,6 +17,22 @@ export function hrefOfWork(workId: string): string {
   return `#about/${encodeURIComponent(workId)}`;
 }
 
+/** Everything by an author. Leads on to their codex entry when there is one. */
+export function hrefOfAuthor(name: string): string {
+  return `#author/${encodeURIComponent(name)}`;
+}
+
+export function hrefOfSearch(text: string): string {
+  return `#find/${encodeURIComponent(text)}`;
+}
+
+/** Names of authors, each leading to their page. */
+export function renderAuthors(names: string[]): string {
+  return names
+    .map((name) => `<a class="author-link" href="${hrefOfAuthor(name)}">${escapeHtml(name)}</a>`)
+    .join(", ");
+}
+
 /** The page of a Wikidata item, given as `Q8275` or `wd:Q8275`. */
 export function hrefOfItem(id: string): string {
   return `https://www.wikidata.org/wiki/${encodeURIComponent(id.replace(/^wd:/, ""))}`;

@@ -1,5 +1,5 @@
 import { type DetailEdit, isOpen, openQuestion, renderAsk } from "./details";
-import { hrefOfItem, hrefOfWork } from "./links";
+import { hrefOfItem, hrefOfWork, renderAuthors } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
@@ -80,7 +80,7 @@ export function describeReadTo(
   return `Read to ${sectionLabel(outline, readTo!)}`;
 }
 
-function workProgress(work: WorkSummary): Progress {
+export function workProgress(work: WorkSummary): Progress {
   return progressOf(work.block_count, work.read_to);
 }
 
@@ -201,7 +201,8 @@ function versionsToOpen(work: WorkSummary): string[] {
   return held.length > 0 ? held : [work.versions[0]!.edition_id];
 }
 
-function hrefOf(work: WorkSummary): string {
+/** Opens a work to read, in the versions last chosen for it. */
+export function hrefOf(work: WorkSummary): string {
   return escapeHtml(linkTo(work.work_id, work.versions.length > 1 ? versionsToOpen(work) : []));
 }
 
@@ -247,7 +248,8 @@ function renderTranslations(work: WorkSummary, { translations }: Holdings): stri
 function renderRow(work: WorkSummary, isSameAuthor: boolean): string {
   const id = escapeHtml(work.work_id);
   const title = escapeHtml(work.title);
-  const authors = escapeHtml(work.authors.join(", "));
+  // Hidden where the row above has the same, so there it is no link to stop at.
+  const authors = isSameAuthor ? escapeHtml(work.authors.join(", ")) : renderAuthors(work.authors);
   const held = holdingsOf(work);
   const progress = workProgress(work);
   const status =
@@ -295,7 +297,9 @@ function renderDetailRow(work: WorkSummary): string {
     ],
     [
       "author",
-      renderAsk(work, "authors", (has) => `${has}?`) || cell("Author", work.authors.join(", ")),
+      renderAsk(work, "authors", (has) => `${has}?`) ||
+        renderAuthors(work.authors) ||
+        cell("Author", null),
     ],
     ["written", renderAsk(work, "written", either) || cell("Written", work.written)],
     ["translator", translator],
@@ -585,11 +589,11 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     progress
   ];
   const beside = chosen.length > 1 ? `, ${chosen.length} side by side` : "";
-  const about = [work.authors.join(", "), work.written].filter(Boolean).join(", ");
+  const about = [renderAuthors(work.authors), escapeHtml(work.written ?? "")].filter(Boolean);
   return `
     <h2>${escapeHtml(work.title)}</h2>
     ${work.original_title ? `<p lang="${escapeHtml(work.language ?? "")}">${escapeHtml(work.original_title)}</p>` : ""}
-    <p>${escapeHtml(about)}</p>
+    <p>${about.join(", ")}</p>
     ${progress === "unread" ? "" : `<div class="panel-read">${renderRuler(work.outline, work.block_count, work.read_to)}<span class="read-to">${escapeHtml(describeReadTo(work.outline, work.block_count, work.read_to))}</span></div>`}
     <a class="read-btn" href="${hrefOf(work)}">${verb}${beside}</a>
     <a class="about-link" href="${hrefOfWork(work.work_id)}">About this work</a>
