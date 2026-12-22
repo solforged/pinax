@@ -1214,14 +1214,13 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 .collect();
             let differs = corrections.differs(record);
             let record = corrections.work(record);
-            let wikidata = corrections.wikidata(&record);
             let has_entry = |id: &&NodeId| items.contains(*id) && is_met(library, id);
             WorkSummary {
                 differs,
                 shelves: corrections.shelves(work_id),
                 why_here: corrections.why_here(work_id),
-                entry: wikidata.as_ref().filter(has_entry).cloned(),
-                wikidata,
+                entry: record.wikidata.as_ref().filter(has_entry).cloned(),
+                wikidata: record.wikidata,
                 work_id: record.work_id,
                 title: record.title,
                 original_title: record.original_title,

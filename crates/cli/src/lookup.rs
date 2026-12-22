@@ -95,7 +95,7 @@ impl Question {
                 Some(id) => Wanted::Item(id),
                 None => Wanted::Words(vec![plain_words(text)]),
             },
-            None => match corrections.wikidata(&record) {
+            None => match record.wikidata {
                 Some(NodeId::Wikidata(id)) => Wanted::Item(id),
                 _ => Wanted::Words(searches(&record)),
             },

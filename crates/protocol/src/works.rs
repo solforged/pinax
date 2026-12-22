@@ -1,9 +1,9 @@
 //! A work and its versions. Checked when loaded, so the rest of the code can rely on a base
 //! version, on block ordinals that count from zero, and on places that fit their text.
 
-use crate::model::{Block, CanonicalDoc, DualKeyAnchor, is_valid_id};
+use crate::model::{Block, CanonicalDoc, DualKeyAnchor, NodeId, is_valid_id};
 use crate::places::{AddressKey, PlaceError, PlaceRow, Places, PlacesInfo, Position};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use thiserror::Error;
@@ -25,6 +25,9 @@ pub struct WorkRecord {
     /// When it was first printed, which for a letter or a draft may be long after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_printed: Option<String>,
+    /// The Wikidata item it is, which tells what is about it and what others have of it.
+    #[serde(default, deserialize_with = "item", skip_serializing_if = "Option::is_none")]
+    pub wikidata: Option<NodeId>,
     /// Names of the address levels, outermost first. Empty when the work has no numbering of its
     /// own, and the base version's blocks serve as addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -34,6 +37,15 @@ pub struct WorkRecord {
     /// Where a field came from, when not from the text itself.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub details_from: BTreeMap<String, String>,
+}
+
+fn item<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<NodeId>, D::Error> {
+    match Option::<NodeId>::deserialize(deserializer)? {
+        Some(NodeId::Local(_) | NodeId::WorkScoped { .. }) => {
+            Err(serde::de::Error::custom("a work can only be a Wikidata item, such as wd:Q8275"))
+        }
+        item => Ok(item),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

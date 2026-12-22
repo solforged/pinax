@@ -475,17 +475,18 @@ fn a_work_and_its_author_are_told_from_an_entry_of_the_same_name() {
     assert_eq!(entry(&library, theses).card.kind, NodeKind::Work);
     assert!(entry(&library, theses).wrote.is_empty());
 
-    // The two are one only once they share an item.
-    assert_eq!(entry_of_work(&library), None);
-    assert!(entry(&library, theses).in_library.is_empty());
+    // The file says which item the work is, and the two are one as long as the reader agrees.
+    assert_eq!(entry_of_work(&library).as_deref(), Some(theses));
+    assert_eq!(entry(&library, theses).in_library, [THESES]);
     library.events.push(
         serde_json::from_str(&format!(
-            r#"{{"op":"set_details","schema":1,"ts":"2026-12-21T10:00:00Z","host":"test","doc_id":"{THESES}","changes":{{"wikidata":"{theses}"}}}}"#
+            r#"{{"op":"set_details","schema":1,"ts":"2026-12-21T10:00:00Z","host":"test","doc_id":"{THESES}","changes":{{"wikidata":""}}}}"#
         ))
         .unwrap(),
     );
-    assert_eq!(entry_of_work(&library).as_deref(), Some(theses));
-    assert_eq!(entry(&library, theses).in_library, [THESES]);
+    assert_eq!(entry_of_work(&library), None);
+    assert!(entry(&library, theses).in_library.is_empty());
+    library.events.clear();
 
     // No one is led to an entry that would tell what is still ahead.
     for overlay in library.overlays.values_mut() {

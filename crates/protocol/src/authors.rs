@@ -101,14 +101,14 @@ pub(crate) fn works_by(library: &LibraryState, names: &Names, id: &NodeId) -> Ve
     wrote.into_iter().map(|(.., work_id)| work_id).collect()
 }
 
-/// Ids of the works that this entry is: those linked to the same Wikidata item.
+/// Ids of the works that this entry is: those that are the same Wikidata item.
 pub(crate) fn works_that_are(library: &LibraryState, id: &NodeId) -> Vec<String> {
     let corrections = Corrections::new(&library.events);
     library
         .works
         .details()
         .map(|(record, _)| corrections.work(record))
-        .filter(|record| corrections.wikidata(record).as_ref() == Some(id))
+        .filter(|record| record.wikidata.as_ref() == Some(id))
         .map(|record| record.work_id)
         .collect()
 }
