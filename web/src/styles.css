@@ -3027,6 +3027,24 @@ b.rail-card-title {
   color: var(--ink);
 }
 
+.sel-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-bottom: 0.6rem;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.sel-copy .tt-btn {
+  flex: none;
+}
+
+.sel-copy .tt-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 .sel-form {
   display: flex;
   flex-direction: column;

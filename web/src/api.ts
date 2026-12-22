@@ -1,3 +1,4 @@
+import type { TextSelection } from "./reader";
 import type {
   AboutWork,
   AddedBook,
@@ -139,6 +140,18 @@ export const api = {
     const params = new URLSearchParams({ work: workId, locator, window: "0" });
     if (edition) params.set("edition", edition);
     return fetchJson(`/api/v1/passage?${params.toString()}`);
+  },
+
+  /** Selected words as Markdown for a sheet. Fails, saying why, if a sheet could not find them. */
+  getSheetQuote(sel: TextSelection): Promise<{ markdown: string }> {
+    const params = new URLSearchParams({
+      work: sel.docId,
+      edition: sel.editionId,
+      block: sel.blockId,
+      start: String(sel.startByte),
+      end: String(sel.endByte),
+    });
+    return fetchJson(`/api/v1/sheet-quote?${params.toString()}`);
   },
 
   promoteWiki(nodeId: string): Promise<{ ok: boolean; path: string }> {

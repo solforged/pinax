@@ -190,7 +190,7 @@ When applying an anchor to a target document `D`:
 1. **Exact:** If `block_id` exists in `D`, `[start, end)` is in bounds on char boundaries, and `block.text[start..end] == quote.exact`, status is `exact`.
 2. **Section quote:** Search blocks in the section matching `cite_hint` (or `block_id`'s section prefix) for occurrences of `quote.exact`, scoring each candidate by longest common suffix of `quote.prefix` + longest common prefix of `quote.suffix`. If a unique best candidate exists (exact quote with either a single hit or a strictly highest context score > 0), status is `reanchored`.
 3. **Whole-work quote:** Repeat quote search across all blocks of `D`. A unique best candidate yields `reanchored`; tied top scores yield `ambiguous` with candidate offsets.
-4. **Normalized quote fallback:** Normalize ASCII/Unicode punctuation and case (folding typographic quotes/dashes and collapsing whitespace) across `D`. A unique best match yields `reanchored`; ties yield `ambiguous`; zero matches yield `orphaned`.
+4. **Normalized quote fallback:** Normalize ASCII/Unicode punctuation and case (folding typographic quotes, dashes and ellipses, and collapsing whitespace) across `D`. A unique best match yields `reanchored`; ties yield `ambiguous`; zero matches yield `orphaned`.
 
 ### Anchors in other versions
 
@@ -335,8 +335,9 @@ gist:: …
 - **Front matter** follows OKF (§6.2). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
 - **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
 - **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
-- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks and dashes. A paragraph without such a link quotes something outside the library and stays in the prose.
+- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose.
 - A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
+- **Copy as passage quote**, in the reader when words are selected, gives them as a `> [!passage]` callout (`quote_for_sheet`). It is read back the same way before it is offered, so a sheet finds what it says.
 
 `provenance` is the overlay's. What cannot be made out is left out and reported with its line, as an error in validation; the rest of the sheet still shows.
 
