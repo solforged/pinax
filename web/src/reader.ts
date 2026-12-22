@@ -8,7 +8,7 @@ import type {
   InlineMarkView,
   TextView,
 } from "./types";
-import { versionDetails, versionName } from "./versions";
+import { canAddVersion, versionDetails, versionName } from "./versions";
 
 export interface ReaderCallbacks {
   tooltips: TooltipStack;
@@ -16,6 +16,8 @@ export interface ReaderCallbacks {
   onNavigateSection: (sectionId: string) => void;
   onSectionFinished: (sectionId: string, how: "end_on_screen" | "next_button") => Promise<void>;
   onSelectForAnnotation: (selection: TextSelection) => void;
+  /** The heading of a column was pressed, or with no column the button that adds one. */
+  onVersionMenu: (button: HTMLElement, column: number | null, ev: Event) => void;
 }
 
 export interface TextSelection {
@@ -156,23 +158,47 @@ function renderBlockText(
   return block.kind === "verse" ? `<span class="line">${out}</span>` : out;
 }
 
-function renderPager(doc: DocView, position: "top" | "bottom"): string {
+function renderPager(doc: DocView): string {
   if (!doc.active_section) return "";
   const prevBtn = doc.prev_section
     ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.prev_section)}">← Previous</button>`
     : `<span class="pager-spacer"></span>`;
-  const finishes = position === "bottom" ? ` data-finishes="${escapeHtml(doc.active_section)}"` : "";
   const nextBtn = doc.next_section
-    ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.next_section)}"${finishes}>Next →</button>`
+    ? `<button type="button" class="pager-btn" data-nav-section="${escapeHtml(doc.next_section)}" data-finishes="${escapeHtml(doc.active_section)}">Next →</button>`
     : `<span class="pager-spacer"></span>`;
-  const title = doc.active_section_title ?? doc.active_section;
+  return `<nav class="chapter-pager" aria-label="Chapters">${prevBtn}${nextBtn}</nav>`;
+}
+
+/** Names the version in each column; where there is a choice, the name opens it. */
+function renderVersionHeads(doc: DocView, texts: TextView[]): string {
+  const heads = texts.map(({ manifest }, i) => {
+    const name = escapeHtml(versionName(manifest));
+    const heading =
+      doc.versions.length > 1
+        ? `<button type="button" class="opens-menu" popovertarget="version-menu" data-column="${i}">${name}</button>`
+        : `<b>${name}</b>`;
+    return `<div>${heading}<span>${escapeHtml(versionDetails(manifest))}</span></div>`;
+  });
+  const add = canAddVersion(doc)
+    ? `<button type="button" class="version-add" popovertarget="version-menu">+ <span class="wide-only">Add a version</span><span class="narrow-only">Compare</span></button>`
+    : "";
+  return `<div class="version-heads${doc.versions.length > 1 ? " has-choice" : ""}">${heads.join("")}${add}</div>`;
+}
+
+/** The work's title where it begins, and the chapter's unless its text has a heading of its own. */
+function renderHeader(doc: DocView): string {
+  const chapter = doc.blocks[0]?.kind === "heading" ? null : doc.active_section_title;
+  if (doc.prev_section) {
+    return chapter
+      ? `<header class="book-header"><h1 class="chapter-title">${escapeHtml(chapter)}</h1></header>`
+      : "";
+  }
   return `
-    <nav class="chapter-pager pager-${position}" aria-label="Chapter navigation">
-      ${prevBtn}
-      <span class="pager-label">${escapeHtml(title)}</span>
-      ${nextBtn}
-    </nav>
-  `;
+    <header class="book-header is-opening">
+      <h1 class="book-title">${escapeHtml(doc.work.title)}</h1>
+      <div class="book-author">${escapeHtml(doc.work.authors.join(", "))}</div>
+      ${chapter ? `<h2 class="chapter-title">${escapeHtml(chapter)}</h2>` : ""}
+    </header>`;
 }
 
 /** A piece of the leading text carries `data-ord`; the rail, mark, and links follow those. */
@@ -233,12 +259,6 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
   const texts: TextView[] = [doc, ...beside.texts];
   const blocks = texts.map((text) => new Map(text.blocks.map((block) => [block.id, block])));
   const names = texts.map((text) => escapeHtml(versionName(text.manifest)));
-  const head = texts
-    .map(
-      (text, i) =>
-        `<div><b>${names[i]}</b><span>${escapeHtml(versionDetails(text.manifest))}</span></div>`,
-    )
-    .join("");
   // Each block's highlights are counted once, in the row it starts in.
   const highlightsIn = (row: (typeof beside.rows)[number]): number =>
     row.cells
@@ -270,16 +290,12 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
         </section>`;
     })
     .join("");
-  return `
-    <div class="book-body beside" style="--columns:${texts.length}">
-      <div class="beside-head"><span></span>${head}</div>
-      ${rows}
-    </div>`;
+  return `<div class="book-body beside">${rows}</div>`;
 }
 
 /** Puts the versions in columns where they fit; else a passage's other versions open below it. */
-function layOutBeside(body: HTMLElement, columns: number): () => void {
-  const buttons = body.querySelectorAll<HTMLButtonElement>(".row-address");
+function layOutBeside(page: HTMLElement, columns: number): () => void {
+  const buttons = page.querySelectorAll<HTMLButtonElement>(".row-address");
   for (const btn of buttons) {
     btn.addEventListener("click", () => {
       const isOpen = btn.closest(".beside-row")!.classList.toggle("is-open");
@@ -288,11 +304,11 @@ function layOutBeside(body: HTMLElement, columns: number): () => void {
   }
   const resized = new ResizeObserver(([entry]) => {
     const fits = entry!.contentRect.width >= ADDRESS_COLUMN_PX + columns * MIN_COLUMN_PX;
-    if (body.dataset.layout === (fits ? "columns" : "stacked")) return;
-    body.dataset.layout = fits ? "columns" : "stacked";
+    if (page.dataset.layout === (fits ? "columns" : "stacked")) return;
+    page.dataset.layout = fits ? "columns" : "stacked";
     for (const btn of buttons) btn.disabled = fits;
   });
-  resized.observe(body);
+  resized.observe(page);
   return () => resized.disconnect();
 }
 
@@ -310,32 +326,26 @@ export function renderDocument(
   doc: DocView,
   cb: ReaderCallbacks,
 ): () => void {
-  const authors = doc.work.authors.join(", ");
   const texts: TextView[] = [doc, ...(doc.beside?.texts ?? [])];
   const textOf = (el: HTMLElement): TextView =>
     texts.find((text) => text.manifest.edition_id === el.dataset.edition)!;
-  const about = doc.beside
-    ? texts.map((text) => versionName(text.manifest))
-    : [versionName(doc.manifest), versionDetails(doc.manifest)];
-
-  const sectionSubtitle = doc.active_section_title
-    ? `<div class="book-section-sub">${escapeHtml(doc.active_section_title)}</div>`
-    : "";
 
   container.innerHTML = `
-    ${renderPager(doc, "top")}
-    <header class="book-header">
-      <div class="book-kicker">${escapeHtml(about.filter(Boolean).join(" · "))}</div>
-      <h1 class="book-title">${escapeHtml(doc.work.title)}</h1>
-      <div class="book-author">${escapeHtml(authors)}</div>
-      ${sectionSubtitle}
-    </header>
-    ${doc.beside ? renderBeside(doc, doc.beside) : renderAlone(doc)}
-    ${renderPager(doc, "bottom")}
+    <div class="page" style="--columns:${texts.length}">
+      ${renderVersionHeads(doc, texts)}
+      ${renderHeader(doc)}
+      ${doc.beside ? renderBeside(doc, doc.beside) : renderAlone(doc)}
+    </div>
+    ${renderPager(doc)}
   `;
   const stopLayout = doc.beside
-    ? layOutBeside(container.querySelector<HTMLElement>(".beside")!, texts.length)
+    ? layOutBeside(container.querySelector<HTMLElement>(".page")!, texts.length)
     : undefined;
+
+  container.querySelectorAll<HTMLElement>("[popovertarget]").forEach((btn) => {
+    const column = btn.dataset.column === undefined ? null : Number(btn.dataset.column);
+    btn.addEventListener("click", (ev) => cb.onVersionMenu(btn, column, ev));
+  });
 
   container.querySelectorAll<HTMLElement>("[data-nav-section]").forEach((btn) => {
     btn.addEventListener("click", async () => {
