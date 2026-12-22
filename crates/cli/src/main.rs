@@ -59,6 +59,7 @@ impl From<CliCardKind> for MnemeCardKind {
 }
 
 #[derive(Subcommand)]
+#[expect(clippy::large_enum_variant, reason = "there is only ever one")]
 enum Commands {
     /// Ingest an EPUB 2/3 file into the library's immutable canonical text store.
     Ingest {
@@ -79,6 +80,15 @@ enum Commands {
         /// When this version was published.
         #[arg(long)]
         published: Option<String>,
+        /// When the text it gives was first printed, if that was long after it was written.
+        #[arg(long, value_name = "DATE")]
+        first_printed: Option<String>,
+        /// Terms the text is under, e.g. `CC BY-SA 4.0`.
+        #[arg(long, value_name = "TERMS")]
+        license: Option<String>,
+        /// Where the text comes from, as its source asks to be credited.
+        #[arg(long, value_name = "TEXT")]
+        credits: Option<String>,
         /// Usual title of the work, in place of the one the file gives. This and the next three
         /// are for a work that is new to the library, and change nothing for one that it has.
         #[arg(long)]
@@ -415,6 +425,9 @@ fn main() -> ExitCode {
         include_boilerplate,
         translator,
         published,
+        first_printed,
+        license,
+        credits,
         title,
         original_title,
         written_in,
@@ -462,6 +475,9 @@ fn main() -> ExitCode {
         }
         let manifest = &mut res.doc.manifest;
         manifest.published = published;
+        manifest.first_printed = first_printed;
+        manifest.license = license;
+        manifest.credits = credits;
         if !translator.is_empty() {
             manifest
                 .contributors
