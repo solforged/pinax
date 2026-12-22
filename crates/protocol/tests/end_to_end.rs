@@ -731,9 +731,10 @@ fn small_work(
         let blocks: Vec<Block> = (0..)
             .zip(*paragraphs)
             .map(|(ord, (text, _))| {
+                let kind = if text.starts_with("Chapter") { "heading" } else { "paragraph" };
                 serde_json::from_value(serde_json::json!({
                     "id": format!("p{}", ord + 1), "ord": ord, "section_id": "s",
-                    "kind": "paragraph", "text": text,
+                    "kind": kind, "text": text,
                 }))
                 .unwrap()
             })
@@ -904,6 +905,31 @@ fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
         o.quotes.retain(|q| q.provenance != Provenance::Generated);
     });
     assert_eq!(check(&mut answered, 3, QuoteAnswer::Kept), (quoted(&[0], false), 0));
+
+    // The heading after a quoted paragraph is not part of the quotation.
+    library.works.insert(small_work(
+        "book",
+        "1867",
+        &["Chapter", "Paragraph"],
+        &[(
+            "b",
+            &[("One.", &[(0, "1.1")]), ("Chapter 2", &[]), ("Two.", &[(0, "2.1")])],
+        )],
+    ));
+    let mut in_book = quotation(&library, "tract", "p1", "One.", "1.1");
+    in_book.work_id = "book".into();
+    library.overlays.values_mut().next().unwrap().quotes.push(in_book);
+    let open_book = OpenWork { edition_id: None, beside: &[], section_id: None };
+    let book = open_work(&library, "book", open_book).unwrap().quoted.unwrap();
+    let rows: Vec<_> = book.rows.iter().map(|r| (r.address.as_deref(), r.uses[0].clone())).collect();
+    assert_eq!(
+        rows,
+        [
+            (Some("1.1"), quoted(&[0], false)),
+            (None, QuoteUse::Outside),
+            (Some("2.1"), QuoteUse::Outside),
+        ]
+    );
 
     // An address without its last level names all of the passage.
     let part = |locator: &str| resolve_passage(&library, "speech", None, locator, 0);

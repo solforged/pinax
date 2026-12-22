@@ -6,7 +6,7 @@
 
 use crate::details::Corrections;
 use crate::model::{
-    HistoricalDate, LibraryState, Provenance, Quotation, QuoteAnswer, UserEvent,
+    BlockKind, HistoricalDate, LibraryState, Provenance, Quotation, QuoteAnswer, UserEvent,
 };
 use crate::places::{Place, Position};
 use crate::resolve::{PieceView, in_log_order, utf8_byte_to_utf16};
@@ -126,7 +126,7 @@ pub struct QuoteView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotedRow {
-    /// None for text before the first address.
+    /// None for a heading, and for text before the first address.
     pub address: Option<String>,
     pub piece: PieceView,
     /// What each of the readers does with it.
@@ -203,7 +203,12 @@ pub(crate) fn quoted_view(
         let mut starts = vec![0];
         starts.extend(points.iter().map(|p| p.at.1).filter(|at| *at > 0));
         let row = |start: usize, end: usize| {
-            let place = version.places.at((block.ord, start));
+            // A heading without an address goes with the text after it, not with what someone
+            // quotes before it.
+            let place = version
+                .places
+                .at((block.ord, start))
+                .filter(|place| block.kind != BlockKind::Heading || place.at.0 == block.ord);
             Some(QuotedRow {
                 address: place.map(|p| p.address.clone()),
                 piece: PieceView {
