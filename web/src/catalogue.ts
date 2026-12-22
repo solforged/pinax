@@ -2,6 +2,12 @@ import { hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
+import {
+  addToShelf,
+  matchShelf,
+  type ShelfChange,
+  shelvesOf,
+} from "./shelves";
 import type {
   LibraryOverview,
   OutlineEntry,
@@ -12,6 +18,7 @@ import type {
 } from "./types";
 import {
   fold,
+  givenName,
   groupVersions,
   isSameLanguage,
   languageName,
@@ -92,6 +99,13 @@ function holdingsOf({ language, versions }: WorkSummary): Holdings {
 
 type HeldFilter = "any" | "both" | "original" | "translation";
 type Sorting = "author" | "title" | "read";
+/** Progress to read by, or details to look after the library by. */
+type Layout = "progress" | "details";
+
+const columns: Record<Layout, string[]> = {
+  progress: ["Author", "Work", "Original", "Translations", "Read to"],
+  details: ["Work", "Author", "Written", "Translator", "Published", "Shelf"],
+};
 
 /** What comes before a shelf's name where it stands beside kinds of progress. */
 const SHELF = "shelf/";
@@ -104,6 +118,9 @@ const view = {
   language: "any",
   held: "any" as HeldFilter,
   sorting: "author" as Sorting,
+  layout: "progress" as Layout,
+  /** Works ticked among the details, listed at the moment or not. */
+  ticked: new Set<string>(),
   selected: null as string | null,
   /** Whether the list has to hold the selected work, whatever it was narrowed to. */
   mustList: false,
@@ -140,16 +157,6 @@ function isListed(work: WorkSummary, text: string): boolean {
 }
 
 const collator = new Intl.Collator("en");
-
-/** Puts names of shelves in order, each once. */
-export function sortShelves(names: string[]): string[] {
-  return [...new Set(names)].sort(collator.compare);
-}
-
-/** Every shelf that something is on. */
-export function shelvesOf(works: WorkSummary[]): string[] {
-  return sortShelves(works.flatMap((work) => work.shelves));
-}
 
 /** By last name, or by first for someone known by it, such as Apollonius of Rhodes. */
 function authorKey(work: WorkSummary): string {
@@ -249,6 +256,42 @@ function renderRow(work: WorkSummary, isSameAuthor: boolean): string {
     </tr>`;
 }
 
+/** A row to tick, with what is missing leading to the page it can be added on. */
+function renderDetailRow(work: WorkSummary): string {
+  const id = escapeHtml(work.work_id);
+  const title = escapeHtml(work.title);
+  const about = hrefOfWork(work.work_id);
+  const cell = (label: string, text: string | null): string =>
+    text
+      ? escapeHtml(text)
+      : `<a class="gap" href="${about}" aria-label="Add: ${label}, ${title}">Add</a>`;
+  const { translations } = holdingsOf(work);
+  let translator = "";
+  if (translations.length === 1) translator = cell("Translator", givenName(translations[0]!));
+  else if (translations.length > 1) translator = `${translations.length} translations`;
+  // Several translations have a date each, and an original beside one is not what it is of.
+  const dated = translations.length > 0 ? translations : work.versions;
+  const published = dated.length === 1 ? cell("Published", dated[0]!.published) : "";
+  const cells = [
+    ["tick", `<label class="row-tick"><input type="checkbox" aria-label="Select ${title}" /></label>`],
+    ["title", `<a class="cat-title" href="${about}">${title}</a>`],
+    ["author", cell("Author", work.authors.join(", "))],
+    ["written", cell("Written", work.written)],
+    ["translator", translator],
+    ["published", published],
+    ["shelf", escapeHtml(work.shelves.join(", "))],
+  ];
+  // Nothing goes between the cells, since the narrow layout runs some together with commas.
+  const row = cells.map(([name, html]) => `<td role="cell" class="det-${name}">${html}</td>`);
+  return `<tr role="row" data-work="${id}">${row.join("")}</tr>`;
+}
+
+function renderHead(): string {
+  const names = columns[view.layout].map((name) => `<th role="columnheader">${name}</th>`);
+  const tick = `<th role="columnheader"><input type="checkbox" class="tick-all" aria-label="Select every work listed" /></th>`;
+  return (view.layout === "details" ? tick : "") + names.join("");
+}
+
 function renderNow(works: WorkSummary[]): string {
   const now = works
     .filter((work) => workProgress(work) === "reading")
@@ -321,13 +364,49 @@ function renderFilters(works: WorkSummary[]): string {
     ["title", "title"],
     ["read", "last read"],
   ]);
+  const [other, verb] = view.layout === "details" ? ["progress", "Done"] : ["details", "Select"];
   return `
     <div class="shelf-filters">
       ${renderWhich(works)}
       <label>Written in ${language}</label>
       <label>I have ${held}</label>
       <label class="shelf-sorting">By ${sorting}</label>
+      <button type="button" class="link-btn shelf-picking" data-layout="${other}">${verb}</button>
     </div>`;
+}
+
+/** Switches between the layouts; where there is no room for it, the filters end with a link. */
+function renderLayouts(): string {
+  const button = (layout: Layout, name: string): string =>
+    `<button type="button" data-layout="${layout}" aria-pressed="${view.layout === layout}">${name}</button>`;
+  return `<div class="shelf-layout" role="group" aria-label="What to show">${button("progress", "Progress")}${button("details", "Details")}</div>`;
+}
+
+/** Elsewhere a semicolon stands between shelves, so no name can have one. */
+function renderShelfInput(label: string, name: string, hint: string): string {
+  return `<input class="tt-input" name="shelf" aria-label="${escapeHtml(label)}" value="${escapeHtml(name)}" placeholder="${hint}" pattern="[^;]*" title="A name without semicolons" autocomplete="off" required />`;
+}
+
+function renderAddToShelf(shelves: string[]): string {
+  const choices = shelves.map(
+    (shelf) =>
+      `<button type="button" class="ctrl-btn" data-shelf="${escapeHtml(shelf)}">${escapeHtml(shelf)}</button>`,
+  );
+  const hint = shelves.length > 0 ? "New shelf" : "Name a shelf, such as Petersburg";
+  return `
+    <form>
+      ${choices.join("")}
+      ${renderShelfInput("New shelf", "", hint)}
+      <button type="submit" class="ctrl-btn is-main">Add</button>
+      <button type="button" class="ctrl-btn" data-cancel>Cancel</button>
+    </form>`;
+}
+
+/** Gives the name typed in a form, or null when it will not do. */
+function readShelf(form: HTMLFormElement): string | null {
+  const input = form.querySelector<HTMLInputElement>("[name=shelf]")!;
+  input.value = input.value.trim();
+  return form.reportValidity() ? input.value : null;
 }
 
 function renderUnread(library: LibraryOverview): string {
@@ -461,8 +540,20 @@ export function selectWork(workId: string): void {
   view.mustList = true;
 }
 
+/** Works changing shelves together. */
+export interface Shelving {
+  changes: ShelfChange[];
+  /** What to tell the reader once it is done. */
+  said: string;
+  /** These bring the page into line, before it is drawn again. */
+  onDone: () => void;
+  onUndone: () => void;
+}
+
 export interface CatalogueCallbacks {
   onAddBook: () => void;
+  /** Saves the change and draws the page again. */
+  onShelve: (shelving: Shelving) => Promise<void>;
   /** Searches the book's whole text, so it waits until the reader asks. */
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
@@ -477,6 +568,8 @@ export function renderCatalogue(
   cb: CatalogueCallbacks,
 ): void {
   const works = library.docs;
+  const isDetails = view.layout === "details" && works.length > 0;
+  container.classList.toggle("is-details", isDetails);
   const wireRemoved = (): void => {
     const list = container.querySelector<HTMLDetailsElement>("details.removed-books");
     list?.addEventListener("toggle", () => {
@@ -514,6 +607,7 @@ export function renderCatalogue(
         <h1>Library</h1>
         <span class="shelf-count" role="status"></span>
         <input type="search" class="tt-input" placeholder="Title, author or translator" aria-label="Find a work" value="${escapeHtml(view.query)}" />
+        ${renderLayouts()}
         ${addButton}
       </header>
       ${renderUnread(library)}
@@ -521,21 +615,16 @@ export function renderCatalogue(
       ${renderFilters(works)}
       <table class="catalogue" role="table">
         <thead role="rowgroup">
-          <tr role="row">
-            <th role="columnheader">Author</th>
-            <th role="columnheader">Work</th>
-            <th role="columnheader">Original</th>
-            <th role="columnheader">Translations</th>
-            <th role="columnheader">Read to</th>
-          </tr>
+          <tr role="row">${renderHead()}</tr>
         </thead>
         <tbody role="rowgroup"></tbody>
       </table>
       ${renderUnplaced(library)}
       ${library.sheet_problems.length > 0 ? `<div class="shelf-note">${renderSheetProblems(library.sheet_problems)}</div>` : ""}
       ${renderRemoved(removed)}
+      ${isDetails ? `<div class="shelf-foot" hidden><b role="status"></b><div class="foot-actions"></div></div>` : ""}
     </div>
-    <aside class="work-panel" id="work-panel" aria-label="Selected work" tabindex="-1"></aside>`;
+    ${isDetails ? "" : `<aside class="work-panel" id="work-panel" aria-label="Selected work" tabindex="-1"></aside>`}`;
 
   const find = <T extends HTMLElement>(selector: string): T =>
     container.querySelector<T>(selector)!;
@@ -543,6 +632,8 @@ export function renderCatalogue(
   const count = find(".shelf-count");
   const now = find(".shelf-now-slot");
   const panel = find(".work-panel");
+  const shelves = shelvesOf(works);
+  let listed: WorkSummary[] = [];
 
   const markSelected = (): void => {
     for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {
@@ -552,21 +643,102 @@ export function renderCatalogue(
     }
   };
 
+  const isTicked = (work: WorkSummary): boolean => view.ticked.has(work.work_id);
+  const markTicked = (): void => {
+    for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {
+      const isOn = view.ticked.has(row.dataset.work!);
+      row.classList.toggle("is-selected", isOn);
+      row.querySelector("input")!.checked = isOn;
+    }
+    const all = find<HTMLInputElement>(".tick-all");
+    const shown = listed.filter(isTicked).length;
+    all.checked = shown > 0 && shown === listed.length;
+    all.indeterminate = shown > 0 && shown < listed.length;
+    const total = works.filter(isTicked).length;
+    const foot = find(".shelf-foot");
+    if (total === 0 || foot.hidden) drawActions(false);
+    foot.hidden = total === 0;
+    const others = shown > 0 ? `, ${total - shown} of them not listed` : ", not listed";
+    foot.querySelector("b")!.textContent = `${total} selected${total > shown ? others : ""}`;
+  };
+
+  const drawActions = (isAdding: boolean): void => {
+    const actions = find(".foot-actions");
+    const focusOn = (selector: string): void => actions.querySelector<HTMLElement>(selector)?.focus();
+    if (!isAdding) {
+      actions.innerHTML = `
+        <button type="button" class="ctrl-btn" data-clear>Clear</button>
+        <button type="button" class="ctrl-btn is-main" data-add-to-shelf>Add to shelf</button>`;
+      actions.querySelector("[data-clear]")!.addEventListener("click", () => {
+        view.ticked.clear();
+        markTicked();
+      });
+      actions.querySelector("[data-add-to-shelf]")!.addEventListener("click", () => {
+        drawActions(true);
+        focusOn("form > *");
+      });
+      return;
+    }
+    actions.innerHTML = renderAddToShelf(shelves);
+    const form = actions.querySelector("form")!;
+    const add = async (shelf: string): Promise<void> => {
+      const { ticked } = view;
+      const changes = addToShelf(works.filter(isTicked), shelf);
+      const [first] = changes;
+      const title = works.find((work) => work.work_id === first?.workId)?.title;
+      const what = changes.length === 1 ? title! : `${changes.length} works`;
+      await cb.onShelve({
+        changes,
+        said: first ? `Added ${what} to ${shelf}` : `Already on ${shelf}`,
+        onDone: () => {
+          view.ticked = new Set();
+        },
+        onUndone: () => {
+          view.ticked = ticked;
+        },
+      });
+      focusLost(".tick-all");
+    };
+    const close = (): void => {
+      drawActions(false);
+      focusOn("[data-add-to-shelf]");
+    };
+    for (const btn of form.querySelectorAll<HTMLElement>("[data-shelf]")) {
+      btn.addEventListener("click", () => void add(btn.dataset.shelf!));
+    }
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const typed = readShelf(form);
+      if (typed) void add(matchShelf(typed, shelves));
+    });
+    form.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") close();
+    });
+    form.querySelector("[data-cancel]")!.addEventListener("click", close);
+  };
+
+  /** Drawing the page again takes the focus from whoever goes by keyboard. */
+  const focusLost = (selector: string): void => {
+    if (document.activeElement !== document.body) return;
+    container.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  };
+
   const drawList = (): void => {
-    const listed = works
+    listed = works
       .filter((work) => isListed(work, searchTexts.get(work)!))
       .sort((a, b) => compareWorks(view.sorting, a, b));
     const authors = listed.map((work) => work.authors.join(", "));
+    const isSameAuthor = (i: number): boolean =>
+      view.sorting === "author" && i > 0 && authors[i] === authors[i - 1];
     body.innerHTML =
       listed
-        .map((work, i) =>
-          renderRow(work, view.sorting === "author" && i > 0 && authors[i] === authors[i - 1]),
-        )
+        .map((work, i) => (isDetails ? renderDetailRow(work) : renderRow(work, isSameAuthor(i))))
         .join("") ||
-      `<tr role="row"><td role="cell" colspan="5" class="is-absent">No works match.</td></tr>`;
+      `<tr role="row"><td role="cell" colspan="7" class="is-absent">No works match.</td></tr>`;
     const all = countOf(works.length, "work", "works");
     count.textContent = listed.length < works.length ? `${listed.length} of ${all}` : all;
-    markSelected();
+    if (isDetails) markTicked();
+    else markSelected();
   };
 
   const drawPanel = (): void => {
@@ -600,6 +772,30 @@ export function renderCatalogue(
       drawList();
     });
   }
+  container.querySelectorAll<HTMLElement>("[data-layout]").forEach((btn, i) => {
+    btn.addEventListener("click", () => {
+      view.layout = btn.dataset.layout as Layout;
+      renderCatalogue(container, library, removed, cb);
+      container
+        .querySelectorAll<HTMLElement>("[data-layout]")
+        [i]!.focus({ preventScroll: true });
+    });
+  });
+  body.addEventListener("change", (ev) => {
+    const box = ev.target as HTMLInputElement;
+    const id = box.closest<HTMLElement>("[data-work]")!.dataset.work!;
+    if (box.checked) view.ticked.add(id);
+    else view.ticked.delete(id);
+    markTicked();
+  });
+  container.querySelector(".tick-all")?.addEventListener("change", (ev) => {
+    const isOn = (ev.target as HTMLInputElement).checked;
+    for (const { work_id } of listed) {
+      if (isOn) view.ticked.add(work_id);
+      else view.ticked.delete(work_id);
+    }
+    markTicked();
+  });
   body.addEventListener("click", (ev) => {
     const button = (ev.target as HTMLElement).closest(".row-select");
     if (!button) return;
@@ -615,8 +811,10 @@ export function renderCatalogue(
     const [first] = [...works].sort((a, b) => compareWorks(view.sorting, a, b));
     view.selected = (workProgress(latest!) === "unread" ? first! : latest!).work_id;
   }
-  now.innerHTML = renderNow(works);
   drawList();
-  drawPanel();
+  if (!isDetails) {
+    now.innerHTML = renderNow(works);
+    drawPanel();
+  }
   wireRemoved();
 }

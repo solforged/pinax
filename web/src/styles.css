@@ -453,6 +453,7 @@ body {
 
 .shelf-count {
   color: var(--ink-muted);
+  white-space: nowrap;
 }
 
 .shelf-bar input {
@@ -725,6 +726,7 @@ body {
 .shelf-filters {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0.2rem 1.4rem;
   padding: 0.75rem 1.5rem 0.6rem;
   color: var(--ink-muted);
@@ -734,9 +736,24 @@ body {
   margin-left: auto;
 }
 
+.shelf-layout {
+  flex: none;
+}
+
+.shelf-picking {
+  display: none;
+}
+
 /* Lines its text up with the column below; browsers indent a select's. */
 .shelf-filters > .plain-select {
   margin-left: -4px;
+}
+
+.shelf-foot .tt-input {
+  width: 15rem;
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  background: var(--paper-elev);
 }
 
 .shelf-note {
@@ -809,7 +826,105 @@ body {
   position: relative;
 }
 
-.catalogue tbody tr[data-work]:hover {
+/* Details of many works at once, with no room or need for the selected one's. */
+.library.is-details {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.is-details .shelf {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.is-details .shelf:has(.shelf-foot:not([hidden])) {
+  padding-bottom: 0;
+}
+
+.is-details .catalogue th {
+  width: 15%;
+}
+
+.is-details .catalogue th:first-child {
+  width: 2.4rem;
+}
+
+.is-details .catalogue th:nth-child(2) {
+  width: 27%;
+}
+
+.is-details .catalogue :is(th:nth-child(4), th:nth-child(6)) {
+  width: 11%;
+}
+
+.is-details .catalogue td {
+  padding-block: 0.55rem;
+  vertical-align: baseline;
+}
+
+.is-details .catalogue [type="checkbox"] {
+  margin: 0;
+  accent-color: var(--lapis);
+  vertical-align: -2px;
+}
+
+/* The whole row ticks it; its title and what is missing lead to its page. */
+.row-tick::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.row-tick,
+.row-tick input {
+  cursor: pointer;
+}
+
+.gap {
+  position: relative;
+  z-index: 1;
+  padding: 0.05rem 0.55rem;
+  border: 1px dashed var(--ink-muted);
+  border-radius: 5px;
+  color: var(--ink-muted);
+  text-decoration: none;
+}
+
+.gap:hover {
+  border-color: var(--rubric);
+  color: var(--rubric);
+}
+
+.shelf-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.2rem;
+  margin-top: auto;
+  padding: 0.7rem 1.5rem;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-deep);
+}
+
+.shelf-foot[hidden] {
+  display: none;
+}
+
+:is(.foot-actions, .foot-actions form) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.shelf-foot .ctrl-btn {
+  padding: 0.45rem 0.8rem;
+}
+
+.catalogue tbody tr[data-work]:not(.is-selected):hover {
   background: var(--paper-elev);
 }
 
@@ -1277,13 +1392,13 @@ body {
   font-size: 1.25rem;
 }
 
-.find-scope {
+:is(.find-scope, .shelf-layout) {
   display: flex;
   gap: 0.4rem;
   min-width: 0;
 }
 
-.find-scope button {
+:is(.find-scope, .shelf-layout) button {
   min-width: 0;
   padding: 0.4rem 0.75rem;
   overflow: hidden;
@@ -1297,7 +1412,7 @@ body {
   cursor: pointer;
 }
 
-.find-scope [aria-pressed="true"] {
+:is(.find-scope, .shelf-layout) [aria-pressed="true"] {
   border-color: var(--ink);
   background: var(--ink);
   color: var(--paper-elev);
@@ -3415,7 +3530,8 @@ b.rail-card-title {
   .find-bar {
     padding-block: calc(0.7rem + env(safe-area-inset-top)) 0.7rem;
   }
-  .find-scope button,
+  :is(.find-scope, .shelf-layout) button,
+  .shelf-foot :is(.ctrl-btn, .tt-input),
   .note-filters .plain-select {
     min-height: 44px;
   }
@@ -3674,8 +3790,15 @@ b.rail-card-title {
     padding: env(safe-area-inset-top) var(--side) 0;
   }
   .shelf-now a,
-  .shelf-filters {
+  .shelf-filters,
+  .shelf-foot {
     padding-inline: var(--side);
+  }
+  .is-details .shelf:has(.shelf-foot:not([hidden])) {
+    padding-bottom: var(--bar);
+  }
+  .shelf-foot {
+    bottom: var(--bar);
   }
   .catalogue {
     width: calc(100% - 2 * var(--side));
@@ -3694,7 +3817,7 @@ b.rail-card-title {
     margin-left: 0.8rem;
   }
   /* The details are in a sheet, so the row says how to open it. */
-  .catalogue tbody tr.is-selected {
+  .library:not(.is-details) .catalogue tbody tr.is-selected {
     background: none;
   }
   .catalogue .cat-read {
@@ -3826,6 +3949,13 @@ b.rail-card-title {
   .shelf-sorting {
     margin-left: 0;
   }
+  .shelf-layout {
+    display: none;
+  }
+  .shelf-filters .shelf-picking {
+    display: block;
+    margin: 0 0 0 auto;
+  }
   .catalogue thead {
     display: none;
   }
@@ -3871,5 +4001,42 @@ b.rail-card-title {
   .row-select span {
     right: 0;
     bottom: 0.9rem;
+  }
+  .foot-actions form {
+    flex: 1;
+  }
+  .foot-actions .tt-input {
+    flex: 1 1 8rem;
+  }
+  .is-details .catalogue td {
+    padding-block: 0;
+  }
+  .is-details .catalogue tbody tr[data-work] {
+    padding-left: 2.2rem;
+  }
+  .is-details .catalogue .row-tick input {
+    position: absolute;
+    top: 1rem;
+    left: 0.5rem;
+  }
+  /* One line for the work and one for its translation; without headings, nothing says what an
+     empty field is of. */
+  .is-details .catalogue :is(.det-author, .det-written, .det-translator, .det-published) {
+    display: inline;
+    margin: 0;
+    font-weight: 400;
+  }
+  .is-details .catalogue .det-translator::before {
+    content: "\a";
+    white-space: pre;
+  }
+  :is(.det-written, .det-published):not(:empty, :has(.gap))::before {
+    content: ", ";
+  }
+  .is-details .gap {
+    display: none;
+  }
+  .det-shelf {
+    color: var(--ink-muted);
   }
 }

@@ -104,7 +104,7 @@ function people(version: VersionInfo, role: Contributor["role"]): string {
 }
 
 /** A version's own name, or its translator's. */
-function givenName(version: VersionInfo): string {
+export function givenName(version: VersionInfo): string {
   return version.name || people(version, "translator");
 }
 
