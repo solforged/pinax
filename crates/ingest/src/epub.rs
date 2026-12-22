@@ -75,6 +75,12 @@ impl ImportReport {
             .sum()
     }
 
+    /// Forgets what could not be read, once the reader has agreed to do without it.
+    pub fn accept_losses(&mut self) {
+        self.left_out
+            .retain(|part| matches!(part.reason, LeftOutReason::SetAside { .. }));
+    }
+
     /// Whether enough text went missing that the book should not be stored as it is.
     pub fn is_incomplete(&self) -> bool {
         self.lost_letters() * 1000 > self.kept * MAX_LOST_PER_1000
@@ -147,6 +153,19 @@ pub fn ingest_epub_file(
     epub_path: &Path,
     opts: &EpubIngestOptions,
 ) -> Result<IngestResult, IngestError> {
+    let raw_bytes = fs::read(epub_path).map_err(|source| IngestError::Io {
+        path: epub_path.to_path_buf(),
+        source,
+    })?;
+    ingest_epub(&raw_bytes, opts, &BTreeSet::new())
+}
+
+/// Ingests an EPUB held in memory, without the sections `unwanted`, given by ID.
+pub fn ingest_epub(
+    raw_bytes: &[u8],
+    opts: &EpubIngestOptions,
+    unwanted: &BTreeSet<String>,
+) -> Result<IngestResult, IngestError> {
     if !is_valid_id(&opts.work_id) {
         return Err(IngestError::InvalidEpub(format!(
             "invalid work_id '{}'",
@@ -160,18 +179,22 @@ pub fn ingest_epub_file(
         )));
     }
 
-    let raw_bytes = fs::read(epub_path).map_err(|source| IngestError::Io {
-        path: epub_path.to_path_buf(),
-        source,
-    })?;
-    let source_sha256 = sha256_hex(&raw_bytes);
-    let cursor = std::io::Cursor::new(raw_bytes);
-    ingest_epub_reader(cursor, opts, source_sha256)
+    let source_sha256 = sha256_hex(raw_bytes);
+    read_epub(std::io::Cursor::new(raw_bytes), opts, unwanted, source_sha256)
 }
 
 pub fn ingest_epub_reader<R: Read + Seek>(
     reader: R,
     opts: &EpubIngestOptions,
+    source_sha256: String,
+) -> Result<IngestResult, IngestError> {
+    read_epub(reader, opts, &BTreeSet::new(), source_sha256)
+}
+
+fn read_epub<R: Read + Seek>(
+    reader: R,
+    opts: &EpubIngestOptions,
+    unwanted: &BTreeSet<String>,
     source_sha256: String,
 ) -> Result<IngestResult, IngestError> {
     let mut archive = ZipArchive::new(reader)?;
@@ -244,6 +267,12 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         let mut section_id = make_unique_id(&stem, &mut used_sections);
         if section_id.is_empty() {
             section_id = make_unique_id(&format!("sec-{}", outline.len() + 1), &mut used_sections);
+        }
+        if unwanted.contains(&section_id) {
+            leave_out(LeftOutReason::SetAside {
+                letters: source_letters,
+            });
+            continue;
         }
 
         let parsed = parse_xhtml_document(&xhtml, &section_id, opts.include_boilerplate);
@@ -1817,7 +1846,8 @@ fn file_stem_slug(zip_path: &str) -> String {
     sanitize_slug(stem)
 }
 
-fn sanitize_slug(input: &str) -> String {
+/// Makes the letters and digits of `input` into an ID, which is empty when it has none.
+pub fn sanitize_slug(input: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in input.chars() {

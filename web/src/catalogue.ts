@@ -385,7 +385,14 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     </section>`;
 }
 
+/** Selects a work, and shows every work again so that it is in the list. */
+export function selectWork(workId: string): void {
+  Object.assign(view, { query: "", progress: "any", language: "any", held: "any" });
+  view.selected = workId;
+}
+
 export interface CatalogueCallbacks {
+  onAddBook: () => void;
   /** Searches the book's whole text, so it waits until the reader asks. */
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
@@ -398,14 +405,15 @@ export function renderCatalogue(
   cb: CatalogueCallbacks,
 ): void {
   const works = library.docs;
+  const addButton = `<button type="button" class="ctrl-btn" data-add-book>Add a book</button>`;
   if (works.length === 0) {
     container.innerHTML = `
       <div class="shelf">
-        <header class="shelf-bar"><h1>Library</h1></header>
+        <header class="shelf-bar"><h1>Library</h1>${addButton}</header>
         ${renderUnread(library)}
-        <p class="shelf-note">No books yet. Add an EPUB from the command line:</p>
-        <pre class="shelf-note">pinax ingest book.epub --work-id my-book</pre>
+        <p class="shelf-note">No books yet.</p>
       </div>`;
+    container.querySelector("[data-add-book]")!.addEventListener("click", cb.onAddBook);
     return;
   }
 
@@ -415,6 +423,7 @@ export function renderCatalogue(
         <h1>Library</h1>
         <span class="shelf-count" role="status"></span>
         <input type="search" class="tt-input" placeholder="Title, author or translator" aria-label="Find a work" value="${escapeHtml(view.query)}" />
+        ${addButton}
       </header>
       ${renderUnread(library)}
       <div class="shelf-now-slot"></div>
@@ -488,6 +497,7 @@ export function renderCatalogue(
     });
   };
 
+  find("[data-add-book]").addEventListener("click", cb.onAddBook);
   find<HTMLInputElement>(".shelf-bar input").addEventListener("input", (ev) => {
     view.query = (ev.target as HTMLInputElement).value;
     drawList();

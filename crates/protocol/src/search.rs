@@ -5,6 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use unicode_normalization::char::decompose_canonical;
 
+/// A text as a search compares it, in lowercase and plain letters.
+pub fn fold_text(text: &str) -> String {
+    let mut folded = String::with_capacity(text.len());
+    fold(text, &mut folded, |_, _| {});
+    folded
+}
+
 /// Writes to `out` what a search compares: `text` without case, accents, breathings or line
 /// breaks, and with plain signs for the ones a keyboard lacks. After each character, tells
 /// `on_char` where it starts in `text` and how long `out` is by then.
@@ -61,8 +68,7 @@ pub(crate) struct Needle(String);
 impl Needle {
     /// Reads what was typed, which may hold nothing to look for.
     pub fn new(typed: &str) -> Option<Self> {
-        let mut folded = String::with_capacity(typed.len());
-        fold(typed, &mut folded, |_, _| {});
+        let folded = fold_text(typed);
         let words = folded.trim();
         (!words.is_empty()).then(|| Self(words.to_owned()))
     }

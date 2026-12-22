@@ -1,10 +1,11 @@
+import { openAddBook } from "./add-book";
 import { api } from "./api";
-import { describeReadTo, renderCatalogue, renderRuler } from "./catalogue";
+import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./catalogue";
 import { renderCodex } from "./codex";
 import { renderFind } from "./find";
 import type { PassageLink } from "./links";
 import { escapeHtml } from "./markdown";
-import { renderLinks } from "./names";
+import { renderLinks, titleOf } from "./names";
 import { parseTags, renderNotes } from "./notes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, renderDocument, type TextSelection } from "./reader";
@@ -19,6 +20,7 @@ import {
   versionsOnScreen,
 } from "./versions";
 import type {
+  AddedBook,
   DocView,
   HorizonParam,
   LibraryOverview,
@@ -915,6 +917,7 @@ function showLibrary(library: LibraryOverview): void {
   state.library = library;
   showPage("library", LIBRARY_HASH, () => {
     renderCatalogue(libraryEl, library, {
+      onAddBook: () => openAddBook(library, (added) => void showAdded(added)),
       onFindNames: (workId, results) => void findNames(workId, results),
       onSelect: () => {
         if (!narrow.matches) return;
@@ -923,6 +926,18 @@ function showLibrary(library: LibraryOverview): void {
       },
     });
   });
+}
+
+/** Points out a book that was just added, if the reader is still in the library. */
+async function showAdded(added: AddedBook): Promise<void> {
+  if (state.doc?.manifest.work_id === added.work_id) state.docIsStale = true;
+  if (root.dataset.view !== "library") return;
+  selectWork(added.work_id);
+  const library = await api.getLibrary();
+  showLibrary(library);
+  libraryEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+  const apart = added.apart_because ? `. It opens on its own, because ${added.apart_because}` : "";
+  showNotice(`Added ${titleOf(library, added.work_id)}${apart}`);
 }
 
 /** Shows the codex, with the entry the URL names. */

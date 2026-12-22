@@ -1,4 +1,7 @@
 import type {
+  AddedBook,
+  BookCheck,
+  BookToAdd,
   DocView,
   EntryList,
   EntryView,
@@ -195,6 +198,16 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+  },
+
+  /** Reads an EPUB without adding it. */
+  checkBook(file: File): Promise<BookCheck> {
+    return fetchJson("/api/v1/books/check", { method: "POST", body: file });
+  },
+
+  addBook(file: File, book: BookToAdd): Promise<AddedBook> {
+    const params = new URLSearchParams({ book: JSON.stringify(book) });
+    return fetchJson(`/api/v1/books?${params.toString()}`, { method: "POST", body: file });
   },
 
   getNotes(): Promise<NoteView[]> {
