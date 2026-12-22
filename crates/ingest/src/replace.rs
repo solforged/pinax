@@ -133,6 +133,10 @@ fn name_sections(
 /// Finds, for each block of `new`, the old block it has the text of. One that was split since is
 /// found by each of its parts.
 fn match_blocks(old: &[Block], new: &[Block]) -> Vec<Option<usize>> {
+    // In the same text, a line that comes twice is no puzzle.
+    if old.iter().map(|block| &block.text).eq(new.iter().map(|block| &block.text)) {
+        return (0..new.len()).map(Some).collect();
+    }
     let old_words: Vec<Vec<u64>> = old.iter().map(words).collect();
     let new_words: Vec<Vec<u64>> = new.iter().map(words).collect();
     let mut blocks_with: HashMap<u64, Vec<usize>> = HashMap::new();
@@ -330,6 +334,14 @@ mod tests {
 
         // Changing back gives the first ids again.
         assert_eq!(ids(&renamed(&new, old.clone())), ids(&old));
+    }
+
+    #[test]
+    fn the_same_text_keeps_every_id_even_of_a_refrain() {
+        let refrain = "And so say all of us, and so say all of us.";
+        let old = doc(&[("one", "one.p1", refrain), ("one", "one.p2", refrain), ("two", "two.p1", refrain)]);
+        let new = doc(&[("i", "i.p1", refrain), ("i", "i.p2", refrain), ("ii", "ii.p1", refrain)]);
+        assert_eq!(ids(&renamed(&old, new)), ids(&old));
     }
 
     #[test]

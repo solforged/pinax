@@ -137,15 +137,14 @@ pub fn check_book(
     let mut lost = Vec::new();
     for part in &report.left_out {
         let letters = match part.reason {
-            // Page numbers and the like, in a file that is otherwise kept, are not worth a word.
             LeftOutReason::SetAside { .. } => {
                 let path = Path::new(&part.file);
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                if !words.contains_key(sanitize_slug(&name).as_str()) {
-                    set_aside.push(name.into_owned());
-                }
+                set_aside.push(name.into_owned());
                 continue;
             }
+            // Page numbers and the like are not worth a word.
+            LeftOutReason::Trimmed { .. } => continue,
             LeftOutReason::Lost { letters } => Some(letters),
             LeftOutReason::Unreadable { .. } => None,
         };
@@ -526,7 +525,7 @@ pub mod tests {
         let check = check_book(&library, &file, None).ok().unwrap();
         assert_eq!((check.title.as_str(), check.translators.len()), ("The Voyage: A Tale", 1));
         let sections: Vec<_> = check.sections.iter().map(|s| (s.id.as_str(), s.words)).collect();
-        assert_eq!(sections, [("ch1", 4), ("ch2", 4)]);
+        assert_eq!(sections, [("chapter-1", 4), ("chapter-2", 4)]);
         assert!(check.already_in.is_empty() && !check.is_incomplete);
         assert!(!temp.exists(), "checking writes nothing");
 
@@ -549,7 +548,7 @@ pub mod tests {
         // A second version is lined up, and leaves out what the reader does not want.
         let other = epub("Voyage", "Bo Jones", &chapters);
         let voyage = serde_json::json!({ "kind": "existing", "work_id": "voyage" });
-        let without = serde_json::json!({ "translators": ["Bo Jones"], "leave_out": ["ch2"] });
+        let without = serde_json::json!({ "translators": ["Bo Jones"], "leave_out": ["chapter-2"] });
         let added = add(&mut library, &other, request(voyage.clone(), without));
         assert_eq!(added, Ok(("voyage".into(), "jones".into(), None)));
         let version = library.works.get("voyage").unwrap().version(Some("jones")).unwrap();

@@ -111,6 +111,18 @@ An **address** names a passage of the work whatever the version: *Iliad* `6.466`
 
 A work without `levels` has no traditional numbering. Its addresses are the block ids of the base version, in block order, and the base version needs no `places.jsonl`.
 
+So that such an address can be read, and written by hand, an ingestor names sections after their headings and not after their files, and starts each block id with its section's: `chapter-3.p012`.
+
+| Heading | Section id |
+| --- | --- |
+| "Chapter III. The Theme", "Kapitel 3", or just "III" | `chapter-3` |
+| The same in Part One, where each part counts its chapters from one | `chapter-1-3` |
+| "II" in a section with a name of its own, "Epilogue", where other chapters have that number too | `epilogue-2` |
+| "Part Two: The Russian Road" | `part-2` |
+| "Translator’s Preface" | `translators-preface` |
+
+A heading that is not in the Latin alphabet and has no number leaves the name of the file. A second section that would have the same id gets `-2`. Once given, an id stays with its text (§3.7).
+
 A **place** is a point in a version's text where an address begins. Each line of `places.jsonl` is one of:
 
 - `{ "block": "<block_id>", "at": [[0, "1.1"], [38, "1.2"]] }`: byte offsets in the block, increasing, each with the address that begins there. Rows follow block order.
@@ -158,7 +170,7 @@ Such an event may also carry `differs`: what the item says of the details that t
 
 ### 3.7 Adding, replacing and removing a version
 
-Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. The first version ingested becomes the `base`.
+Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, keeping the ids of its sections and blocks, but must refuse to overwrite it with a different `source_sha256`. The first version ingested becomes the `base`.
 
 Replacing the text of a version is an explicit act. The version keeps its `edition_id`, and the text it had moves to `removed/<removal_id>/`, as if it had been removed. Wherever the new text has the words of an old block or section, it takes that one's id, and any other block or section gets an id the old text never used. A section that takes an id keeps its `authors` too, unless the new text comes with its own. So reading marks, spoiler gates and the places of other versions still hold, and stored anchors are re-fitted by their quotes when the library is next loaded (§4). The codex itself is not rewritten, which lets the old text be put back exactly. Places are worked out anew by comparing the new text with another version, or with the text it replaces. Where the work is unnumbered and the replaced version is its `base`, the others are lined up with it again.
 
