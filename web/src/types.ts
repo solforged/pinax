@@ -273,6 +273,70 @@ export interface SearchResults {
   later_blocks: number;
 }
 
+/** A codex entry as lists show it. */
+export interface EntrySummary {
+  node_id: string;
+  kind: NodeKind;
+  label: string;
+  aliases: string[];
+  summary: string;
+  works: string[];
+}
+
+export interface EntryList {
+  entries: EntrySummary[];
+  /** Entries the reader has not met yet, counted but never named. */
+  not_met: number;
+}
+
+/** A paragraph that mentions an entry, and what it calls it. */
+export interface Mention extends SearchHitBlock {
+  edition_id: string;
+  name: string;
+}
+
+export type EdgeKind =
+  | "mentions"
+  | "cites"
+  | "influences"
+  | "contrasts_with"
+  | "contemporary_with"
+  | "part_of"
+  | "member_of";
+
+export interface Connection {
+  label: string;
+  node_id: string;
+  kind: EdgeKind;
+  /** Whether the tie runs from this entry to the other one. */
+  is_outward: boolean;
+}
+
+/** Everything the library has on an entry; one not met yet has only its card. */
+export interface EntryView {
+  card: ResolvedCard;
+  works: { work_id: string; mentions: Mention[]; later: number }[];
+  connections: Connection[];
+  names_to_check: NameMatch[];
+}
+
+/** Passages found in one work, quoted from one of its versions. */
+export interface FoundInWork {
+  work_id: string;
+  edition_id: string;
+  blocks: SearchHitBlock[];
+  /** Passages the reader may see, whether or not they are all in `blocks`. */
+  seen: number;
+  later: number;
+  also_in: string[];
+}
+
+export interface FindResults {
+  query: string;
+  entries: EntrySummary[];
+  works: FoundInWork[];
+}
+
 export interface TimeSpan {
   start: string;
   end?: string | null;
@@ -343,5 +407,7 @@ export interface RailView {
 
 export type HorizonParam =
   | { mode: "unrestricted" }
+  /** No book is open, so the mark in each one decides. */
+  | { mode: "marks" }
   | { mode: "reading"; ord: number }
   | { mode: "historical_era"; era: string };

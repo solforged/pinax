@@ -1,5 +1,8 @@
 import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderRuler } from "./catalogue";
+import { renderCodex } from "./codex";
+import { renderFind } from "./find";
+import type { PassageLink } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderLinks } from "./names";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
@@ -78,16 +81,30 @@ const narrow = window.matchMedia("(max-width: 1050px)");
 /** As wide as `.menu`, to keep it on screen. */
 const MENU_PX = 304;
 
-/** Where the reader was in each chapter left this session, by its URL hash, and in the library. */
+/** Where the reader was in each chapter and page left this session, by its URL hash. */
 const places = new Map<string, number>();
 const LIBRARY_HASH = "#library";
+
+/** Holds the hash of the last chapter opened, for the menu to go back to. */
+const LAST_READ_KEY = "pinax.last-read";
+
+type Page = "library" | "codex" | "find";
+
+/** The hash of the page on screen when it is not the reader. */
+let pageHash = LIBRARY_HASH;
 
 const root = document.querySelector<HTMLElement>("#app")!;
 root.dataset.view = "library";
 root.innerHTML = `
+  <nav class="main-menu" id="main-menu" aria-label="Main">
+    <a href="#library" data-page="library">Library</a>
+    <a data-page="read">Read</a>
+    <a href="#codex" data-page="codex">Codex</a>
+    <a href="#find" data-page="find">Find</a>
+  </nav>
   <header class="topbar">
     <div class="bar-start">
-      <a id="library-link" href="#library"><span class="narrow-only">‹ </span>Library</a>
+      <a id="library-link" class="narrow-only" href="#library">‹ Library</a>
       <b id="bar-title"></b>
     </div>
     <nav class="bar-chapter" id="bar-chapter" aria-label="Chapter">
@@ -98,10 +115,12 @@ root.innerHTML = `
     <div class="bar-end">
       <button type="button" class="ctrl-btn many-only" data-opens="margin" aria-controls="margin" aria-expanded="false">Margin</button>
       <button type="button" class="bar-progress" data-opens="marks" aria-controls="toc-col" aria-expanded="false" title="Change how far you’ve read"><span id="bar-status"></span><span id="bar-status-ruler"></span></button>
-      <button type="button" class="narrow-only" id="find-btn">Find</button>
+      <a class="narrow-only" id="find-link" href="#find">Find</a>
     </div>
   </header>
   <main class="library" id="library"></main>
+  <main class="codex" id="codex"></main>
+  <main class="find" id="find"></main>
   <main class="desk" id="desk">
     <aside class="toc-col" id="toc-col" aria-label="Contents" tabindex="-1"></aside>
     <article class="reader-col" id="reader-col"></article>
@@ -125,6 +144,9 @@ root.innerHTML = `
 const deskEl = document.querySelector<HTMLElement>("#desk")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
+const codexEl = document.querySelector<HTMLElement>("#codex")!;
+const findEl = document.querySelector<HTMLElement>("#find")!;
+const mainMenu = document.querySelector<HTMLElement>("#main-menu")!;
 const barTitle = document.querySelector<HTMLElement>("#bar-title")!;
 const barChapter = document.querySelector<HTMLElement>("#bar-chapter")!;
 const barChapterTitle = document.querySelector<HTMLElement>("#bar-chapter-title")!;
@@ -135,7 +157,6 @@ const barStatus = document.querySelector<HTMLElement>("#bar-status")!;
 const barStatusRuler = document.querySelector<HTMLElement>("#bar-status-ruler")!;
 const versionMenu = document.querySelector<HTMLElement>("#version-menu")!;
 const noticeEl = document.querySelector<HTMLElement>("#notice")!;
-const findBtn = document.querySelector<HTMLButtonElement>("#find-btn")!;
 const backdrop = document.querySelector<HTMLElement>("#backdrop")!;
 const barRuler = document.querySelector<HTMLElement>("#bar-ruler")!;
 const barMark = document.querySelector<HTMLButtonElement>("#bar-mark")!;
@@ -147,15 +168,21 @@ const selectionBar = document.querySelector<HTMLElement>("#selection-bar")!;
 const tooltipLayer = document.querySelector<HTMLElement>("#tooltip-layer")!;
 
 const tooltips = new TooltipStack(tooltipLayer, {
-  getContext: () => ({
-    docId: state.doc?.manifest.work_id ?? null,
-    docTitle: state.doc?.work.title ?? "",
-    horizon: state.horizon,
-  }),
+  getContext: () =>
+    root.dataset.view === "read" && state.doc
+      ? {
+          docId: state.doc.manifest.work_id,
+          docTitle: state.doc.work.title,
+          horizon: state.horizon,
+        }
+      : { docId: null, docTitle: "", horizon: { mode: "marks" } },
   onJumpToPassage: (workId, locator) => {
     void jumpToPassage(workId, locator);
   },
-  onLibraryMutated: refreshCurrentDoc,
+  onLibraryMutated: async () => {
+    if (root.dataset.view === "read") await refreshCurrentDoc();
+    else state.docIsStale = true;
+  },
 });
 
 let noticeTimer: number | undefined;
@@ -685,8 +712,38 @@ function drawColumns(doc: DocView): void {
 }
 
 function rememberPlace(): void {
-  if (root.dataset.view === "library") places.set(LIBRARY_HASH, window.scrollY);
+  if (root.dataset.view !== "read") places.set(pageHash, window.scrollY);
   else if (state.doc) places.set(hashOf(state.doc), window.scrollY);
+}
+
+/** Shows in the menu which page this is, and links Read to the last chapter opened. */
+function drawMenu(): void {
+  for (const link of mainMenu.querySelectorAll<HTMLAnchorElement>("a")) {
+    if (link.dataset.page === root.dataset.view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const lastRead = localStorage.getItem(LAST_READ_KEY);
+  if (lastRead) mainMenu.querySelector('[data-page="read"]')!.setAttribute("href", lastRead);
+}
+
+function showReader(hash: string): void {
+  root.dataset.view = "read";
+  localStorage.setItem(LAST_READ_KEY, hash);
+  drawMenu();
+}
+
+/** Puts a page other than the reader on screen, where the reader last was in it. */
+function showPage(page: Page, hash: string, draw: () => void): void {
+  rememberPlace();
+  showSheet(null);
+  tooltips.clearAll();
+  hideNotice();
+  selectionBar.hidden = true;
+  root.dataset.view = page;
+  pageHash = hash;
+  draw();
+  drawMenu();
+  window.scrollTo({ top: places.get(hash) ?? 0 });
 }
 
 interface OpenOptions {
@@ -738,9 +795,9 @@ async function openWork(
   state.doc = doc;
   state.docIsStale = false;
   state.endFinishesChapter = endFinishesChapter;
-  root.dataset.view = "read";
 
   const hash = hashOf(doc);
+  showReader(hash);
   const asked = parseHash(location.hash);
   if (asked?.workId === workId && !asked.section) {
     // The catalogue links to a book; which chapter that means is only known now.
@@ -799,6 +856,15 @@ async function refreshCurrentDoc(): Promise<void> {
   });
 }
 
+/** Opens a passage in the version it was found in, beside what the reader has beside that. */
+function openPassage({ workId, editionId, sectionId, blockId }: PassageLink): void {
+  const versions = versionsFor(workId);
+  void openWork(workId, sectionId, {
+    focus: blockId,
+    versions: versions[0] === editionId ? versions : [editionId],
+  });
+}
+
 async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
   let links;
   try {
@@ -808,6 +874,10 @@ async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
     return;
   }
   if (state.doc?.manifest.work_id === match.doc_id) state.docIsStale = true;
+  if (root.dataset.view === "codex") {
+    await route();
+    codexEl.querySelector<HTMLElement>(".entry")?.focus({ preventScroll: true });
+  }
   const results = libraryEl.querySelector<HTMLElement>(".name-results");
   if (state.library && results?.dataset.work === match.doc_id) {
     renderLinks(results, state.library, links, answerNameFromList);
@@ -839,29 +909,70 @@ async function findNames(workId: string, results: HTMLElement): Promise<void> {
 }
 
 function showLibrary(library: LibraryOverview): void {
-  rememberPlace();
-  showSheet(null);
-  tooltips.clearAll();
-  hideNotice();
-  selectionBar.hidden = true;
   state.library = library;
-  renderCatalogue(libraryEl, library, {
-    onFindNames: (workId, results) => void findNames(workId, results),
-    onSelect: () => {
-      if (!narrow.matches) return;
-      showSheet("work");
-      document.getElementById("work-panel")!.focus({ preventScroll: true });
-    },
+  showPage("library", LIBRARY_HASH, () => {
+    renderCatalogue(libraryEl, library, {
+      onFindNames: (workId, results) => void findNames(workId, results),
+      onSelect: () => {
+        if (!narrow.matches) return;
+        showSheet("work");
+        document.getElementById("work-panel")!.focus({ preventScroll: true });
+      },
+    });
   });
-  root.dataset.view = "library";
-  window.scrollTo({ top: places.get(LIBRARY_HASH) ?? 0 });
 }
 
-/** Shows the work, versions, and section the URL names, or else the library. */
+/** Shows the codex, with the entry the URL names. */
+async function showCodex(library: LibraryOverview, nodeId: string | null): Promise<void> {
+  const asked = location.hash;
+  const [list, entry] = await Promise.all([
+    api.getEntries(),
+    nodeId ? api.getEntry(nodeId).catch(() => null) : null,
+  ]);
+  if (location.hash !== asked) return;
+  showPage("codex", asked, () => {
+    renderCodex(codexEl, library, list, nodeId ? { nodeId, entry } : null, {
+      tooltips,
+      onOpenPassage: openPassage,
+      onAnswerName: answerNameFromList,
+    });
+  });
+}
+
+async function showFind(library: LibraryOverview, query: string | null): Promise<void> {
+  let found: Promise<void> | undefined;
+  showPage("find", location.hash, () => {
+    found = renderFind(findEl, library, query, state.doc?.manifest.work_id ?? null, {
+      onOpenPassage: openPassage,
+      onQuery: (asked) => {
+        if (root.dataset.view !== "find") return; // The reader has left while it was typed.
+        pageHash = asked ? `#find/${encodeURIComponent(asked)}` : "#find";
+        history.replaceState(null, "", pageHash);
+      },
+    });
+  });
+  // Coming back to a list of results, the keyboard would cover it.
+  if (!query) findEl.querySelector("input")!.select();
+  await found;
+  if (root.dataset.view === "find") window.scrollTo({ top: places.get(pageHash) ?? 0 });
+}
+
+/** Shows the page, or the work, versions, and section, that the URL names, or else the library. */
 async function route(): Promise<void> {
   const asked = location.hash;
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
+
+  const [, page, detail] = /^#(codex|find)(?:\/(.+))?$/.exec(asked) ?? [];
+  const named = detail === undefined ? null : decodeURIComponent(detail);
+  if (page === "codex") {
+    await showCodex(library, named);
+    return;
+  }
+  if (page === "find") {
+    await showFind(library, named);
+    return;
+  }
 
   const place = parseHash(asked);
   if (!place || !library.docs.some((doc) => doc.work_id === place.workId)) {
@@ -885,7 +996,7 @@ async function route(): Promise<void> {
       await refreshCurrentDoc();
       return;
     }
-    root.dataset.view = "read";
+    showReader(hashOf(open));
     window.scrollTo({ top: places.get(hashOf(open)) ?? 0 });
     if (sameVersions(open)) history.replaceState(null, "", hashOf(open));
     else await showVersions(versions);
@@ -900,6 +1011,7 @@ async function route(): Promise<void> {
 function showLocation(): void {
   route().catch((err: unknown) => {
     root.dataset.view = "library";
+    drawMenu();
     libraryEl.innerHTML = `<div class="shelf"><header class="shelf-bar"><h1>Library</h1></header><p class="shelf-note">Could not open the library: ${escapeHtml(String(err))}</p></div>`;
   });
 }
@@ -920,13 +1032,7 @@ for (const btn of openers) {
       return;
     }
     showSheet(isOpen ? null : "margin");
-    if (isOpen) return;
-    document.getElementById("margin")!.focus({ preventScroll: true });
-    if (narrow.matches && state.railTab === "search") {
-      // Search has its own button, so this one goes back to what is beside the text.
-      state.railTab = "context";
-      drawRail();
-    }
+    if (!isOpen) document.getElementById("margin")!.focus({ preventScroll: true });
   });
 }
 
@@ -946,12 +1052,6 @@ narrow.addEventListener("change", () => {
   showSheet(null);
 });
 window.addEventListener("scroll", hideVersionMenu, { passive: true });
-
-findBtn.addEventListener("click", () => {
-  showSheet("margin");
-  state.railTab = "search";
-  drawRail();
-});
 
 backdrop.addEventListener("click", () => showSheet(null));
 

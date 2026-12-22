@@ -23,6 +23,11 @@ const oldLanguages: Record<string, string> = {
   grc: "Ancient Greek",
 };
 
+/** Lowercase without accents, so that a plain keyboard finds any name. */
+export function fold(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 /** The language itself, without the region or script a tag may add. */
 function baseLanguage(tag: string): string {
   return tag.split("-")[0]!.toLowerCase();

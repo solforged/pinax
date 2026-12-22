@@ -1,5 +1,6 @@
 import { api } from "./api";
-import { escapeHtml, renderProtocolMarkdown } from "./markdown";
+import { hrefOfEntry } from "./links";
+import { escapeHtml, plainText, renderProtocolMarkdown } from "./markdown";
 import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard } from "./types";
 
 interface TooltipEntry {
@@ -237,13 +238,14 @@ export class TooltipStack {
       <div class="tt-footer">
         <span class="tt-id">${escapeHtml(card.node_id)}</span>
         <div class="tt-actions">
+          ${!card.spoiler_gated ? `<a class="tt-action" href="${hrefOfEntry(card.node_id)}">All mentions</a>` : ""}
           ${canPromote ? `<button type="button" class="tt-action tt-promote">Promote to ~/wiki</button>` : ""}
           ${!card.spoiler_gated ? `<button type="button" class="tt-action tt-capture-toggle">+ Mneme card</button>` : ""}
         </div>
       </div>
       <form class="tt-capture-form" hidden>
         <input class="tt-input" name="prompt" placeholder="Prompt (question or contrast)..." required value="What is the significance of ${escapeHtml(card.label)} in this context?" />
-        <textarea class="tt-input" name="answer" rows="2" placeholder="Concise answer..." required>${escapeHtml(card.summary.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1"))}</textarea>
+        <textarea class="tt-input" name="answer" rows="2" placeholder="Concise answer..." required>${escapeHtml(plainText(card.summary))}</textarea>
         <div class="tt-form-row">
           <select class="tt-select" name="kind">
             <option value="concept">concept</option>

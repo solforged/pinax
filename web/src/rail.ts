@@ -34,6 +34,38 @@ export interface RailRenderState {
   searchResults: SearchResults | null;
 }
 
+/** Makes the links in rendered text open cards; `onEntry` takes a click on an entry instead. */
+export function wireProtocolLinks(
+  container: HTMLElement,
+  tooltips: TooltipStack,
+  onEntry?: (nodeId: string) => void,
+): void {
+  container.querySelectorAll<HTMLElement>(".proto-link[data-scheme]").forEach((btn) => {
+    const scheme = btn.dataset.scheme;
+    if (scheme === "node" && btn.dataset.nodeId) {
+      const nodeId = btn.dataset.nodeId;
+      btn.addEventListener("mouseenter", () => tooltips.scheduleOpenNode(nodeId, btn, 0));
+      btn.addEventListener("mouseleave", () => tooltips.scheduleClose());
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (onEntry) onEntry(nodeId);
+        else void tooltips.openNode(nodeId, btn, 0, true);
+      });
+    } else if (scheme === "passage" && btn.dataset.workId && btn.dataset.locator) {
+      const workId = btn.dataset.workId;
+      const locator = btn.dataset.locator;
+      btn.addEventListener("mouseenter", () =>
+        tooltips.scheduleOpenPassage(workId, locator, btn, 0),
+      );
+      btn.addEventListener("mouseleave", () => tooltips.scheduleClose());
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void tooltips.openPassage(workId, locator, btn, 0, true);
+      });
+    }
+  });
+}
+
 export function renderRailPanel(
   container: HTMLElement,
   state: RailRenderState,
@@ -93,29 +125,7 @@ export function renderRailPanel(
     });
   });
 
-  container.querySelectorAll<HTMLElement>(".proto-link[data-scheme]").forEach((btn) => {
-    const scheme = btn.dataset.scheme;
-    if (scheme === "node" && btn.dataset.nodeId) {
-      const nodeId = btn.dataset.nodeId;
-      btn.addEventListener("mouseenter", () => cb.tooltips.scheduleOpenNode(nodeId, btn, 0));
-      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cb.tooltips.openNode(nodeId, btn, 0, true);
-      });
-    } else if (scheme === "passage" && btn.dataset.workId && btn.dataset.locator) {
-      const workId = btn.dataset.workId;
-      const locator = btn.dataset.locator;
-      btn.addEventListener("mouseenter", () =>
-        cb.tooltips.scheduleOpenPassage(workId, locator, btn, 0),
-      );
-      btn.addEventListener("mouseleave", () => cb.tooltips.scheduleClose());
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        void cb.tooltips.openPassage(workId, locator, btn, 0, true);
-      });
-    }
-  });
+  wireProtocolLinks(container, cb.tooltips);
 
   container.querySelectorAll<HTMLElement>(".rail-jump").forEach((btn) => {
     btn.addEventListener("click", () => {

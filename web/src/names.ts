@@ -1,8 +1,14 @@
 import { escapeHtml } from "./markdown";
 import type { LibraryOverview, NameAnswer, NameMatch, WorkLinks } from "./types";
 
-function titleOf(library: LibraryOverview, workId: string): string {
+export function titleOf(library: LibraryOverview, workId: string): string {
   return library.docs.find((work) => work.work_id === workId)?.title ?? workId;
+}
+
+/** How a book spells a name, and how often. */
+export function describeSpellings(match: NameMatch): string {
+  const spellings = match.spellings.map((spelling) => `“${escapeHtml(spelling)}”`).join(", ");
+  return `${spellings}, ${match.mentions} ${match.mentions === 1 ? "time" : "times"}`;
 }
 
 /** What this book has in common with each other one, by name where the reader has met it. */
@@ -17,12 +23,10 @@ function renderShared(library: LibraryOverview, links: WorkLinks): string {
 
 function renderNameMatch(library: LibraryOverview, match: NameMatch, index: number): string {
   const known = match.known_from.map((id) => `<cite>${escapeHtml(titleOf(library, id))}</cite>`);
-  const spellings = match.spellings.map((spelling) => `“${escapeHtml(spelling)}”`).join(", ");
-  const times = `${match.mentions} ${match.mentions === 1 ? "time" : "times"}`;
   return `
     <li>
       <h4 id="name-${index}">${escapeHtml(match.label)}</h4>
-      <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${spellings}, ${times}.</p>
+      <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${describeSpellings(match)}.</p>
       ${match.quote ? `<blockquote>${escapeHtml(match.quote)}</blockquote>` : ""}
       <div class="name-answers" role="group" aria-labelledby="name-${index}">
         <button type="button" class="ctrl-btn" data-name="${index}" data-answer="same">Same</button>
