@@ -150,8 +150,13 @@ pub struct EntryView {
     pub names_to_check: Vec<NameMatch>,
 }
 
-/// Describes an entry. Looks for its name in the text of every book not tied to it.
-pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryView> {
+/// Describes an entry. Looks for its name in the text of every book not tied to it, and may quote
+/// those in `whole` to their end, however far the reader has got.
+pub fn describe_entry(
+    library: &LibraryState,
+    node_id: &NodeId,
+    whole: &[&str],
+) -> Option<EntryView> {
     let card = resolve_node_at_marks(library, node_id)?;
     if card.spoiler_gated {
         return Some(EntryView {
@@ -177,7 +182,7 @@ pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryV
         perspectives_ahead: found.ahead,
         works: find_mentions(library, node_id),
         connections: find_connections(library, node_id),
-        names_to_check: works_to_check(library, node_id),
+        names_to_check: works_to_check(library, node_id, whole),
     })
 }
 

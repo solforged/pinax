@@ -150,7 +150,7 @@ test("a draft is approved, put into the reader's words, and taken back", async (
   await using pinax = await Pinax.open("#library");
   await pinax.click("[data-page=review]");
   // People come first, and beside each text is what it rests on.
-  await pinax.see(".review .shelf-count", "2 drafts");
+  await pinax.see(".review-lists", "Draft entries 2");
   await pinax.see(".review-place", "1 of 2");
   await pinax.see(".review-entry", "Georg Wilhelm Friedrich Hegel");
   await pinax.see(".review-sources mark", "Hegel");
@@ -159,10 +159,10 @@ test("a draft is approved, put into the reader's words, and taken back", async (
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
   });
   await pinax.see(".review-entry", "Revolutionary praxis");
-  await pinax.see(".draft-lists", "Hegel", true);
+  await pinax.see(".review-lists", "Hegel", true);
   await pinax.click(".notice button");
   await pinax.see(".review-entry", "Georg Wilhelm Friedrich Hegel");
-  await pinax.see(".draft-lists", "Hegel");
+  await pinax.see(".review-lists", "Hegel");
 
   // A letter typed into the text is not a shortcut.
   await pinax.click("[data-review=edit]");
@@ -178,7 +178,51 @@ test("a draft is approved, put into the reader's words, and taken back", async (
   await pinax.see(".review-text", "The codex had: German idealist philosopher");
   await pinax.click("[data-put-back]");
   await pinax.see(".review-text .entry-text", "German idealist philosopher");
-  await pinax.see(".review .shelf-count", "2 drafts");
+  await pinax.see(".review-lists", "Draft entries 2");
+});
+
+test("a name that another book uses is asked about once, and links both", async () => {
+  await using pinax = await Pinax.open("#review", {
+    // The codex is then for the other book alone, so nothing says whom the Theses mean.
+    prepare: async (library) => {
+      const path = join(library, "overlays/kolakowski-v1-codex/overlay.json");
+      const manifest = await Bun.file(path).json();
+      manifest.target_works = manifest.target_works.filter((work: string) => work !== THESES);
+      await Bun.write(path, JSON.stringify(manifest));
+    },
+  });
+  const press = (key: string): Promise<void> =>
+    pinax.ask((pressed) => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: pressed, bubbles: true }));
+    }, key);
+  await pinax.click('.review-lists a[href="#review/same/wd%3AQ76422"]');
+  await pinax.see(".review .entry-page .page-bar", "Is this the same person?");
+  await pinax.see(".review-entry .entry-name", "Ludwig Feuerbach");
+  await pinax.see(".review-sources", "In Theses on Feuerbach");
+  await pinax.see(".review-sources mark", "Feuerbach");
+
+  await press("d");
+  await pinax.see(".notice", "Kept Ludwig Feuerbach separate");
+  await pinax.see(".review-lists", "Ludwig Feuerbach", true);
+  await pinax.click(".notice button");
+  await pinax.see(".review-entry .entry-name", "Ludwig Feuerbach");
+  await pinax.see(".review-lists", "Ludwig Feuerbach");
+
+  // A new name shows there too.
+  await pinax.go("#review/wd%3AQ76422");
+  await pinax.click("[data-review=edit]");
+  await pinax.fill(".review-names [name=label]", "Feuerbach the Elder");
+  await pinax.click("[data-review=save]");
+  await pinax.see(".review-lists", "Feuerbach the Elder");
+  await pinax.click('.review-lists a[href="#review/same/wd%3AQ76422"]');
+  await pinax.see(".review .entry-page .page-bar", "Is this the same person?");
+
+  await press("s");
+  await pinax.see(".notice", "Linked Feuerbach the Elder");
+  await pinax.go("#codex/wd:Q76422");
+  await pinax.see(".entry .passages", "Feuerbach");
+  expect(await pinax.text(".entry .found-work h3")).toContain("Theses on Feuerbach");
+  expect(await pinax.text(".entry .name-answers")).toBe("");
 });
 
 test("an entry is renamed, removed and put back", async () => {

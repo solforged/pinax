@@ -62,7 +62,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 fn entry(library: &LibraryState, id: &str) -> EntryView {
-    describe_entry(library, &id.parse::<NodeId>().unwrap()).unwrap()
+    describe_entry(library, &id.parse::<NodeId>().unwrap(), &[]).unwrap()
 }
 
 /// What is said of each problem, after its file and line.

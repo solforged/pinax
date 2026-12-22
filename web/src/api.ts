@@ -111,8 +111,10 @@ export const api = {
     return fetchJson("/api/v1/entries");
   },
 
-  getEntry(nodeId: string): Promise<EntryView> {
-    return fetchJson(`/api/v1/entries/${encodeURIComponent(nodeId)}`);
+  /** Books in `whole` that use its name in question are quoted to their end. */
+  getEntry(nodeId: string, whole: string[] = []): Promise<EntryView> {
+    const params = new URLSearchParams(whole.length > 0 ? { whole: whole.join(",") } : {});
+    return fetchJson(`/api/v1/entries/${encodeURIComponent(nodeId)}?${params.toString()}`);
   },
 
   /** What an entry says as far as the reader has read, and what each text rests on. Passages of the
@@ -223,10 +225,10 @@ export const api = {
   },
 
   answerName(payload: {
-    doc_id: string;
+    doc_ids: string[];
     node_id: string;
     answer: NameAnswer;
-  }): Promise<WorkLinks> {
+  }): Promise<unknown> {
     return fetchJson("/api/v1/events/name-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

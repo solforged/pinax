@@ -13,9 +13,14 @@ export function hrefOfEntry(nodeId: string): string {
   return `#codex/${encodeURIComponent(nodeId)}`;
 }
 
-/** The page to check or edit what an entry says, or without one to choose it. */
+/** The page to check or edit what an entry says. */
 export function hrefOfReview(nodeId: string): string {
-  return nodeId ? `#review/${encodeURIComponent(nodeId)}` : "#review";
+  return `#review/${encodeURIComponent(nodeId)}`;
+}
+
+/** The page that asks whether other books mean an entry by its name. */
+export function hrefOfQuestion(nodeId: string): string {
+  return `#review/same/${encodeURIComponent(nodeId)}`;
 }
 
 export function hrefOfWork(workId: string): string {

@@ -128,11 +128,15 @@ export interface SharedEntries {
 export interface NameMatch {
   doc_id: string;
   node_id: string;
+  kind: NodeKind;
   label: string;
   known_from: string[];
   spellings: string[];
   mentions: number;
-  quote: Snippet | null;
+  /** The first paragraphs that mention it, as far as the reader has read. */
+  quotes: Mention[];
+  /** Mentions further on. */
+  later: number;
 }
 
 export type NameAnswer = "same" | "different" | "unsure";

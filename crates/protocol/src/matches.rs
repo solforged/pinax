@@ -1,32 +1,39 @@
 //! Codex names that also appear in books their codex was not written for. The reader says whether
 //! each one means the same thing; the links for those that do are derived here, never stored.
 
+use crate::across::{self, read_limit};
 use crate::model::{
     AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, NodeId, NodeKind, OverlayBundle,
     OverlayKind, OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SpanAnchor,
 };
-use crate::resolve::{fold_events, resolve_node_at_marks, resolve_reading_position};
-use crate::search::Snippet;
+use crate::resolve::{fold_events, resolve_node_at_marks};
+use crate::search::SearchHitBlock;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::slice::from_ref;
 
 /// Holds the derived links. Stored overlays cannot take this name, since `:` is not valid in an ID.
 const CONFIRMED_OVERLAY: &str = "events:name-match";
+
+/// The most paragraphs quoted for a name in one book. They are to tell who or what is meant, not to
+/// list every mention.
+const MAX_QUOTES: usize = 3;
 
 /// A codex name found in another book, waiting for the reader's answer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameMatch {
     pub doc_id: String,
     pub node_id: NodeId,
+    pub kind: NodeKind,
     pub label: String,
     /// Works whose codex describes the node.
     pub known_from: Vec<String>,
     /// The name as this book spells it, in order of first appearance.
     pub spellings: Vec<String>,
     pub mentions: usize,
-    /// The first mention in context, once the reader has got that far.
-    pub quote: Option<Snippet>,
+    /// The first paragraphs that mention it, as far as the reader's mark.
+    pub quotes: Vec<across::Mention>,
+    /// Mentions after that mark.
+    pub later: usize,
 }
 
 /// A codex name that a text uses, and how often.
@@ -250,7 +257,7 @@ pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
     if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
         names.retain(|id, _| !answered.contains_key(id));
     }
-    match_names(library, work_id, &names)
+    match_names(library, work_id, &names, false)
 }
 
 /// Lists the codex names that a text not in the library uses, most mentioned first. Entries the
@@ -272,8 +279,13 @@ pub fn known_names(library: &LibraryState, doc: &CanonicalDoc) -> Vec<KnownName>
 }
 
 /// The books that use a node's name without being tied to it, and where the reader has not said
-/// whether they mean it. Searches the whole text of each.
-pub(crate) fn works_to_check(library: &LibraryState, node_id: &NodeId) -> Vec<NameMatch> {
+/// whether they mean it. Searches the whole text of each. Those in `whole` may be quoted to their
+/// end, however far the reader has got.
+pub(crate) fn works_to_check(
+    library: &LibraryState,
+    node_id: &NodeId,
+    whole: &[&str],
+) -> Vec<NameMatch> {
     // Gathered once: going through the codex again for every book would take seconds.
     let mut spellings: BTreeSet<&str> = BTreeSet::new();
     let mut settled: BTreeSet<&str> = BTreeSet::new();
@@ -298,7 +310,7 @@ pub(crate) fn works_to_check(library: &LibraryState, node_id: &NodeId) -> Vec<Na
     let works = library.works.details().map(|(record, _)| record.work_id.as_str());
     works
         .filter(|work_id| !settled.contains(work_id))
-        .flat_map(|work_id| match_names(library, work_id, &names))
+        .flat_map(|work_id| match_names(library, work_id, &names, whole.contains(&work_id)))
         .collect()
 }
 
@@ -307,6 +319,7 @@ fn match_names(
     library: &LibraryState,
     work_id: &str,
     names: &BTreeMap<&NodeId, BTreeSet<&str>>,
+    is_open: bool,
 ) -> Vec<NameMatch> {
     if names.is_empty() {
         return Vec::new();
@@ -314,7 +327,7 @@ fn match_names(
     let Some(doc) = library.base(work_id) else {
         return Vec::new();
     };
-    let limit = resolve_reading_position(library, work_id, None, None).map_or(0, |p| p.limit);
+    let limit = if is_open { u32::MAX } else { read_limit(library, work_id) };
 
     let mut matches = Vec::new();
     for (id, mentions) in find_mentions(doc, names) {
@@ -327,17 +340,25 @@ fn match_names(
                 spellings.push(mention.text().to_owned());
             }
         }
+        let reached = mentions.partition_point(|mention| mention.block.ord <= limit);
+        let paragraphs = mentions[..reached].chunk_by(|a, b| a.block.ord == b.block.ord);
+        let quotes = paragraphs.take(MAX_QUOTES).map(|found| {
+            let names: Vec<_> = found.iter().map(|mention| mention.start..mention.end).collect();
+            across::Mention {
+                edition_id: doc.manifest.edition_id.clone(),
+                at: SearchHitBlock::new(doc, found[0].block, &names),
+            }
+        });
         matches.push(NameMatch {
             doc_id: work_id.to_owned(),
             node_id: id.clone(),
+            kind: card.kind,
             label: card.label,
             known_from: works_describing(library, id),
             spellings,
             mentions: mentions.len(),
-            quote: mentions
-                .first()
-                .filter(|m| m.block.ord <= limit)
-                .map(|m| Snippet::around(&m.block.text, from_ref(&(m.start..m.end)))),
+            quotes: quotes.collect(),
+            later: mentions.len() - reached,
         });
     }
     matches.sort_by_key(|m| std::cmp::Reverse(m.mentions));
