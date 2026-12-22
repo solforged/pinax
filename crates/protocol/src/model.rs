@@ -712,6 +712,10 @@ pub struct Perspective {
 pub struct Evidence {
     pub bearing: Bearing,
     pub anchor: DualKeyAnchor,
+    /// Where the holder cites these words, in CommonMark. Without it, whoever wrote the account
+    /// picked them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cited: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

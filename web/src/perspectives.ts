@@ -43,24 +43,35 @@ function nameCriterion(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Who brought a passage up, and whether it was in print by then. */
+function renderOrigin({ cited, in_print_from }: EvidenceView, writer: string): string {
+  const by = cited
+    ? `Cited: ${renderProtocolMarkdown(cited)}`
+    : `Picked by ${escapeHtml(writer || "hand")}`;
+  const late = in_print_from === null ? "" : ` · Not in print until ${in_print_from}`;
+  return `<p class="passage-origin">${by}${late}</p>`;
+}
+
 function renderEvidence(
   library: LibraryOverview,
-  { evidence }: PerspectiveView,
+  p: PerspectiveView,
   bearing: EvidenceView["bearing"],
 ): string {
-  const items = evidence
+  const items = p.evidence
     .filter((piece) => piece.bearing === bearing)
-    .map(({ work_id, quote, place }) => {
+    .map((piece) => {
+      const { work_id, quote, place } = piece;
+      const origin = renderOrigin(piece, writerOf(p));
       const title = titleOf(library, work_id);
       const words = `<small>${escapeHtml(title)}${place ? `, ${escapeHtml(place.section_title)}` : ", not in your library"}</small><q>${escapeHtml(quote)}</q>`;
-      if (!place) return `<li class="passage-quote">${words}</li>`;
+      if (!place) return `<li class="passage-quote">${words}${origin}</li>`;
       const link = passageLinkAttributes({
         workId: work_id,
         editionId: place.edition_id,
         sectionId: place.section_id,
         blockId: place.block_id,
       });
-      return `<li><a class="passage-link" ${link}>${words}</a></li>`;
+      return `<li><a class="passage-link" ${link}>${words}</a>${origin}</li>`;
     });
   return items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : "";
 }

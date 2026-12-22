@@ -47,6 +47,11 @@ pub struct EvidenceView {
     pub quote: String,
     /// Where they are; none when the library does not have the work.
     pub place: Option<NotePlace>,
+    /// Where the holder cites them. Without it, whoever wrote the account picked them.
+    pub cited: Option<String>,
+    /// The year the work was first printed, when that was after the date of the perspective. It
+    /// does not say that the holder could not know the work.
+    pub in_print_from: Option<i32>,
 }
 
 #[derive(Default)]
@@ -60,13 +65,14 @@ pub(crate) struct FoundPerspectives {
 /// book a perspective gives away, so it shows once all of its holder and subject does.
 pub(crate) fn find_perspectives(library: &LibraryState, node_id: &NodeId) -> FoundPerspectives {
     let mut found = FoundPerspectives::default();
+    let corrections = Corrections::new(&library.events);
     for overlay in library.overlays.values() {
         for perspective in &overlay.perspectives {
             let is_on_it = &perspective.subject == node_id;
             if !is_on_it && &perspective.holder != node_id {
                 continue;
             }
-            match view(library, overlay, perspective) {
+            match view(library, &corrections, overlay, perspective) {
                 Some(view) if is_on_it => found.on_it.push(view),
                 Some(view) => found.held.push(view),
                 None => found.ahead += 1,
@@ -87,6 +93,7 @@ pub(crate) fn find_perspectives(library: &LibraryState, node_id: &NodeId) -> Fou
 /// None when it would tell the reader what is still ahead.
 fn view(
     library: &LibraryState,
+    corrections: &Corrections,
     overlay: &OverlayBundle,
     perspective: &Perspective,
 ) -> Option<PerspectiveView> {
@@ -100,11 +107,18 @@ fn view(
         })
     };
     let holder = name(&perspective.holder)?;
+    let in_print_from = |work_id: &str| {
+        let record = corrections.work(&library.works.get(work_id)?.record);
+        let printed = HistoricalDate::first_in(&record.first_printed?)?.year;
+        (printed > perspective.dated?.year).then_some(printed)
+    };
     let evidence = perspective.evidence.iter().map(|piece| EvidenceView {
         bearing: piece.bearing,
         work_id: piece.anchor.doc_id.clone(),
         quote: piece.anchor.quote.exact.clone(),
         place: find_place(library, &piece.anchor).map(|(_, place)| place),
+        cited: piece.cited.clone(),
+        in_print_from: in_print_from(&piece.anchor.doc_id),
     });
     let body = perspective.body_file.as_ref();
     Some(PerspectiveView {

@@ -298,10 +298,12 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 | `body_file` | `string?` | No | Relative path under `bodies/` for a longer account |
 | `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving it out is a validation warning |
 | `criteria` | `map` | No | Short CommonMark answers by key, such as `{"break_date": "1845"}`. Keys follow the rule for identifiers, and perspectives are compared on those they share |
-| `evidence` | `Evidence[]` | No | `{ bearing, anchor }`, where `bearing` is `supports` or `resists` and `anchor` is the words of a text that bear on the reading |
+| `evidence` | `Evidence[]` | No | `{ bearing, anchor, cited? }`, where `bearing` is `supports` or `resists`, `anchor` is the words of a text that bear on the reading, and `cited` is where the holder cites them, in CommonMark. Without `cited`, whoever wrote the account picked them |
 | `provenance` | `Provenance` | Yes | `curated`, `grounded`, or `generated` |
 
 Two questions are kept apart: whose reading it is (`holder`), and who wrote this account of it (`compiler.models` of the overlay; a person when there is none). Three models asked for Kautsky's view of one entry give three overlays with the same `holder` and `subject`. A model asked for its own view is itself the `holder`, with a node of its own.
+
+A reader shows for each piece of evidence where the holder cites it, or else who picked it, so that words picked for an account do not pass for the holder's own evidence. Where the work was first printed after the year of the perspective, `describe_entry` gives that year as `in_print_from`. This says only that the work was not yet in print, not that the holder could not know it: letters and drafts were passed around, and the library may lack another text that says the same.
 
 Nothing says how far into a book a perspective gives away. So it is held back until every `reading_order` facet of its holder and subject is within the `limit` of its work (§7.1), and then all of it shows, evidence included.
 
@@ -338,7 +340,7 @@ gist:: …
 - **Front matter** follows OKF (§6.2). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
 - **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
 - **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
-- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose.
+- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words.
 - A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
 - **Copy as passage quote**, in the reader when words are selected, gives them as a `> [!passage]` callout (`quote_for_sheet`). It is read back the same way before it is offered, so a sheet finds what it says.
 

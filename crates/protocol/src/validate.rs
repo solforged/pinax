@@ -277,6 +277,7 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             let texts = std::iter::once(&perspective.gist)
                 .chain(&perspective.source)
                 .chain(perspective.criteria.values())
+                .chain(perspective.evidence.iter().filter_map(|piece| piece.cited.as_ref()))
                 .chain(body);
             for text in texts {
                 validate_markdown_links(

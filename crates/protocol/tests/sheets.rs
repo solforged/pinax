@@ -105,6 +105,8 @@ in one line.
 
 > [!against]
 > only interpreted the world ([Thesis XI](passage:marx-theses-on-feuerbach#11))
+> cited:: [Thesis I](passage:marx-theses-on-feuerbach#1),
+> and [his notes](@marx1845 "p. 3")
 
 > [!passage]
 > Man makes his own history ([Dietzgen](@dietzgen "p. 3"))
@@ -114,6 +116,9 @@ siglum:: ROSA
 dated:: 1899
 gist:: Reform is a means, revolution the end.
 starts_from::
+
+> [!passage] [Thesis XI](passage:marx-theses-on-feuerbach#11)
+> the point is to change it
 "#;
     let shelf = Shelf::new("reads", &[("praxis.md", sheet), (".praxis.md.swp", "x"), ("a.txt", "x")]);
     let library = shelf.load();
@@ -154,10 +159,17 @@ starts_from::
         ]
     );
 
+    let cited: Vec<_> = marx.evidence.iter().map(|e| e.cited.as_deref()).collect();
+    let place = "[Thesis I](passage:marx-theses-on-feuerbach#1), and his notes (p. 3)";
+    assert_eq!(cited, [None, None, Some(place)]);
+    // The theses were printed in 1888, after Marx's perspective and before Luxemburg's.
+    assert!(marx.evidence.iter().all(|e| e.in_print_from == Some(1888)));
+
     // A holder whose link gives an id is added when the codex does not have them.
     let rosa = entry(&library, "wd:Q7231");
     assert_eq!((rosa.card.label.as_str(), rosa.holds.len()), ("Rosa Luxemburg", 1));
     assert!(rosa.holds[0].criteria.is_empty());
+    assert_eq!(rosa.holds[0].evidence[0].in_print_from, None);
 
     let report = validate_library(&shelf.store().load().unwrap());
     let issues: Vec<&str> = report.issues.iter().map(|i| i.message.as_str()).collect();
