@@ -442,6 +442,26 @@ export interface AboutWork {
   versions: AboutVersion[];
 }
 
+/** What a Wikidata item says of one detail. */
+export interface Finding {
+  field: DetailField;
+  /** Whether that is what the work has already. */
+  agrees: boolean;
+  /** Empty when the item does not say; `note` tells apart what it says more than once. */
+  options: { value: DetailValue; note: string | null }[];
+}
+
+/** A Wikidata item that may be the work looked up. */
+export interface WikidataItem {
+  /** Such as `Q165318`. */
+  id: string;
+  label: string;
+  description: string | null;
+  /** Whether this is the work: it has the same authors, or is the very item asked for. */
+  fits: boolean;
+  findings: Finding[];
+}
+
 export interface RemovedBook {
   id: string;
   removed_at: string;

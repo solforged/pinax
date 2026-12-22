@@ -226,6 +226,7 @@ pub fn add_book(
             doc_id: work_id.clone(),
             edition_id,
             changes,
+            from: None,
         };
         store.append_event(&event).map_err(|err| {
             let what = "the book was added, but not the details you gave";

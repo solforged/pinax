@@ -848,6 +848,9 @@ pub enum UserEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edition_id: Option<String>,
         changes: DetailChanges,
+        /// The item they were taken from, when the reader did not type them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<NodeId>,
     },
     /// The reader compared a name found in `doc_id` with a codex entry.
     NameMatch {

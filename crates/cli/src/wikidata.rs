@@ -1,8 +1,8 @@
-//! Looks up Wikidata items by ID, for `pinax validate --wikidata`.
+//! Asks Wikidata for items, by ID for `pinax validate --wikidata` and by words for a lookup.
 
 use pinax_protocol::WikidataItem;
 use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -13,20 +13,68 @@ const BATCH: usize = 50;
 const LANGUAGES: [&str; 2] = ["en", "mul"];
 
 #[derive(Deserialize)]
-struct Text {
-    value: String,
+pub struct Text {
+    pub value: String,
 }
 
 #[derive(Deserialize)]
-struct Entity {
-    id: String,
+pub struct Entity {
+    /// The item's own ID, such as `Q656`.
+    pub id: String,
+    /// The number it was asked for by, which another item may since have taken over.
+    #[serde(skip)]
+    pub asked: u64,
     missing: Option<IgnoredAny>,
     #[serde(default)]
-    labels: BTreeMap<String, Text>,
+    pub labels: BTreeMap<String, Text>,
     #[serde(default)]
     aliases: BTreeMap<String, Vec<Text>>,
     #[serde(default)]
     descriptions: BTreeMap<String, Text>,
+    /// Statements by property.
+    #[serde(default)]
+    pub claims: BTreeMap<String, Vec<Claim>>,
+}
+
+#[derive(Deserialize)]
+pub struct Claim {
+    pub rank: String,
+    mainsnak: Snak,
+    #[serde(default)]
+    qualifiers: BTreeMap<String, Vec<Snak>>,
+}
+
+#[derive(Deserialize)]
+struct Snak {
+    /// Missing when the value is known not to exist, or not known.
+    datavalue: Option<DataValue>,
+}
+
+#[derive(Deserialize)]
+struct DataValue {
+    value: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum Value {
+    Item { id: String },
+    InLanguage { text: String, language: String },
+    Time { time: String, precision: u8 },
+    Other(IgnoredAny),
+}
+
+impl Claim {
+    pub fn value(&self) -> Option<&Value> {
+        self.mainsnak.datavalue.as_ref().map(|data| &data.value)
+    }
+
+    pub fn qualified_by(&self, property: &str, item: u64) -> bool {
+        let snaks = self.qualifiers.get(property).map_or(&[][..], Vec::as_slice);
+        snaks.iter().filter_map(|snak| snak.datavalue.as_ref()).any(|data| {
+            matches!(&data.value, Value::Item { id } if parse_qid(id) == Ok(item))
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -44,28 +92,51 @@ struct Reply {
     entities: BTreeMap<String, Entity>,
 }
 
-fn parse_qid(raw: &str) -> Result<u64, String> {
+#[derive(Deserialize)]
+struct SearchReply {
+    error: Option<ApiError>,
+    query: Option<SearchHits>,
+}
+
+#[derive(Deserialize)]
+struct SearchHits {
+    search: Vec<SearchHit>,
+}
+
+#[derive(Deserialize)]
+struct SearchHit {
+    title: String,
+}
+
+pub fn parse_qid(raw: &str) -> Result<u64, String> {
     raw.strip_prefix('Q')
         .and_then(|digits| digits.parse().ok())
         .ok_or_else(|| format!("unexpected item ID '{raw}' in the reply"))
 }
 
 impl Entity {
-    fn into_item(mut self) -> Result<WikidataItem, String> {
+    /// Its label followed by its aliases, as far as it has them in English.
+    pub fn names(&self) -> Vec<String> {
+        let labels = LANGUAGES.iter().filter_map(|lang| self.labels.get(*lang));
+        let aliases = LANGUAGES
+            .iter()
+            .filter_map(|lang| self.aliases.get(*lang))
+            .flatten();
+        labels.chain(aliases).map(|text| text.value.clone()).collect()
+    }
+
+    pub fn description(&self) -> Option<String> {
+        self.descriptions.get("en").map(|text| text.value.clone())
+    }
+
+    fn to_item(&self) -> Result<WikidataItem, String> {
         if self.missing.is_some() {
             return Ok(WikidataItem::Missing);
         }
-        let labels = LANGUAGES
-            .iter()
-            .filter_map(|lang| self.labels.remove(*lang));
-        let aliases = LANGUAGES
-            .iter()
-            .filter_map(|lang| self.aliases.remove(*lang))
-            .flatten();
         Ok(WikidataItem::Found {
             id: parse_qid(&self.id)?,
-            names: labels.chain(aliases).map(|text| text.value).collect(),
-            description: self.descriptions.remove("en").map(|text| text.value),
+            names: self.names(),
+            description: self.description(),
         })
     }
 }
@@ -90,7 +161,7 @@ fn settle(
     for (key, entity) in reply.entities {
         let id = parse_qid(&key)?;
         if asked.remove(&id) {
-            items.insert(id, entity.into_item()?);
+            items.insert(id, entity.to_item()?);
         }
     }
     match asked.first() {
@@ -99,35 +170,109 @@ fn settle(
     }
 }
 
+fn join_ids(ids: impl IntoIterator<Item = u64>) -> String {
+    let ids: Vec<String> = ids.into_iter().map(|id| format!("Q{id}")).collect();
+    ids.join("|")
+}
+
+pub struct Client(ureq::Agent);
+
+impl Client {
+    pub fn new() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .user_agent(concat!(
+                "pinax/",
+                env!("CARGO_PKG_VERSION"),
+                " (personal library)"
+            ))
+            .build();
+        Self(agent.into())
+    }
+
+    fn get<T: DeserializeOwned>(&self, params: &[(&str, &str)]) -> Result<T, String> {
+        let response = self
+            .0
+            .get(API)
+            .query("format", "json")
+            .query_pairs(params.iter().copied())
+            .call()
+            .map_err(|err| format!("Wikidata can’t be reached: {err}"))?;
+        let status = response.status();
+        if status == 429 {
+            let wait = response.headers().get("Retry-After");
+            let wait = wait.and_then(|wait| wait.to_str().ok()).unwrap_or("60");
+            return Err(format!(
+                "Wikidata answers only so many questions a minute; try again in {wait} seconds"
+            ));
+        }
+        if !status.is_success() {
+            return Err(format!("Wikidata answered with status {status}"));
+        }
+        serde_json::from_reader(response.into_body().into_reader())
+            .map_err(|err| format!("unreadable reply from Wikidata: {err}"))
+    }
+
+    /// Finds items by a full-text search, which may also ask for statements, the best match first.
+    pub fn search(&self, words: &str, limit: &str) -> Result<Vec<u64>, String> {
+        let reply: SearchReply = self.get(&[
+            ("action", "query"),
+            ("list", "search"),
+            ("srprop", ""),
+            ("srlimit", limit),
+            ("srsearch", words),
+        ])?;
+        if let Some(error) = reply.error {
+            return Err(error.info);
+        }
+        let hits = reply.query.map_or(Vec::new(), |found| found.search);
+        hits.iter().map(|hit| parse_qid(&hit.title)).collect()
+    }
+
+    /// Fetches parts of items, in the order of `ids`, with texts in some languages or in all.
+    /// Leaves out the items Wikidata does not have.
+    pub fn entities(
+        &self,
+        ids: &[u64],
+        parts: &str,
+        languages: Option<&str>,
+    ) -> Result<Vec<Entity>, String> {
+        let mut entities = Vec::new();
+        for batch in ids.chunks(BATCH) {
+            let ids = join_ids(batch.iter().copied());
+            let mut params = vec![("action", "wbgetentities"), ("props", parts), ("ids", &ids)];
+            params.extend(languages.map(|languages| ("languages", languages)));
+            let mut reply: Reply = self.get(&params)?;
+            match reply.error {
+                // It names the ID when it has never been given to anything.
+                Some(error) if error.id.is_some() => continue,
+                Some(error) => return Err(error.info),
+                None => {}
+            }
+            entities.extend(batch.iter().filter_map(|&id| {
+                let entity = reply.entities.remove(&format!("Q{id}"))?;
+                entity.missing.is_none().then_some(Entity { asked: id, ..entity })
+            }));
+        }
+        Ok(entities)
+    }
+}
+
 /// Fetches every item in `ids`; the result has an entry for each of them.
 pub fn fetch_items(ids: &BTreeSet<u64>) -> Result<BTreeMap<u64, WikidataItem>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent(concat!(
-            "pinax/",
-            env!("CARGO_PKG_VERSION"),
-            " (personal library name check)"
-        ))
-        .build()
-        .into();
-
+    let client = Client::new();
     let mut items = BTreeMap::new();
     let all: Vec<u64> = ids.iter().copied().collect();
     for batch in all.chunks(BATCH) {
         let mut asked: BTreeSet<u64> = batch.iter().copied().collect();
         while !asked.is_empty() {
-            let wanted: Vec<String> = asked.iter().map(|id| format!("Q{id}")).collect();
-            let response = agent
-                .get(API)
-                .query("action", "wbgetentities")
-                .query("format", "json")
-                .query("props", "labels|aliases|descriptions")
-                .query("languages", LANGUAGES.join("|"))
-                .query("ids", wanted.join("|"))
-                .call()
-                .map_err(|err| err.to_string())?;
-            let reply = serde_json::from_reader(response.into_body().into_reader())
-                .map_err(|err| format!("unreadable reply: {err}"))?;
+            let reply = client.get(&[
+                ("action", "wbgetentities"),
+                ("props", "labels|aliases|descriptions"),
+                ("languages", &LANGUAGES.join("|")),
+                ("ids", &join_ids(asked.iter().copied())),
+            ])?;
             settle(reply, &mut asked, &mut items)?;
         }
     }

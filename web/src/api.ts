@@ -21,6 +21,7 @@ import type {
   RemovedBook,
   ResolvedCard,
   SearchResults,
+  WikidataItem,
   WorkLinks,
 } from "./types";
 
@@ -207,10 +208,21 @@ export const api = {
     return fetchJson(`/api/v1/works/${encodeURIComponent(workId)}`);
   },
 
+  /** Finds the Wikidata items a work may be, the likeliest first. Blank `search` goes by its title. */
+  lookUp(work_id: string, search: string): Promise<WikidataItem[]> {
+    return fetchJson("/api/v1/wikidata", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ work_id, search }),
+    });
+  },
+
   /** Corrects a work, or the version given. */
   setDetails(payload: {
     doc_id: string;
     edition_id: string | null;
+    /** The Wikidata item the values are from, as `wd:Q8275`. */
+    from: string | null;
     changes: DetailChanges;
   }): Promise<LibraryOverview> {
     return fetchJson("/api/v1/events/details", {

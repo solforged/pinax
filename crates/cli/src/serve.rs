@@ -1,4 +1,5 @@
 use crate::add::{AddBookReq, add_book, check_book};
+use crate::lookup::{LookUpReq, Question, look_up};
 use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::IpAddr;
 use std::path::{Component, Path, PathBuf};
+use std::thread;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 #[derive(Clone, Debug)]
@@ -99,6 +101,8 @@ struct DetailsReq {
     /// Version to correct; the work itself when not given.
     edition_id: Option<String>,
     changes: DetailChanges,
+    /// The item they were taken from, when the reader did not type them.
+    from: Option<NodeId>,
 }
 
 #[derive(Deserialize)]
@@ -192,9 +196,24 @@ pub fn run_server(
                 ),
             )
         } else if url.starts_with("/api/v1/") {
-            if is_read
-                || is_same_origin(header_value(&request, "Origin"), requested_host)
-            {
+            if !is_read && !is_same_origin(header_value(&request, "Origin"), requested_host) {
+                ApiResponse::error(403, "cross-origin writes are not allowed")
+            } else if method == Method::Post && url == "/api/v1/wikidata" {
+                match question_in(&library, &body_bytes) {
+                    Ok(question) => {
+                        // Wikidata takes a while, and the reader may go on meanwhile.
+                        thread::spawn(move || {
+                            let answer = match look_up(&question) {
+                                Ok(candidates) => ApiResponse::json(200, &candidates),
+                                Err(problem) => ApiResponse::error(502, problem),
+                            };
+                            respond(request, answer);
+                        });
+                        continue;
+                    }
+                    Err(refusal) => refusal,
+                }
+            } else {
                 answer_api(
                     &mut library,
                     &store,
@@ -203,8 +222,6 @@ pub fn run_server(
                     &url,
                     &body_bytes,
                 )
-            } else {
-                ApiResponse::error(403, "cross-origin writes are not allowed")
             }
         } else if is_read {
             let mut r = serve_static(web_dir.as_deref(), &url);
@@ -216,17 +233,27 @@ pub fn run_server(
             ApiResponse::error(405, "method not allowed")
         };
 
-        let mut http_resp = Response::from_data(resp.body)
-            .with_status_code(StatusCode(resp.status))
-            .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap());
-        if url.starts_with("/api/v1/") {
-            http_resp =
-                http_resp.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
-        }
-        let _ = request.respond(http_resp);
+        respond(request, resp);
     }
 
     Ok(())
+}
+
+fn respond(request: Request, resp: ApiResponse) {
+    let mut http_resp = Response::from_data(resp.body)
+        .with_status_code(StatusCode(resp.status))
+        .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap());
+    if request.url().starts_with("/api/v1/") {
+        http_resp = http_resp.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+    }
+    let _ = request.respond(http_resp);
+}
+
+/// Reads what to look up on Wikidata, which `run_server` then does aside from other requests.
+fn question_in(library: &LibraryState, body: &[u8]) -> Result<Question, ApiResponse> {
+    let req: LookUpReq = serde_json::from_slice(body)
+        .map_err(|err| ApiResponse::error(400, format!("invalid JSON: {err}")))?;
+    Question::new(library, &req).ok_or_else(|| ApiResponse::error(404, "no such work"))
 }
 
 fn header_value<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -729,6 +756,9 @@ pub fn dispatch_api(
             if let Err(err) = check_changes(work, req.edition_id.as_deref(), &req.changes) {
                 return ApiResponse::error(400, err.to_string());
             }
+            if !matches!(req.from, None | Some(NodeId::Wikidata(_))) {
+                return ApiResponse::error(400, "details can only be taken from Wikidata");
+            }
             let event = UserEvent::SetDetails {
                 schema: SCHEMA_VERSION,
                 ts: Utc::now(),
@@ -736,6 +766,7 @@ pub fn dispatch_api(
                 doc_id: req.doc_id,
                 edition_id: req.edition_id,
                 changes: req.changes,
+                from: req.from,
             };
             if let Err(err) = store.append_event(&event) {
                 return ApiResponse::error(500, format!("failed to write details: {err}"));
@@ -1324,6 +1355,13 @@ mod tests {
         assert_eq!(post("null", r#"{"base":"original-1845"}"#).0, 400);
         assert_eq!(post(r#""no-such-version""#, r#"{"title":"T"}"#).0, 404);
 
+        // What was looked up says where it is from, and can be undone like any correction.
+        let taken = r#"{"written":"Spring 1845"},"from":"wd:Q623153""#;
+        assert_eq!(post("null", taken).1["details_from"]["written"], "wd:Q623153");
+        assert_eq!(post("null", r#"{"written":null}"#).1["written"], "1845");
+        assert_eq!(post("null", r#"{"written":"1845"},"from":"local:me""#).0, 400);
+        assert_eq!(post("null", r#"{"language":"de"},"from":"wd:Q623153""#).0, 200);
+
         // The work's page tells what was corrected from what was imported.
         let about = describe_work(&lib, "marx-theses-on-feuerbach").unwrap();
         let detail = |field| about.details.iter().find(|d| d.field == field).unwrap();
@@ -1333,6 +1371,7 @@ mod tests {
         assert_eq!(authors.shown.from.as_deref(), Some("reader"));
         assert_eq!(authors.imported.as_ref().unwrap().value, names("Karl Marx"));
         assert_eq!(detail(DetailField::Written).imported, None);
+        assert!(detail(DetailField::Language).imported.is_some());
         assert_eq!(about.versions[0].needed_by, ["original-1845"]);
         assert!(about.versions[0].words > 0 && about.versions[1].needed_by.is_empty());
         let _ = fs::remove_dir_all(&temp);

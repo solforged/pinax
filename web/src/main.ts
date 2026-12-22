@@ -5,6 +5,7 @@ import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./cata
 import { renderCodex } from "./codex";
 import { renderFind } from "./find";
 import type { PassageLink } from "./links";
+import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
 import { parseTags, renderNotes } from "./notes";
@@ -998,6 +999,10 @@ async function showAbout(library: LibraryOverview, workId: string): Promise<void
     renderAbout(aboutEl, library, about, {
       onSave: (edits, undo) => saveDetails(workId, edits, undo),
       onAddVersion: () => openAddBook(library, workId, (added) => void showAdded(added)),
+      onLookUp: () =>
+        openLookup(about, titleOf(library, workId), (edits, undo) => {
+          void saveDetails(workId, edits, undo);
+        }),
       onRemove: (editionId) => void removeBook(workId, editionId),
     });
   });
@@ -1009,8 +1014,8 @@ async function saveDetails(
   undo: DetailEdit[] | null,
 ): Promise<void> {
   try {
-    for (const { editionId, changes } of edits) {
-      await api.setDetails({ doc_id: workId, edition_id: editionId, changes });
+    for (const { editionId, changes, from } of edits) {
+      await api.setDetails({ doc_id: workId, edition_id: editionId, changes, from: from ?? null });
     }
   } catch (err) {
     showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
