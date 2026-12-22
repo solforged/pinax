@@ -1,12 +1,13 @@
 //! Looking across every book at once. No one book is open here, so each shows only what the
 //! reader's mark in it allows, and the rest is counted.
 
-use crate::authors::{works_by, works_that_are};
+use crate::authors::{Who, Writers, works_that_are};
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
-use crate::names::Names;
+use crate::names::{Names, is_of_people};
 use crate::notes::{NoteContent, NotePlace, list_notes};
 use crate::perspectives::{PerspectiveView, find_perspectives};
+use crate::relations::{Around, look_around};
 use crate::review::Reviewer;
 use crate::resolve::{
     ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
@@ -144,6 +145,8 @@ pub struct EntryView {
     pub in_library: Vec<String>,
     /// Ids of the works this person wrote, oldest first.
     pub wrote: Vec<String>,
+    /// For a person, whom they write about and who writes about them.
+    pub around: Around,
     pub works: Vec<MentionsInWork>,
     pub connections: Vec<Connection>,
     /// Books that use its name, where the reader has not said whether they mean it.
@@ -166,6 +169,7 @@ pub fn describe_entry(
             perspectives_ahead: 0,
             in_library: Vec::new(),
             wrote: Vec::new(),
+            around: Around::default(),
             works: Vec::new(),
             connections: Vec::new(),
             names_to_check: Vec::new(),
@@ -173,10 +177,17 @@ pub fn describe_entry(
     }
     let names = Names::of(library);
     let found = find_perspectives(library, &names, node_id);
+    let writers = Writers::of(library, &names);
+    let who = Who::Entry(node_id);
     Some(EntryView {
+        around: if is_of_people(node_id, card.kind) {
+            look_around(library, &writers, who)
+        } else {
+            Around::default()
+        },
         card,
         in_library: works_that_are(library, node_id),
-        wrote: works_by(library, &names, node_id),
+        wrote: writers.works_by(who).map(|record| record.work_id.clone()).collect(),
         perspectives: found.on_it,
         holds: found.held,
         perspectives_ahead: found.ahead,
@@ -391,6 +402,17 @@ fn find_notes(library: &LibraryState, needle: &Needle, work_id: Option<&str>) ->
         .collect()
 }
 
+/// The versions of a work, best first: those in `prefer`, given with their work, then the base and
+/// the others.
+pub(crate) fn versions_to_quote<'a>(work: &'a Work, prefer: &[(&str, &str)]) -> Vec<&'a Version> {
+    let mut versions: Vec<&Version> = work.versions().collect();
+    versions.sort_by_key(|version| {
+        let id = (work.record.work_id.as_str(), version.doc.manifest.edition_id.as_str());
+        prefer.iter().position(|preferred| *preferred == id).unwrap_or(usize::MAX)
+    });
+    versions
+}
+
 /// Quotes the first version, in order of preference, with a match the reader may see. `limit` is a
 /// block of the base version, or none to search to the end.
 fn find_in_work(
@@ -401,14 +423,7 @@ fn find_in_work(
 ) -> Option<FoundInWork> {
     let work_id = work.record.work_id.as_str();
     let edition = |version: &Version| version.doc.manifest.edition_id.clone();
-    let mut versions: Vec<&Version> = work.versions().collect();
-    versions.sort_by_key(|version| {
-        let id = (work_id, version.doc.manifest.edition_id.as_str());
-        let wanted = query.prefer.iter().position(|preferred| *preferred == id);
-        wanted.unwrap_or(usize::MAX)
-    });
-
-    let mut found: Vec<_> = versions
+    let mut found: Vec<_> = versions_to_quote(work, query.prefer)
         .into_iter()
         .map(|version| {
             let last_visible = match limit {

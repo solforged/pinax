@@ -13,6 +13,7 @@ pub mod perspectives;
 pub mod places;
 pub mod quotes;
 pub mod reanchor;
+pub mod relations;
 pub mod resolve;
 pub mod review;
 pub mod search;
@@ -28,7 +29,7 @@ pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
-pub use authors::Author;
+pub use authors::{Author, Person};
 pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
     Sourced, check_changes, check_differences, check_section_changes,
@@ -55,6 +56,7 @@ pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
     UnplacedAnchor, place_anchors, reanchor_anchor, reanchor_overlay,
 };
+pub use relations::{Around, Relation, Words, WordsInWork, look_around_author, read_words};
 pub use resolve::{
     BesideView, BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView,
     LibraryOverview, OpenError, OpenWork, OverlaySummary, PassageView, PieceView, RailEvent,

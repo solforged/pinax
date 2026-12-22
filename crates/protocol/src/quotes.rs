@@ -12,7 +12,7 @@ use crate::places::{Place, Position};
 use crate::resolve::{PieceView, in_log_order, utf8_byte_to_utf16};
 use crate::works::{Version, Work};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// The quotations of a work, by what is known of them. Each is in one list only.
@@ -65,6 +65,23 @@ pub fn quotations_of<'a>(library: &'a LibraryState, work_id: &str) -> Quotations
         }
     }
     found
+}
+
+/// The works that others in the library quote, or may quote, from any of the works `quoting`.
+pub(crate) fn works_quoted_in<'a>(
+    library: &'a LibraryState,
+    quoting: &BTreeSet<&str>,
+) -> BTreeSet<&'a str> {
+    let recorded = library.overlays.values().flat_map(|overlay| &overlay.quotes);
+    let answered = library.events.iter().filter_map(|event| match event {
+        UserEvent::QuoteCheck { quotation, .. } => Some(quotation),
+        _ => None,
+    });
+    recorded
+        .chain(answered)
+        .filter(|quote| quoting.contains(quote.anchor.doc_id.as_str()))
+        .map(|quote| quote.work_id.as_str())
+        .collect()
 }
 
 /// The open text and the works that quote it.
