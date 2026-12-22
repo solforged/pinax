@@ -5,6 +5,7 @@ import { dates } from "./notes";
 import {
   addToShelf,
   matchShelf,
+  renameShelf,
   type ShelfChange,
   shelvesOf,
 } from "./shelves";
@@ -154,6 +155,11 @@ function isListed(work: WorkSummary, text: string): boolean {
       .split(/\s+/)
       .every((word) => text.includes(word))
   );
+}
+
+/** The shelf the list is narrowed to. */
+function shownShelf(): string | null {
+  return view.which.startsWith(SHELF) ? view.which.slice(SHELF.length) : null;
 }
 
 const collator = new Intl.Collator("en");
@@ -367,12 +373,13 @@ function renderFilters(works: WorkSummary[]): string {
   const [other, verb] = view.layout === "details" ? ["progress", "Done"] : ["details", "Select"];
   return `
     <div class="shelf-filters">
-      ${renderWhich(works)}
+      <span class="shelf-which">${renderWhich(works)}<button type="button" class="link-btn" data-rename>Rename</button></span>
       <label>Written in ${language}</label>
       <label>I have ${held}</label>
       <label class="shelf-sorting">By ${sorting}</label>
       <button type="button" class="link-btn shelf-picking" data-layout="${other}">${verb}</button>
-    </div>`;
+    </div>
+    <form class="shelf-rename" hidden></form>`;
 }
 
 /** Switches between the layouts; where there is no room for it, the filters end with a link. */
@@ -385,6 +392,13 @@ function renderLayouts(): string {
 /** Elsewhere a semicolon stands between shelves, so no name can have one. */
 function renderShelfInput(label: string, name: string, hint: string): string {
   return `<input class="tt-input" name="shelf" aria-label="${escapeHtml(label)}" value="${escapeHtml(name)}" placeholder="${hint}" pattern="[^;]*" title="A name without semicolons" autocomplete="off" required />`;
+}
+
+function renderRename(shelf: string): string {
+  return `
+    ${renderShelfInput(`New name for ${shelf}`, shelf, "")}
+    <button type="submit" class="ctrl-btn is-main">Save</button>
+    <button type="button" class="ctrl-btn" data-cancel>Cancel</button>`;
 }
 
 function renderAddToShelf(shelves: string[]): string {
@@ -723,6 +737,42 @@ export function renderCatalogue(
     container.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   };
 
+  const drawRename = (isOpen: boolean): void => {
+    const shelf = shownShelf();
+    const opener = find("[data-rename]");
+    const form = find<HTMLFormElement>(".shelf-rename");
+    opener.hidden = shelf === null || isOpen;
+    form.hidden = shelf === null || !isOpen;
+    form.innerHTML = shelf === null || !isOpen ? "" : renderRename(shelf);
+    form.querySelector("input")?.select();
+    form.querySelector("[data-cancel]")?.addEventListener("click", closeRename);
+  };
+  const closeRename = (): void => {
+    drawRename(false);
+    find("[data-rename]").focus();
+  };
+  const rename = async (from: string, typed: string): Promise<void> => {
+    const others = shelves.filter((shelf) => shelf !== from);
+    const to = matchShelf(typed, others);
+    if (to === from) {
+      closeRename();
+      return;
+    }
+    const changes = renameShelf(works, from, to);
+    const follow = (before: string, after: string) => (): void => {
+      if (shownShelf() === before) view.which = `${SHELF}${after}`;
+    };
+    await cb.onShelve({
+      changes,
+      said: others.includes(to)
+        ? `Moved ${countOf(changes.length, "work", "works")} from ${from} to ${to}`
+        : `Renamed ${from} to ${to}`,
+      onDone: follow(from, to),
+      onUndone: follow(to, from),
+    });
+    focusLost("[data-rename]");
+  };
+
   const drawList = (): void => {
     listed = works
       .filter((work) => isListed(work, searchTexts.get(work)!))
@@ -770,6 +820,7 @@ export function renderCatalogue(
     select.addEventListener("change", () => {
       Object.assign(view, { [select.dataset.filter!]: select.value });
       drawList();
+      if (select.dataset.filter === "which") drawRename(false);
     });
   }
   container.querySelectorAll<HTMLElement>("[data-layout]").forEach((btn, i) => {
@@ -780,6 +831,16 @@ export function renderCatalogue(
         .querySelectorAll<HTMLElement>("[data-layout]")
         [i]!.focus({ preventScroll: true });
     });
+  });
+  find("[data-rename]").addEventListener("click", () => drawRename(true));
+  const renaming = find<HTMLFormElement>(".shelf-rename");
+  renaming.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const typed = readShelf(renaming);
+    if (typed) void rename(shownShelf()!, typed);
+  });
+  renaming.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") closeRename();
   });
   body.addEventListener("change", (ev) => {
     const box = ev.target as HTMLInputElement;
@@ -812,6 +873,7 @@ export function renderCatalogue(
     view.selected = (workProgress(latest!) === "unread" ? first! : latest!).work_id;
   }
   drawList();
+  drawRename(false);
   if (!isDetails) {
     now.innerHTML = renderNow(works);
     drawPanel();
