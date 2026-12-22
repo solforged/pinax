@@ -3,8 +3,11 @@ resolver = "2"
 members = [
     "crates/protocol",
     "crates/ingest",
+    "crates/api",
     "crates/cli",
 ]
+# Its own workspace, so that nothing here needs a WebView or a built `web/dist`.
+exclude = ["app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,5 +27,6 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 quick-xml = "0.37"
 sha2 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+pinax-api = { path = "crates/api" }
 pinax-protocol = { path = "crates/protocol" }
 pinax-ingest = { path = "crates/ingest" }

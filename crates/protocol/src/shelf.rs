@@ -6,10 +6,10 @@ use crate::works::{Work, WorkError, WorkRecord};
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Reads a work by id, or says why it cannot.
-type ReadWork = Rc<dyn Fn(&str) -> Result<Work, String>>;
+type ReadWork = Arc<dyn Fn(&str) -> Result<Work, String> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct Works {
@@ -28,9 +28,11 @@ struct Shelved {
 
 impl Works {
     /// An empty shelf whose works will be read with `read`.
-    pub fn reading_with(read: impl Fn(&str) -> Result<Work, String> + 'static) -> Self {
+    pub fn reading_with(
+        read: impl Fn(&str) -> Result<Work, String> + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            read: Some(Rc::new(read)),
+            read: Some(Arc::new(read)),
             ..Self::default()
         }
     }
