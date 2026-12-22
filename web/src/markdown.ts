@@ -50,6 +50,21 @@ export function renderProtocolMarkdown(md: string): string {
   return out;
 }
 
+/** The words alone, for a line that has no room for links. */
+export function plainText(md: string): string {
+  return md.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*+/g, "");
+}
+
+/** Escapes text, and marks each place where `needle` is in it. */
+export function markMatches(text: string, needle: string): string {
+  if (!needle) return escapeHtml(text);
+  const literal = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text
+    .split(new RegExp(`(${literal})`, "iu"))
+    .map((part, i) => (i % 2 === 1 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)))
+    .join("");
+}
+
 function formatInlineEmphasis(escaped: string): string {
   return escaped
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")

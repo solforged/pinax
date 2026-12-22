@@ -1,0 +1,37 @@
+import { escapeHtml } from "./markdown";
+import { linkTo } from "./versions";
+
+/** A passage to open in the reader. */
+export interface PassageLink {
+  workId: string;
+  editionId: string;
+  sectionId: string;
+  blockId: string;
+}
+
+export function hrefOfEntry(nodeId: string): string {
+  return `#codex/${encodeURIComponent(nodeId)}`;
+}
+
+/** For an `<a>`, which on its own opens the right chapter, for example in another tab. */
+export function passageLinkAttributes(link: PassageLink): string {
+  const { workId, editionId, sectionId, blockId } = link;
+  const data = { work: workId, edition: editionId, section: sectionId, block: blockId };
+  const attributes = Object.entries(data).map(([key, id]) => `data-${key}="${escapeHtml(id)}"`);
+  return `href="${escapeHtml(`${linkTo(workId, [editionId])}/${sectionId}`)}" ${attributes.join(" ")}`;
+}
+
+/** Opens a followed passage at its paragraph, which its address cannot name. */
+export function wirePassageLinks(
+  container: HTMLElement,
+  onOpenPassage: (link: PassageLink) => void,
+): void {
+  for (const a of container.querySelectorAll<HTMLAnchorElement>("a[data-block]")) {
+    a.addEventListener("click", (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return; // Another tab or window.
+      ev.preventDefault();
+      const { work, edition, section, block } = a.dataset;
+      onOpenPassage({ workId: work!, editionId: edition!, sectionId: section!, blockId: block! });
+    });
+  }
+}

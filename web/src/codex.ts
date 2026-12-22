@@ -1,0 +1,248 @@
+import {
+  hrefOfEntry,
+  passageLinkAttributes,
+  type PassageLink,
+  wirePassageLinks,
+} from "./links";
+import { escapeHtml, markMatches, renderProtocolMarkdown } from "./markdown";
+import { describeSpellings, titleOf } from "./names";
+import { wireProtocolLinks } from "./rail";
+import type { TooltipStack } from "./tooltips";
+import type {
+  Connection,
+  EdgeKind,
+  EntryList,
+  EntrySummary,
+  EntryView,
+  LibraryOverview,
+  NameAnswer,
+  NameMatch,
+  NodeKind,
+} from "./types";
+import { fold } from "./versions";
+
+/** Mentions shown for each book before the reader asks for the rest. */
+const FIRST_MENTIONS = 3;
+
+const kinds: Partial<Record<NodeKind, string>> = {
+  entity: "People and places",
+  concept: "Ideas",
+  event: "Events",
+  work: "Works",
+};
+
+/** What the list shows, kept while the reader is away in a book. */
+const view = { query: "", kind: "any", work: "any" };
+
+function isListed(entry: EntrySummary): boolean {
+  const names = fold([entry.label, ...entry.aliases].join("\n"));
+  return (
+    (view.kind === "any" || entry.kind === view.kind) &&
+    (view.work === "any" || entry.works.includes(view.work)) &&
+    fold(view.query)
+      .split(/\s+/)
+      .every((word) => names.includes(word))
+  );
+}
+
+function renderSelect(name: "kind" | "work", label: string, options: [string, string][]): string {
+  if (!options.some(([value]) => value === view[name])) view[name] = "any";
+  const items = options.map(
+    ([value, text]) =>
+      `<option value="${escapeHtml(value)}"${value === view[name] ? " selected" : ""}>${escapeHtml(text)}</option>`,
+  );
+  return `<select class="plain-select" data-filter="${name}" aria-label="${label}">${items.join("")}</select>`;
+}
+
+/** Says how another entry is tied to this one, after its name. */
+function describeTie({ kind, is_outward }: Connection): string {
+  const ties: Record<EdgeKind, [outward: string, inward: string]> = {
+    mentions: ["mentioned here", "mentions this"],
+    cites: ["cited here", "cites this"],
+    influences: ["influenced by this", "influenced this"],
+    contrasts_with: ["in contrast", "in contrast"],
+    contemporary_with: ["at the same time", "at the same time"],
+    part_of: ["includes this", "part of this"],
+    member_of: ["has this as a member", "a member"],
+  };
+  return ties[kind][is_outward ? 0 : 1];
+}
+
+function renderMentions(
+  library: LibraryOverview,
+  { work_id, mentions, later }: EntryView["works"][number],
+): string {
+  const items = mentions.map((mention, i) => {
+    const link = passageLinkAttributes({
+      workId: work_id,
+      editionId: mention.edition_id,
+      sectionId: mention.section_id,
+      blockId: mention.block_id,
+    });
+    return `<li${i >= FIRST_MENTIONS ? " hidden" : ""}><a class="passage-link" ${link}><small>${escapeHtml(mention.section_title)}</small><q>${markMatches(mention.snippet, mention.name)}</q></a></li>`;
+  });
+  const more =
+    mentions.length > FIRST_MENTIONS
+      ? `<button type="button" class="link-btn" data-all-mentions>All ${mentions.length} mentions</button>`
+      : "";
+  const ahead =
+    later > 0
+      ? `<p class="further-on">${later} ${later === 1 ? "mention" : "mentions"} further on</p>`
+      : "";
+  return `
+    <section class="found-work">
+      <h3>${escapeHtml(titleOf(library, work_id))}</h3>
+      ${items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : ""}
+      ${more}${ahead}
+    </section>`;
+}
+
+function renderQuestion(library: LibraryOverview, match: NameMatch, index: number): string {
+  const title = escapeHtml(titleOf(library, match.doc_id));
+  return `
+    <section class="found-work" data-question="${index}">
+      <h3 id="question-${index}">${title}</h3>
+      ${match.quote ? `<p class="passage-quote"><q>${markMatches(match.quote, match.spellings[0] ?? "")}</q></p>` : ""}
+      <p>Has ${describeSpellings(match)}. Is it the same?</p>
+      <div class="name-answers" role="group" aria-labelledby="question-${index}">
+        <button type="button" class="ctrl-btn" data-answer="same">Same</button>
+        <button type="button" class="ctrl-btn" data-answer="different">Different</button>
+      </div>
+    </section>`;
+}
+
+function renderEntry(library: LibraryOverview, entry: EntryView): string {
+  const { card, works, connections, names_to_check } = entry;
+  if (card.spoiler_gated) {
+    return `<p class="page-note">You haven’t reached this entry yet. It opens once you’ve read far enough.</p>`;
+  }
+  const body = card.body?.replace(/^#\s+.*\n+/, "").trim();
+  const standing = card.wiki_path
+    ? `From your wiki, ${card.wiki_path}`
+    : card.status === "draft"
+      ? "Draft, not reviewed"
+      : "";
+  const sources = card.sources.flatMap((source) => source.title ?? []);
+  const books = [
+    ...works.map((work) => renderMentions(library, work)),
+    ...names_to_check.map((match, i) => renderQuestion(library, match, i)),
+  ];
+  const ties = connections.map(
+    (tie) =>
+      `<li><a href="${hrefOfEntry(tie.node_id)}">${escapeHtml(tie.label)}</a> <small>${describeTie(tie)}</small></li>`,
+  );
+  return `
+    <h2 class="entry-name">${escapeHtml(card.label)}</h2>
+    ${card.aliases.length > 0 ? `<p class="entry-about">${escapeHtml(card.aliases.join(", "))}</p>` : ""}
+    ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
+    <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderProtocolMarkdown(body)}</div>` : ""}</div>
+    ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
+    ${books.length > 0 ? `<section><h2>In your books</h2>${books.join("")}</section>` : ""}
+    ${ties.length > 0 ? `<section><h2>Connected to</h2><ul class="ties">${ties.join("")}</ul></section>` : ""}
+    ${sources.length > 0 ? `<section><h2>Sources</h2><ul class="ties">${[...new Set(sources)].map((title) => `<li>${escapeHtml(title)}</li>`).join("")}</ul></section>` : ""}`;
+}
+
+export interface CodexCallbacks {
+  tooltips: TooltipStack;
+  onOpenPassage: (link: PassageLink) => void;
+  onAnswerName: (match: NameMatch, answer: NameAnswer) => void;
+}
+
+/** Draws the list, and beside it the open entry, if there is one by that id. */
+export function renderCodex(
+  container: HTMLElement,
+  library: LibraryOverview,
+  list: EntryList,
+  open: { nodeId: string; entry: EntryView | null } | null,
+  cb: CodexCallbacks,
+): void {
+  const { entries, not_met } = list;
+  const hadFocus = container.querySelector(".entry-list")?.contains(document.activeElement);
+  const scrolledTo = container.querySelector(".entry-column")?.scrollTop ?? 0;
+
+  const held = Object.entries(kinds).filter(([kind]) => entries.some((e) => e.kind === kind));
+  const works = library.docs
+    .filter((work) => entries.some((entry) => entry.works.includes(work.work_id)))
+    .map((work): [string, string] => [work.work_id, work.title]);
+  const filters =
+    renderSelect("kind", "Kind", [["any", "All kinds"], ...held]) +
+    renderSelect("work", "Book", [["any", "in any book"], ...works]);
+
+  const page =
+    open === null
+      ? `<p class="page-note">${entries.length > 0 ? "Choose an entry to see where it comes up in your books." : "No entries yet. They come with the notes made for a book."}</p>`
+      : open.entry
+        ? renderEntry(library, open.entry)
+        : `<p class="page-note">There is no such entry in your codex.</p>`;
+
+  container.classList.toggle("has-entry", open !== null);
+  container.innerHTML = `
+    <div class="entry-column">
+      <header class="page-bar"><h1>Codex</h1><span class="shelf-count" role="status"></span></header>
+      <div class="entry-filters">
+        <input type="search" class="tt-input" placeholder="Filter by name" aria-label="Filter by name" value="${escapeHtml(view.query)}" />
+        <div>${filters}</div>
+      </div>
+      <ul class="entry-list"></ul>
+      ${not_met > 0 ? `<p class="further-on">${not_met} more you haven’t met yet</p>` : ""}
+    </div>
+    <div class="entry-page">
+      <header class="page-bar narrow-only"><a href="#codex">‹ Codex</a></header>
+      <article class="entry" tabindex="-1">${page}</article>
+    </div>`;
+
+  const items = container.querySelector<HTMLElement>(".entry-list")!;
+  const count = container.querySelector<HTMLElement>(".shelf-count")!;
+  const drawList = (): void => {
+    const listed = entries.filter(isListed);
+    items.innerHTML =
+      listed
+        .map((entry) => {
+          const isOpen = entry.node_id === open?.nodeId;
+          const books = entry.works.length > 1 ? `<small>${entry.works.length} books</small>` : "";
+          return `<li><a href="${hrefOfEntry(entry.node_id)}"${isOpen ? ' aria-current="true"' : ""}><span>${escapeHtml(entry.label)}</span>${books}</a></li>`;
+        })
+        .join("") || (entries.length > 0 ? `<li class="page-note">No entries match.</li>` : "");
+    count.textContent =
+      listed.length < entries.length
+        ? `${listed.length} of ${entries.length}`
+        : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
+  };
+  drawList();
+
+  container.querySelector("input")!.addEventListener("input", (ev) => {
+    view.query = (ev.target as HTMLInputElement).value;
+    drawList();
+  });
+  for (const select of container.querySelectorAll<HTMLSelectElement>("[data-filter]")) {
+    select.addEventListener("change", () => {
+      Object.assign(view, { [select.dataset.filter!]: select.value });
+      drawList();
+    });
+  }
+
+  const article = container.querySelector<HTMLElement>(".entry")!;
+  wirePassageLinks(article, cb.onOpenPassage);
+  wireProtocolLinks(article, cb.tooltips, (nodeId) => {
+    location.hash = hrefOfEntry(nodeId);
+  });
+  for (const btn of article.querySelectorAll<HTMLElement>("[data-all-mentions]")) {
+    btn.addEventListener("click", () => {
+      const rest = btn.parentElement!.querySelectorAll<HTMLElement>("li[hidden]");
+      for (const item of rest) item.hidden = false;
+      rest[0]?.querySelector("a")?.focus({ preventScroll: true });
+      btn.remove();
+    });
+  }
+  for (const btn of article.querySelectorAll<HTMLElement>("[data-answer]")) {
+    const index = Number(btn.closest<HTMLElement>("[data-question]")!.dataset.question);
+    btn.addEventListener("click", () => {
+      cb.onAnswerName(open!.entry!.names_to_check[index]!, btn.dataset.answer as NameAnswer);
+    });
+  }
+
+  container.querySelector(".entry-column")!.scrollTop = scrolledTo;
+  const current = items.querySelector<HTMLElement>("[aria-current]");
+  current?.scrollIntoView({ block: "nearest" });
+  if (hadFocus) current?.focus({ preventScroll: true });
+}

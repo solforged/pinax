@@ -7,6 +7,7 @@ import type {
   WorkSummary,
 } from "./types";
 import {
+  fold,
   groupVersions,
   isSameLanguage,
   languageName,
@@ -97,11 +98,6 @@ const view = {
   sorting: "author" as Sorting,
   selected: null as string | null,
 };
-
-/** Lowercase without accents, so that a plain keyboard finds any name. */
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-}
 
 function searchText(work: WorkSummary): string {
   const versions = work.versions.flatMap((v) => [

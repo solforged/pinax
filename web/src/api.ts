@@ -1,5 +1,8 @@
 import type {
   DocView,
+  EntryList,
+  EntryView,
+  FindResults,
   HorizonParam,
   LibraryOverview,
   MarkMove,
@@ -32,6 +35,8 @@ function appendHorizon(params: URLSearchParams, docId: string | null, horizon: H
     params.set("horizon_ord", String(horizon.ord));
   } else if (horizon.mode === "historical_era") {
     params.set("horizon_era", horizon.era);
+  } else if (horizon.mode === "marks") {
+    params.set("horizon", "marks");
   }
 }
 
@@ -70,6 +75,26 @@ export const api = {
     const params = new URLSearchParams({ doc: docId, edition, q: query, limit: "30" });
     appendHorizon(params, docId, horizon);
     return fetchJson(`/api/v1/search?${params.toString()}`);
+  },
+
+  /** Searches every book as far as it has been read, or to the end of those in `whole`. */
+  find(
+    query: string,
+    options: { workId: string | null; prefer: string[]; whole: string[] },
+  ): Promise<FindResults> {
+    const params = new URLSearchParams({ q: query });
+    if (options.workId) params.set("doc", options.workId);
+    if (options.prefer.length > 0) params.set("prefer", options.prefer.join(","));
+    if (options.whole.length > 0) params.set("whole", options.whole.join(","));
+    return fetchJson(`/api/v1/find?${params.toString()}`);
+  },
+
+  getEntries(): Promise<EntryList> {
+    return fetchJson("/api/v1/entries");
+  },
+
+  getEntry(nodeId: string): Promise<EntryView> {
+    return fetchJson(`/api/v1/entries/${encodeURIComponent(nodeId)}`);
   },
 
   getNode(nodeId: string, docId: string | null, horizon: HorizonParam): Promise<ResolvedCard> {
