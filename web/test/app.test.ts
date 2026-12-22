@@ -64,6 +64,28 @@ test("a corrected detail shows everywhere until it is taken back", async () => {
   await pinax.see("#about h1", "Theses on Feuerbach");
 });
 
+test("who wrote a chapter can be told, and taken back", async () => {
+  const list = "[data-chapters-of]";
+  const chapter = `${list} .fact:first-child`;
+  await using pinax = await Pinax.open(`#about/${NOVEL}`);
+  await pinax.click(`${list} summary`);
+  await pinax.click(`${chapter} [data-change]`);
+  await pinax.fill(`${chapter} input`, "Zosima; Alyosha");
+  await pinax.press("Enter");
+  // The list stays unfolded when the page is drawn again.
+  await pinax.see(chapter, "Zosima; Alyosha You");
+
+  await pinax.go(`#read/${NOVEL}`);
+  await pinax.see(".book-title", "The Brothers Karamazov");
+  const named = await pinax.ask(() => document.querySelector(".toc-btn small")?.textContent);
+  expect(named).toBe("Zosima, Alyosha");
+
+  await pinax.go(`#about/${NOVEL}`);
+  await pinax.see(`${list} summary`, "1 of 3 named");
+  await pinax.click("[data-undo-all]");
+  await pinax.see(`${list} summary`, "named", true);
+});
+
 test("what Wikidata gives otherwise is asked about until it is settled", async () => {
   const ask = `tr[data-work="${THESES}"] .ask`;
   await using pinax = await Pinax.open("#library", {
