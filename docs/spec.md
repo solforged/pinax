@@ -34,6 +34,8 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
       bodies/           # Optional Markdown bodies (<slug>.md)
   events/
     <host>-YYYY-MM.jsonl  # Append-only per-host UserEvent log (schema: 1)
+  removed/
+    <removal_id>/         # What one removal took out, laid out as above (§3.7); never loaded
 ```
 
 Identifiers (`work_id`, `edition_id`, `overlay_id`, `section_id`, `block_id`) use lowercase ASCII letters, digits, `.`, `-`, and `_`.
@@ -141,9 +143,13 @@ A version read alone also returns `quoted` when other works in the library quote
 
 The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back, and an empty text clears a field that may be absent. A corrected field is shown with `details_from` set to `reader`. Importing again therefore never undoes a correction. Looking a work up elsewhere, as in Wikidata, writes to the files and names the source in `details_from`.
 
-### 3.7 Adding and replacing a version
+`describe_work(work_id)` → `AboutWork` lists every detail of a work and of each version with where it came from and, for a corrected one, what was imported. It also gives each version's length and the versions that are lined up with it.
 
-Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing a version is an explicit act: remove its directory, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4). The first version ingested becomes the `base`.
+### 3.7 Adding, replacing and removing a version
+
+Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing a version is an explicit act: remove it, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4). The first version ingested becomes the `base`.
+
+Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
 
 An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
 

@@ -23,6 +23,40 @@ const oldLanguages: Record<string, string> = {
   grc: "Ancient Greek",
 };
 
+/** Languages offered besides those already in the library. */
+const LANGUAGES =
+  "ang ar bg ca cs cu cy da de el en es et eu fa fi fr ga got grc he hi hr hu hy is it ja ka ko la lt lv nl no pl pt ro ru sa sk sl sq sr sv syc tr uk vi zh";
+
+/** Lists languages to choose from: `known` ones, given by tag, and the usual ones. */
+export function renderLanguages(known: string[], chosen: string): string {
+  // A tag in use, such as en-GB, stands for its language, so that keeping it is no change.
+  const tags = new Map(
+    [...LANGUAGES.split(" "), ...known, ...(chosen ? [chosen] : [])].map((tag) => [
+      languageName(tag),
+      tag,
+    ]),
+  );
+  return [...tags]
+    .sort(([a], [b]) => a.localeCompare(b, "en"))
+    .map(
+      ([name, tag]) =>
+        `<option value="${escapeHtml(tag)}"${tag === chosen ? " selected" : ""}>${escapeHtml(name)}</option>`,
+    )
+    .join("");
+}
+
+/** Names are separated by semicolons, since many a file writes one as "Butler, Samuel". */
+export function splitNames(typed: string): string[] {
+  return typed
+    .split(";")
+    .map((name) => name.trim())
+    .filter(Boolean);
+}
+
+export function joinNames(names: string[]): string {
+  return names.join("; ");
+}
+
 /** What a plain keyboard has for letters and signs it lacks, where they are not just accented. */
 const plainLetters: Record<string, string> = {
   ł: "l",

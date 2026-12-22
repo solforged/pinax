@@ -3,11 +3,11 @@ use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
     LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError,
-    OpenError, OpenWork, SCHEMA_VERSION, UserEvent, check_changes, check_note_change,
-    describe_entry, find_in_library, link_confirmed_names, list_entries, list_notes, open_work,
-    resolve_codex, resolve_hover, resolve_library_overview, resolve_node, resolve_node_at_marks,
-    resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
-    validate_library,
+    OpenError, OpenWork, SCHEMA_VERSION, StoreError, UserEvent, check_changes, check_note_change,
+    describe_entry, describe_work, find_in_library, link_confirmed_names, list_entries, list_notes,
+    open_work, resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
+    resolve_work_links, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -99,6 +99,19 @@ struct DetailsReq {
     /// Version to correct; the work itself when not given.
     edition_id: Option<String>,
     changes: DetailChanges,
+}
+
+#[derive(Deserialize)]
+struct RemoveReq {
+    work_id: String,
+    /// The one version to remove; the whole work when not given.
+    edition_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PutBackReq {
+    /// What `remove` answered with.
+    removed: String,
 }
 
 #[derive(Deserialize)]
@@ -416,6 +429,13 @@ pub fn dispatch_api(
             };
             ApiResponse::json(200, &find_in_library(library, find))
         }
+        ("GET", p) if p.starts_with("/api/v1/works/") => {
+            let work_id = percent_decode(&p["/api/v1/works/".len()..]);
+            match describe_work(library, &work_id) {
+                Some(about) => ApiResponse::json(200, &about),
+                None => ApiResponse::error(404, format!("work '{work_id}' not found")),
+            }
+        }
         ("GET", "/api/v1/entries") => ApiResponse::json(200, &list_entries(library)),
         ("GET", p) if p.starts_with("/api/v1/entries/") => {
             let raw_id = percent_decode(&p["/api/v1/entries/".len()..]);
@@ -654,6 +674,30 @@ pub fn dispatch_api(
             Ok(check) => ApiResponse::json(200, &check),
             Err(refusal) => refusal,
         },
+        ("POST", "/api/v1/books/remove") => {
+            let req: RemoveReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let removed = store
+                .remove(library, &req.work_id, req.edition_id.as_deref(), Utc::now())
+                .and_then(|id| {
+                    *library = store.load_placed()?;
+                    Ok(serde_json::json!({ "removed": id }))
+                });
+            answer_move(removed)
+        }
+        ("POST", "/api/v1/books/put-back") => {
+            let req: PutBackReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let back = store.put_back(&req.removed).and_then(|()| {
+                *library = store.load_placed()?;
+                Ok(serde_json::json!({ "ok": true }))
+            });
+            answer_move(back)
+        }
         // The body is the file itself, so what the reader said of it is in the address.
         ("POST", "/api/v1/books") => {
             let said = query.get("book").map_or("", String::as_str);
@@ -781,6 +825,18 @@ pub fn dispatch_api(
             }
         }
         _ => ApiResponse::error(404, format!("unknown route {method} {raw_path}")),
+    }
+}
+
+/// Answers a request that moved a book's files.
+fn answer_move(done: Result<serde_json::Value, StoreError>) -> ApiResponse {
+    match done {
+        Ok(answer) => ApiResponse::json(200, &answer),
+        Err(err @ StoreError::NoSuchBook) => ApiResponse::error(404, err.to_string()),
+        Err(err @ (StoreError::Needed(_) | StoreError::AlreadyExists(_))) => {
+            ApiResponse::error(409, err.to_string())
+        }
+        Err(err) => ApiResponse::error(500, err.to_string()),
     }
 }
 
@@ -944,6 +1000,7 @@ fn mime_for(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pinax_protocol::{DetailField, DetailValue};
 
     fn fixture_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1118,6 +1175,80 @@ mod tests {
     }
 
     #[test]
+    fn a_book_can_be_removed_and_put_back() {
+        const MARX: &str = "marx-theses-on-feuerbach";
+        let temp = std::env::temp_dir().join(format!("pinax-removed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        copy_dir(&fixture_root().join("fixtures/library"), &temp);
+        // Footnotes that came with the German text.
+        let notes = temp.join("overlays/german-notes");
+        let german = temp.join("docs").join(MARX).join("original-1845");
+        let block = fs::read_to_string(german.join("blocks.jsonl")).unwrap();
+        let block: serde_json::Value = serde_json::from_str(block.lines().next().unwrap()).unwrap();
+        let text = block["text"].as_str().unwrap();
+        let word = text.split_whitespace().next().unwrap();
+        fs::create_dir_all(&notes).unwrap();
+        let write = |file: &str, json: serde_json::Value| {
+            fs::write(notes.join(file), format!("{json}\n")).unwrap();
+        };
+        write("overlay.json", serde_json::json!({
+            "schema": 1, "overlay_id": "german-notes", "kind": "editorial",
+            "target_works": [MARX], "provenance": "grounded", "status": "stable",
+        }));
+        write("nodes.jsonl", serde_json::json!({
+            "id": format!("work:{MARX}/fn-1"), "kind": "passage", "label": "Note 1",
+            "summary": "A note.", "provenance": "grounded", "status": "stable",
+        }));
+        write("anchors.jsonl", serde_json::json!({
+            "id": "fn-ref-1", "target": format!("work:{MARX}/fn-1"), "role": "footnote_ref",
+            "provenance": "grounded",
+            "anchor": {
+                "doc_id": MARX, "edition_id": "original-1845", "block_id": block["id"],
+                "start": 0, "end": word.len(), "quote": { "exact": word, "prefix": "", "suffix": "" },
+            },
+        }));
+
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let mut lib = store.load_placed().unwrap();
+        let held = |lib: &LibraryState| {
+            let versions = lib.works.details().map(|(_, versions)| versions.len()).sum::<usize>();
+            (lib.works.len(), versions, lib.overlays.contains_key("german-notes"))
+        };
+        let post = |lib: &mut LibraryState, path: &str, body: serde_json::Value| {
+            let path = format!("/api/v1/books/{path}");
+            let body = body.to_string();
+            let resp = dispatch_api(lib, &store, "test-host", "POST", &path, body.as_bytes());
+            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+            (resp.status, json)
+        };
+        let book = |edition: Option<&str>| serde_json::json!({ "work_id": MARX, "edition_id": edition });
+        assert_eq!(held(&lib), (3, 4, true));
+
+        // The English version is the base, so the German one needs it.
+        assert_eq!(post(&mut lib, "remove", book(Some("public-domain-1845"))).0, 409);
+        assert_eq!(post(&mut lib, "remove", book(Some("no-such"))).0, 404);
+        assert_eq!(held(&lib), (3, 4, true));
+
+        // A version takes its own footnotes with it.
+        let (status, german) = post(&mut lib, "remove", book(Some("original-1845")));
+        assert_eq!((status, held(&lib)), (200, (3, 3, false)));
+        // With the work gone as well, there is nothing to put the version back into.
+        let (status, work) = post(&mut lib, "remove", book(None));
+        assert_eq!((status, held(&lib)), (200, (2, 2, false)));
+        assert_eq!(post(&mut lib, "put-back", german.clone()).0, 404);
+        assert_eq!(post(&mut lib, "put-back", work.clone()).0, 200);
+        assert_eq!(post(&mut lib, "put-back", german).0, 200);
+        assert_eq!(held(&lib), (3, 4, true));
+        assert_eq!(validate_library(&store.load().unwrap()).errors(), 0);
+        assert_eq!(fs::read_dir(temp.join("removed")).unwrap().count(), 0);
+
+        for id in [work["removed"].as_str().unwrap(), "..", ""] {
+            assert_eq!(post(&mut lib, "put-back", serde_json::json!({ "removed": id })).0, 404);
+        }
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
     fn details_can_be_corrected_and_restored_for_a_work_or_a_version() {
         let temp = std::env::temp_dir().join(format!("pinax-details-{}", std::process::id()));
         let _ = fs::remove_dir_all(&temp);
@@ -1159,6 +1290,18 @@ mod tests {
         assert_eq!(post("null", r#"{"authors":"K. Marx"}"#).0, 400);
         assert_eq!(post("null", r#"{"base":"original-1845"}"#).0, 400);
         assert_eq!(post(r#""no-such-version""#, r#"{"title":"T"}"#).0, 404);
+
+        // The work's page tells what was corrected from what was imported.
+        let about = describe_work(&lib, "marx-theses-on-feuerbach").unwrap();
+        let detail = |field| about.details.iter().find(|d| d.field == field).unwrap();
+        let names = |name: &str| Some(DetailValue::Names(vec![name.to_owned()]));
+        let authors = detail(DetailField::Authors);
+        assert_eq!(authors.shown.value, names("K. Marx"));
+        assert_eq!(authors.shown.from.as_deref(), Some("reader"));
+        assert_eq!(authors.imported.as_ref().unwrap().value, names("Karl Marx"));
+        assert_eq!(detail(DetailField::Written).imported, None);
+        assert_eq!(about.versions[0].needed_by, ["original-1845"]);
+        assert!(about.versions[0].words > 0 && about.versions[1].needed_by.is_empty());
         let _ = fs::remove_dir_all(&temp);
     }
 

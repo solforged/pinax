@@ -1,3 +1,4 @@
+pub mod about;
 pub mod across;
 pub mod details;
 pub mod interop;
@@ -16,12 +17,14 @@ pub mod validate;
 pub mod wikidata;
 pub mod works;
 
+pub use about::{AboutVersion, AboutWork, describe_work};
 pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
 pub use details::{
-    Corrections, DetailChanges, DetailError, DetailField, DetailValue, check_changes,
+    Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Sourced,
+    check_changes,
 };
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,

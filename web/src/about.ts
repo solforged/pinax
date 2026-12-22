@@ -1,0 +1,341 @@
+import { escapeHtml } from "./markdown";
+import type {
+  AboutVersion,
+  AboutWork,
+  Contributor,
+  Detail,
+  DetailChanges,
+  DetailField,
+  DetailValue,
+  LibraryOverview,
+  VersionSummary,
+  WorkSummary,
+} from "./types";
+import {
+  isSameLanguage,
+  joinNames,
+  languageName,
+  renderLanguages,
+  splitNames,
+  versionName,
+} from "./versions";
+
+const numbers = new Intl.NumberFormat("en");
+
+/** Changes to the work, or to the version named. */
+export interface DetailEdit {
+  editionId: string | null;
+  changes: DetailChanges;
+}
+
+interface Row {
+  /** Tells the row from the others on the page. */
+  key: string;
+  editionId: string | null;
+  label: string;
+  /** What the row says, which for translators or editors is only part of the field. */
+  detail: Detail;
+  /** The field as it is saved. */
+  whole: Detail;
+  kind: "text" | "names" | "language";
+  /** Which of the contributors it lists. */
+  role?: Contributor["role"];
+  isRequired: boolean;
+}
+
+const workRows: [DetailField, string, Row["kind"]][] = [
+  ["title", "Title", "text"],
+  ["original_title", "Original title", "text"],
+  ["authors", "Author", "names"],
+  ["written", "Written", "text"],
+  ["language", "Written in", "language"],
+];
+
+const versionRows: [DetailField, string, Row["kind"], Contributor["role"]?][] = [
+  ["title", "Title", "text"],
+  ["name", "Known as", "text"],
+  ["contributors", "Translator", "names", "translator"],
+  ["contributors", "Editor", "names", "editor"],
+  ["language", "Language", "language"],
+  ["published", "Published", "text"],
+  ["license", "License", "text"],
+  ["credits", "Credits", "text"],
+];
+
+/** Narrows the contributors to those with one role, which may be as imported when others are not. */
+function narrowTo(role: Contributor["role"], { field, from, value, imported }: Detail): Detail {
+  const inRole = (people: DetailValue | null): Contributor[] =>
+    ((people ?? []) as Contributor[]).filter((person) => person.role === role);
+  const now = inRole(value);
+  if (!imported) return { field, from, value: now, imported };
+  const before = inRole(imported.value);
+  const isSame = now.map((p) => p.name).join("\n") === before.map((p) => p.name).join("\n");
+  return isSame
+    ? { field, from: imported.from, value: now, imported: null }
+    : { field, from, value: now, imported: { from: imported.from, value: before } };
+}
+
+function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
+  const find = (details: Detail[], field: DetailField): Detail =>
+    details.find((detail) => detail.field === field)!;
+  const shared = workRows.map(([field, label, kind]): Row => {
+    const detail = find(about.details, field);
+    const isRequired = field === "title" || field === "authors";
+    return { key: field, editionId: null, label, detail, whole: detail, kind, isRequired };
+  });
+  const versions = about.versions.flatMap(({ edition_id, details }) => {
+    const { language } = work.versions.find((v) => v.edition_id === edition_id)!;
+    const isOriginal = work.language !== null && isSameLanguage(language, work.language);
+    return versionRows
+      .map(([field, label, kind, role]): Row => {
+        const whole = find(details, field);
+        return {
+          key: `${edition_id}/${role ?? field}`,
+          editionId: edition_id,
+          label,
+          detail: role ? narrowTo(role, whole) : whole,
+          whole,
+          kind,
+          ...(role ? { role } : {}),
+          isRequired: field === "title" || field === "language",
+        };
+      })
+      .filter((row) => {
+        const { detail, role } = row;
+        if (detail.from === "reader") return true;
+        if (detail.field === "title") return detail.value !== work.title;
+        const isExpected =
+          role === "translator" ? !isOriginal : !["license", "credits"].includes(detail.field);
+        return isExpected || typedOf(detail.value) !== "";
+      });
+  });
+  return [...shared, ...versions];
+}
+
+/** A value as it is typed, which for a language is its tag. */
+function typedOf(value: DetailValue | null): string {
+  if (value === null || typeof value === "string") return value ?? "";
+  return joinNames(value.map((item) => (typeof item === "string" ? item : item.name)));
+}
+
+function shownOf({ kind }: Row, value: DetailValue | null): string {
+  const typed = typedOf(value);
+  return kind === "language" && typed ? languageName(typed) : typed;
+}
+
+function valueOf({ kind, role, whole }: Row, typed: string): DetailValue {
+  if (kind !== "names") return typed;
+  const names = splitNames(typed);
+  if (!role) return names;
+  const others = (whole.value as Contributor[]).filter((person) => person.role !== role);
+  return [...others, ...names.map((name) => ({ name, role }))];
+}
+
+/** Brings back what a field says now, once it has been changed. */
+function undoOf({ field, from, value }: Detail): DetailChanges {
+  return { [field]: from === "reader" ? (value ?? "") : null };
+}
+
+function renderSource(from: string | null): string {
+  const item = from === null ? null : /^wd:(Q\d+)$/.exec(from)?.[1];
+  if (item) {
+    return `<a href="https://www.wikidata.org/wiki/${item}" target="_blank" rel="noreferrer">Wikidata</a>`;
+  }
+  if (from === "reader") return `<b>You</b>`;
+  return from === null ? "File" : escapeHtml(from[0]!.toUpperCase() + from.slice(1));
+}
+
+function renderRow(row: Row): string {
+  const { key, label, detail } = row;
+  const shown = shownOf(row, detail.value);
+  const source = shown || detail.from ? renderSource(detail.from) : "";
+  return `
+    <div class="fact" data-key="${escapeHtml(key)}">
+      <dt>${label}</dt>
+      <dd class="fact-value${shown ? "" : " is-absent"}">${escapeHtml(shown || "Not given")}</dd>
+      <dd class="fact-from">${source}</dd>
+      <dd><button type="button" class="link-btn" data-change aria-label="${shown ? "Change" : "Add"}: ${label}">${shown ? "Change" : "Add"}</button></dd>
+    </div>`;
+}
+
+function renderForm(row: Row, languages: string[]): string {
+  const { label, detail, kind, isRequired } = row;
+  const typed = typedOf(detail.value);
+  const input =
+    kind === "language"
+      ? `<select class="tt-input" name="value" aria-label="${label}">${isRequired ? "" : `<option value="">Not known</option>`}${renderLanguages(languages, typed)}</select>`
+      : `<input class="tt-input" name="value" aria-label="${label}" value="${escapeHtml(typed)}"${isRequired ? " required" : ""} />`;
+  const imported = detail.imported;
+  const restore = imported
+    ? `<button type="button" class="link-btn" data-restore>Go back to ${imported.value === null || !shownOf(row, imported.value) ? "nothing" : `“${escapeHtml(shownOf(row, imported.value))}”`}, from ${imported.from === null ? "the file" : renderSource(imported.from).replace(/<[^>]+>/g, "")}</button>`
+    : "";
+  return `
+    <dt>${label}</dt>
+    <dd class="fact-edit">
+      <form>
+        ${input}
+        ${kind === "names" ? `<small>Put a semicolon between several people.</small>` : ""}
+        ${restore}
+        <div class="name-answers">
+          <button type="submit" class="ctrl-btn is-main">Save</button>
+          <button type="button" class="ctrl-btn" data-cancel>Cancel</button>
+        </div>
+      </form>
+    </dd>`;
+}
+
+/** How a version goes beside the work's others. */
+function describePlaces(
+  version: VersionSummary,
+  about: AboutVersion,
+  nameOf: (editionId: string) => string,
+): string {
+  if (version.places === null) return "Can’t be read beside the others";
+  if (version.places.source === "aligned") {
+    return `Lined up by comparing it with ${nameOf(version.places.via)}`;
+  }
+  return about.needed_by.length > 0
+    ? "The others are lined up with this one"
+    : "Numbered by its editors";
+}
+
+function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): string {
+  const version = work.versions.find((v) => v.edition_id === about.edition_id)!;
+  const isOnly = work.versions.length === 1;
+  const nameOf = (id: string): string =>
+    versionName(work.versions.find((v) => v.edition_id === id)!);
+  const fact = (label: string, value: string): string =>
+    `<div class="fact"><dt>${label}</dt><dd class="fact-value">${escapeHtml(value)}</dd></div>`;
+  const chapters = about.chapters > 1 ? ` in ${numbers.format(about.chapters)} chapters` : "";
+  let removal = `<button type="button" class="link-btn" data-remove="${escapeHtml(about.edition_id)}">Remove this version</button>`;
+  if (isOnly) removal = "";
+  else if (about.needed_by.length > 0) {
+    const others = new Intl.ListFormat("en").format(about.needed_by.map(nameOf));
+    const verb = about.needed_by.length === 1 ? "is" : "are";
+    removal = `<p>This version can’t be removed while ${escapeHtml(others)} ${verb} lined up with it.</p>`;
+  }
+  return `
+    <section>
+      <h2>${isOnly ? "This version" : escapeHtml(versionName(version))}</h2>
+      <dl>
+        ${rows.filter((row) => row.editionId === about.edition_id).map(renderRow).join("")}
+        ${fact("Length", `${numbers.format(about.words)} words${chapters}`)}
+        ${isOnly ? "" : fact("Side by side", describePlaces(version, about, nameOf))}
+      </dl>
+      ${removal}
+    </section>`;
+}
+
+export interface AboutCallbacks {
+  /** Saves edits and draws the page again; `undo` holds the edits that take them back. */
+  onSave: (edits: DetailEdit[], undo: DetailEdit[]) => Promise<void>;
+  onAddVersion: () => void;
+  /** Removes a version, or the whole work. */
+  onRemove: (editionId: string | null) => void;
+}
+
+/** Shows where every detail of a work came from, and lets the reader correct it. */
+export function renderAbout(
+  container: HTMLElement,
+  library: LibraryOverview,
+  about: AboutWork,
+  cb: AboutCallbacks,
+): void {
+  const work = library.docs.find((w) => w.work_id === about.work_id)!;
+  const rows = rowsOf(work, about);
+  const languages = library.docs.flatMap((w) => [
+    w.language ?? [],
+    ...w.versions.map((v) => v.language),
+  ]).flat();
+  const isMine = rows.some((row) => row.detail.from === "reader");
+  const count = work.versions.length;
+  container.innerHTML = `
+    <header class="page-bar">
+      <a class="ctrl-btn" href="#library">‹ Library</a>
+      ${isMine ? `<button type="button" class="ctrl-btn" data-undo-all>Undo my changes</button>` : ""}
+    </header>
+    <h1>${escapeHtml(work.title)}</h1>
+    <p>${escapeHtml([work.authors.join(", "), work.written].filter(Boolean).join(", "))}</p>
+    <section>
+      <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
+      <dl>${rows.filter((row) => row.editionId === null).map(renderRow).join("")}</dl>
+    </section>
+    ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
+    <section>
+      <h2>In your library</h2>
+      <p>Removing this work${count === 1 ? "" : " takes out every version, but"} keeps your notes and its codex entries. Its files go to the “removed” folder in your library.</p>
+      <div class="name-answers">
+        <button type="button" class="ctrl-btn" data-add-version>Add another version</button>
+        <button type="button" class="ctrl-btn" data-remove="">Remove this work</button>
+      </div>
+    </section>`;
+
+  const itemOf = (row: Row): HTMLElement =>
+    container.querySelector<HTMLElement>(`[data-key="${CSS.escape(row.key)}"]`)!;
+  const focusOn = (row: Row): void => {
+    itemOf(row).querySelector<HTMLElement>("[data-change]")?.focus({ preventScroll: true });
+  };
+
+  const wire = (row: Row): void => {
+    itemOf(row).querySelector("[data-change]")!.addEventListener("click", () => edit(row));
+  };
+  const edit = (row: Row): void => {
+    const item = itemOf(row);
+    item.classList.add("is-open");
+    item.innerHTML = renderForm(row, languages);
+    const form = item.querySelector("form")!;
+    const input = form.querySelector<HTMLInputElement | HTMLSelectElement>("[name=value]")!;
+    const close = (): void => {
+      item.outerHTML = renderRow(row);
+      wire(row);
+      focusOn(row);
+    };
+    const save = async (value: DetailValue | null): Promise<void> => {
+      const { editionId, whole } = row;
+      await cb.onSave(
+        [{ editionId, changes: { [whole.field]: value } }],
+        [{ editionId, changes: undoOf(whole) }],
+      );
+      if (container.querySelector(`[data-key="${CSS.escape(row.key)}"]`)) focusOn(row);
+    };
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      input.value = input.value.trim();
+      if (!form.reportValidity()) return;
+      if (input.value === typedOf(row.detail.value)) close();
+      else void save(valueOf(row, input.value));
+    });
+    form.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") close();
+    });
+    form.querySelector("[data-cancel]")!.addEventListener("click", close);
+    form.querySelector("[data-restore]")?.addEventListener("click", () => {
+      // Going back with the translator leaves a corrected editor alone.
+      void save(row.role ? valueOf(row, typedOf(row.detail.imported!.value)) : null);
+    });
+    input.focus();
+    if (input instanceof HTMLInputElement) input.select();
+  };
+  rows.forEach(wire);
+
+  container.querySelector("[data-undo-all]")?.addEventListener("click", () => {
+    const edits: DetailEdit[] = [];
+    const undo: DetailEdit[] = [];
+    for (const editionId of [null, ...about.versions.map((v) => v.edition_id)]) {
+      // Translators and editors are one field.
+      const mine = new Map(
+        rows
+          .filter((row) => row.editionId === editionId && row.detail.from === "reader")
+          .map(({ whole }) => [whole.field, whole]),
+      );
+      if (mine.size === 0) continue;
+      edits.push({ editionId, changes: Object.fromEntries([...mine.keys()].map((f) => [f, null])) });
+      undo.push({ editionId, changes: Object.assign({}, ...[...mine.values()].map(undoOf)) });
+    }
+    void cb.onSave(edits, undo);
+  });
+  container.querySelector("[data-add-version]")!.addEventListener("click", cb.onAddVersion);
+  for (const btn of container.querySelectorAll<HTMLElement>("[data-remove]")) {
+    btn.addEventListener("click", () => cb.onRemove(btn.dataset.remove || null));
+  }
+}

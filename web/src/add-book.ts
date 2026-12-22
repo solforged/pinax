@@ -2,25 +2,13 @@ import { api } from "./api";
 import { escapeHtml } from "./markdown";
 import { titleOf } from "./names";
 import type { AddedBook, BookCheck, BookToAdd, LibraryOverview } from "./types";
-import { fold, languageName, versionName } from "./versions";
-
-/** Languages offered besides those of the library and of the file. */
-const LANGUAGES =
-  "ang ar bg ca cs cu cy da de el en es et eu fa fi fr ga got grc he hi hr hu hy is it ja ka ko la lt lv nl no pl pt ro ru sa sk sl sq sr sv syc tr uk vi zh";
+import { fold, joinNames, renderLanguages, splitNames, versionName } from "./versions";
 
 const collator = new Intl.Collator("en");
 const numbers = new Intl.NumberFormat("en");
 
 function count(n: number, one: string): string {
   return `${numbers.format(n)} ${one}${n === 1 ? "" : "s"}`;
-}
-
-/** Names are separated by semicolons, since many a file writes one as "Homer, Samuel". */
-function splitNames(typed: string): string[] {
-  return typed
-    .split(";")
-    .map((name) => name.trim())
-    .filter(Boolean);
 }
 
 /** A title as far as versions of a work share it: without its article or subtitle. */
@@ -40,21 +28,6 @@ function likelyWork(library: LibraryOverview, title: string): string {
     ),
   );
   return found?.work_id ?? "";
-}
-
-function renderLanguages(library: LibraryOverview, check: BookCheck, chosen: string): string {
-  const known = library.docs.flatMap((work) => work.language ?? []);
-  // The file's own tag, such as en-GB, stands for its language, so that keeping it is no change.
-  const tags = new Map(
-    [...LANGUAGES.split(" "), ...known, check.language].map((tag) => [languageName(tag), tag]),
-  );
-  return [...tags]
-    .sort(([a], [b]) => collator.compare(a, b))
-    .map(
-      ([name, tag]) =>
-        `<option value="${escapeHtml(tag)}"${tag === chosen ? " selected" : ""}>${escapeHtml(name)}</option>`,
-    )
-    .join("");
 }
 
 function renderSections({ sections }: BookCheck): string {
@@ -107,8 +80,9 @@ function renderNames({ names }: BookCheck): string {
     <p class="add-hint">Once it’s added, “Find names shared with other books” asks whether each is the same${more}.</p>`;
 }
 
-function renderCheck(library: LibraryOverview, check: BookCheck): string {
-  const likely = likelyWork(library, check.title);
+function renderCheck(library: LibraryOverview, check: BookCheck, workId: string | null): string {
+  const likely = workId ?? likelyWork(library, check.title);
+  const languages = library.docs.flatMap((work) => work.language ?? []);
   const works = [...library.docs]
     .sort((a, b) => collator.compare(a.title, b.title))
     .map(
@@ -136,15 +110,15 @@ function renderCheck(library: LibraryOverview, check: BookCheck): string {
         <label>This is <select class="tt-input" name="work"><option value="">A new work</option>${works.join("")}</select></label>
         <fieldset data-for="new">
           ${field("title", "Title", check.title, "required")}
-          ${field("authors", "Author", check.authors.join("; "))}
-          <label>Written in <select class="tt-input" name="original"><option value="">Not known</option>${renderLanguages(library, check, original)}</select></label>
+          ${field("authors", "Author", joinNames(check.authors))}
+          <label>Written in <select class="tt-input" name="original"><option value="">Not known</option>${renderLanguages(languages, original)}</select></label>
           ${field("written", "Year written", "", 'placeholder="Such as 1866"')}
         </fieldset>
         <p class="add-hint" data-for="existing">Pinax compares it with the versions you have, so that you can read them side by side.</p>
         <fieldset>
           <legend>This version</legend>
-          <label>Language <select class="tt-input" name="language">${renderLanguages(library, check, check.language)}</select></label>
-          ${field("translators", "Translator", check.translators.join("; "))}
+          <label>Language <select class="tt-input" name="language">${renderLanguages(languages, check.language)}</select></label>
+          ${field("translators", "Translator", joinNames(check.translators))}
           ${field("published", "Published", "", 'placeholder="Such as 1914"')}
         </fieldset>
         <p class="add-hint">Put a semicolon between several people.</p>
@@ -175,14 +149,21 @@ function readForm(form: HTMLFormElement): BookToAdd {
   };
 }
 
-/** Asks for an EPUB, shows what is in it, and adds it once the reader agrees. */
-export function openAddBook(library: LibraryOverview, onAdded: (added: AddedBook) => void): void {
+/**
+ * Asks for an EPUB, shows what is in it, and adds it once the reader agrees. It is taken for a
+ * version of `workId` when that is given.
+ */
+export function openAddBook(
+  library: LibraryOverview,
+  workId: string | null,
+  onAdded: (added: AddedBook) => void,
+): void {
   const dialog = document.createElement("dialog");
   dialog.className = "add-book";
   dialog.setAttribute("aria-labelledby", "add-title");
   dialog.innerHTML = `
     <header>
-      <h2 id="add-title">Add a book</h2>
+      <h2 id="add-title">${workId ? `Add a version of ${escapeHtml(titleOf(library, workId))}` : "Add a book"}</h2>
       <span class="add-file"></span>
       <button type="button" class="ctrl-btn" data-cancel>Cancel</button>
       <button type="submit" class="ctrl-btn is-main" form="add-form" hidden>Add to library</button>
@@ -223,7 +204,7 @@ export function openAddBook(library: LibraryOverview, onAdded: (added: AddedBook
     find("#add-title").textContent = "Check before adding";
     find(".add-file").textContent = file.name;
     dialog.classList.add("is-checking");
-    body.innerHTML = renderCheck(library, check);
+    body.innerHTML = renderCheck(library, check, workId);
     add.hidden = false;
 
     const form = find<HTMLFormElement>("#add-form");

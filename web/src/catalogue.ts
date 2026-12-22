@@ -1,3 +1,4 @@
+import { hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
 import type {
   LibraryOverview,
@@ -376,6 +377,7 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     <p>${escapeHtml(about)}</p>
     ${progress === "unread" ? "" : `<div class="panel-read">${renderRuler(work.outline, work.block_count, work.read_to)}<span class="read-to">${escapeHtml(describeReadTo(work.outline, work.block_count, work.read_to))}</span></div>`}
     <a class="read-btn" href="${hrefOf(work)}">${verb}${beside}</a>
+    <a class="about-link" href="${hrefOfWork(work.work_id)}">About this work</a>
     <div class="panel-versions">${renderVersions(work, chosen)}</div>
     <section>
       <h3>Codex</h3>

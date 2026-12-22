@@ -1,3 +1,4 @@
+import { type DetailEdit, renderAbout } from "./about";
 import { openAddBook } from "./add-book";
 import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./catalogue";
@@ -14,6 +15,7 @@ import "./styles.css";
 import { TooltipStack } from "./tooltips";
 import {
   hashOf,
+  linkTo,
   parseHash,
   renderVersionMenu,
   saveVersions,
@@ -97,7 +99,7 @@ const LIBRARY_HASH = "#library";
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
-type Page = "library" | "codex" | "notes" | "find";
+type Page = "library" | "about" | "codex" | "notes" | "find";
 
 /** The hash of the page on screen when it is not the reader. */
 let pageHash = LIBRARY_HASH;
@@ -129,6 +131,7 @@ root.innerHTML = `
     </div>
   </header>
   <main class="library" id="library"></main>
+  <main class="about" id="about"></main>
   <main class="codex" id="codex"></main>
   <main class="notes" id="notes"></main>
   <main class="find" id="find"></main>
@@ -155,6 +158,7 @@ root.innerHTML = `
 const deskEl = document.querySelector<HTMLElement>("#desk")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
+const aboutEl = document.querySelector<HTMLElement>("#about")!;
 const codexEl = document.querySelector<HTMLElement>("#codex")!;
 const notesEl = document.querySelector<HTMLElement>("#notes")!;
 const findEl = document.querySelector<HTMLElement>("#find")!;
@@ -743,12 +747,15 @@ function rememberPlace(): void {
 
 /** Shows in the menu which page this is, and links Read to the last chapter opened. */
 function drawMenu(): void {
+  const page = root.dataset.view === "about" ? "library" : root.dataset.view;
   for (const link of mainMenu.querySelectorAll<HTMLAnchorElement>("a")) {
-    if (link.dataset.page === root.dataset.view) link.setAttribute("aria-current", "page");
+    if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   const lastRead = localStorage.getItem(LAST_READ_KEY);
-  if (lastRead) mainMenu.querySelector('[data-page="read"]')!.setAttribute("href", lastRead);
+  const read = mainMenu.querySelector('[data-page="read"]')!;
+  if (lastRead) read.setAttribute("href", lastRead);
+  else read.removeAttribute("href");
 }
 
 function showReader(hash: string): void {
@@ -949,7 +956,7 @@ function showLibrary(library: LibraryOverview): void {
   state.library = library;
   showPage("library", LIBRARY_HASH, () => {
     renderCatalogue(libraryEl, library, {
-      onAddBook: () => openAddBook(library, (added) => void showAdded(added)),
+      onAddBook: () => openAddBook(library, null, (added) => void showAdded(added)),
       onFindNames: (workId, results) => void findNames(workId, results),
       onSelect: () => {
         if (!narrow.matches) return;
@@ -960,16 +967,81 @@ function showLibrary(library: LibraryOverview): void {
   });
 }
 
-/** Points out a book that was just added, if the reader is still in the library. */
+/** Points out a book that was just added, if the reader is still where they added it. */
 async function showAdded(added: AddedBook): Promise<void> {
   if (state.doc?.manifest.work_id === added.work_id) state.docIsStale = true;
-  if (root.dataset.view !== "library") return;
+  if (root.dataset.view !== "library" && root.dataset.view !== "about") return;
   selectWork(added.work_id);
-  const library = await api.getLibrary();
-  showLibrary(library);
+  await route();
   libraryEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
   const apart = added.apart_because ? `. It opens on its own, because ${added.apart_because}` : "";
-  showNotice(`Added ${titleOf(library, added.work_id)}${apart}`);
+  showNotice(`Added ${titleOf(await api.getLibrary(), added.work_id)}${apart}`);
+}
+
+async function showAbout(library: LibraryOverview, workId: string): Promise<void> {
+  const asked = location.hash;
+  const about = await api.getWork(workId);
+  if (location.hash !== asked) return;
+  selectWork(workId);
+  showPage("about", asked, () => {
+    renderAbout(aboutEl, library, about, {
+      onSave: (edits, undo) => saveDetails(workId, edits, undo),
+      onAddVersion: () => openAddBook(library, workId, (added) => void showAdded(added)),
+      onRemove: (editionId) => void removeBook(workId, editionId),
+    });
+  });
+}
+
+async function saveDetails(
+  workId: string,
+  edits: DetailEdit[],
+  undo: DetailEdit[] | null,
+): Promise<void> {
+  try {
+    for (const { editionId, changes } of edits) {
+      await api.setDetails({ doc_id: workId, edition_id: editionId, changes });
+    }
+  } catch (err) {
+    showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (state.doc?.manifest.work_id === workId) state.docIsStale = true;
+  if (root.dataset.view === "about") await route();
+  const isUndoing = edits.every(({ changes }) => Object.values(changes).every((v) => v === null));
+  showNotice(
+    isUndoing || !undo ? "Undone" : "Saved",
+    undo ? () => void saveDetails(workId, undo, null) : undefined,
+  );
+}
+
+/** Removes a version, or the whole work when none is given. */
+async function removeBook(workId: string, editionId: string | null): Promise<void> {
+  const title = titleOf(await api.getLibrary(), workId);
+  let removed: string;
+  try {
+    ({ removed } = await api.removeBook(workId, editionId));
+  } catch (err) {
+    showNotice(`Could not remove it: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  // What was open may be gone, so Read starts the work afresh, or leads nowhere.
+  if (state.doc?.manifest.work_id === workId) state.doc = null;
+  const lastRead = localStorage.getItem(LAST_READ_KEY) ?? "";
+  if (parseHash(lastRead)?.workId === workId) {
+    if (editionId) localStorage.setItem(LAST_READ_KEY, linkTo(workId, []));
+    else localStorage.removeItem(LAST_READ_KEY);
+  }
+  if (!editionId) history.replaceState(null, "", LIBRARY_HASH);
+  await route();
+  showNotice(editionId ? `Removed a version of ${title}` : `Removed ${title}`, async () => {
+    try {
+      await api.putBack(removed);
+      if (parseHash(lastRead)?.workId === workId) localStorage.setItem(LAST_READ_KEY, lastRead);
+      await route();
+    } catch (err) {
+      showNotice(`Could not put it back: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
 }
 
 /** Shows the codex, with the entry the URL names. */
@@ -1052,8 +1124,12 @@ async function route(): Promise<void> {
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
 
-  const [, page, detail] = /^#(codex|notes|find)(?:\/(.+))?$/.exec(asked) ?? [];
+  const [, page, detail] = /^#(about|codex|notes|find)(?:\/(.+))?$/.exec(asked) ?? [];
   const named = detail === undefined ? null : decodeURIComponent(detail);
+  if (page === "about" && named && library.docs.some((doc) => doc.work_id === named)) {
+    await showAbout(library, named);
+    return;
+  }
   if (page === "codex") {
     await showCodex(library, named);
     return;
