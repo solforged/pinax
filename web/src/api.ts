@@ -16,6 +16,8 @@ import type {
   NoteChange,
   NoteView,
   PassageView,
+  Quotation,
+  QuoteAnswer,
   RailView,
   ReadingPosition,
   RemovedBook,
@@ -185,6 +187,14 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    });
+  },
+
+  checkQuote(quotation: Quotation, answer: QuoteAnswer): Promise<unknown> {
+    return fetchJson("/api/v1/events/quote-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quotation, answer }),
     });
   },
 

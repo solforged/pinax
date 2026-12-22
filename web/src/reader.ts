@@ -1,6 +1,6 @@
 import { type PassageLink, wirePassageLinks } from "./links";
 import { escapeHtml } from "./markdown";
-import { describeUse, linkToQuote, quotesShown, shortName } from "./quotes";
+import { describeUse, isAboutRow, linkToQuote, quoteColumns, shortName } from "./quotes";
 import type { TooltipStack } from "./tooltips";
 import type {
   Block,
@@ -189,8 +189,8 @@ function renderVersionHeads(doc: DocView, texts: TextView[]): string {
   const add = canAddVersion(doc)
     ? `<button type="button" class="version-add" popovertarget="version-menu">+ <span class="wide-only">Add a version</span><span class="narrow-only">Compare</span></button>`
     : "";
-  const quoted = quotesShown(doc);
-  const toggle = doc.quoted
+  const quoted = quoteColumns(doc);
+  const toggle = doc.quoted?.readers.length
     ? `<button type="button" class="version-add" data-show-quotes="${quoted === null}">${quoted ? "Hide" : "Show"} quotes</button>`
     : "";
   const readers = quoted?.readers.map((work, i) => {
@@ -285,11 +285,13 @@ function renderQuoted(doc: DocView, quoted: QuotedView): string {
   const names = quoted.readers.map((work) => Object.values(shortName(work)).join(" "));
   const rows = quoted.rows.map(({ address, piece, uses }, i) => {
     const block = blocks.get(piece.block_id)!;
-    const isUsed = uses.some((use) => use.kind !== "outside");
+    const isUsed = isAboutRow(quoted, i);
     const says = uses.map((use, reader) => describeUse(names[reader]!, use));
+    const isSuggested = quoted.to_check.some((suggestion) => suggestion.row === i);
+    if (isSuggested) says.push("there is a suggestion to check");
     const place = (doc.work.levels && address) || "";
     const button = isUsed
-      ? `<button type="button" class="row-address" aria-pressed="false" aria-label="${escapeHtml(`${place} ${says.join(", ")}`)}">${escapeHtml(place || "❝")}</button>`
+      ? `<button type="button" class="row-address${isSuggested ? " is-suggested" : ""}" aria-pressed="false" aria-label="${escapeHtml(`${place} ${says.join(", ")}`)}">${escapeHtml(place || "❝")}</button>`
       : `<span class="row-address">${escapeHtml(place)}</span>`;
     const cells = uses.map((use, reader) => {
       const how = use.kind === "quoted" && use.in_part ? "part" : use.kind;
@@ -392,7 +394,7 @@ export function renderDocument(
   const textOf = (el: HTMLElement): TextView =>
     texts.find((text) => text.manifest.edition_id === el.dataset.edition)!;
 
-  const quoted = quotesShown(doc);
+  const quoted = quoteColumns(doc);
   const body = doc.beside
     ? renderBeside(doc, doc.beside)
     : quoted

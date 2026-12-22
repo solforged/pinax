@@ -31,6 +31,6 @@ nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serv
 
 `pinax validate` checks a library without a network connection. Add `--wikidata` to look up every Wikidata ID as well and list entries whose name doesn't match the item. If the item is right but goes by another name, add that name to the entry's aliases.
 
-`pinax suggest-quotes WORK_ID` looks for quotations of a work in your library. Add `--in WORK_ID` to search a particular book. It prints both texts and saves suggestions to check; only checked quotations appear in the reader. See [reviewing quotations](docs/spec.md#57-quotesjsonl-quotation).
+`pinax suggest-quotes WORK_ID` looks for quotations of a work in your library. Add `--in WORK_ID` to search a particular book. It prints both texts and saves suggestions, which you keep or dismiss in the reader's `Quotes` tab.
 
 The server answers to IP addresses and `localhost`. To open the reader under another name, such as a Tailscale one, pass it with `--allow-host <name>`.

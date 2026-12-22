@@ -2,7 +2,7 @@ import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { type PassageLink, wirePassageLinks } from "./links";
 import { hrefOfNote } from "./notes";
 import type { TooltipStack } from "./tooltips";
-import type { NodeKind, RailView, ResolvedCard, SearchResults } from "./types";
+import type { NodeKind, QuoteAnswer, RailView, ResolvedCard, SearchResults } from "./types";
 
 export type RailTab = "context" | "quotes" | "codex" | "search";
 
@@ -10,7 +10,10 @@ export interface RailCallbacks {
   tooltips: TooltipStack;
   onJumpToPassage: (workId: string, locator: string) => void;
   onOpenPassage: (link: PassageLink) => void;
-  onChooseQuoted: (row: number) => void;
+  /** Null goes back to all of them. */
+  onChooseQuoted: (row: number | null) => void;
+  /** Answers a suggestion, by its place among those to check. */
+  onCheckQuote: (index: number, answer: QuoteAnswer) => void;
   onJumpToBlock: (sectionId: string, blockId: string) => void;
   onFocusBlock: (blockId: string) => void;
   onTabChange: (tab: RailTab) => void;
@@ -137,7 +140,13 @@ export function renderRailPanel(
   wireProtocolLinks(container, cb.tooltips);
   wirePassageLinks(container, cb.onOpenPassage);
   container.querySelectorAll<HTMLElement>("[data-choose-row]").forEach((btn) => {
-    btn.addEventListener("click", () => cb.onChooseQuoted(Number(btn.dataset.chooseRow)));
+    const row = btn.dataset.chooseRow;
+    btn.addEventListener("click", () => cb.onChooseQuoted(row ? Number(row) : null));
+  });
+  container.querySelectorAll<HTMLElement>("[data-check-quote]").forEach((btn) => {
+    btn.addEventListener("click", () =>
+      cb.onCheckQuote(Number(btn.dataset.checkQuote), btn.dataset.answer as QuoteAnswer),
+    );
   });
 
   container.querySelectorAll<HTMLElement>("button.rail-jump").forEach((btn) => {

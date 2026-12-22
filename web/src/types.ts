@@ -282,7 +282,32 @@ export interface QuotingWork {
 export interface QuotedView {
   readers: QuotingWork[];
   rows: { address: string | null; piece: PieceView; uses: QuoteUse[] }[];
+  /** Suggestions about the open text, which no one has checked. */
+  to_check: SuggestedQuote[];
+  to_check_elsewhere: SectionToCheck[];
 }
+
+/** A quotation as it is recorded, to send back with an answer. */
+export interface Quotation {
+  work_id: string;
+  address: string;
+}
+
+export interface SuggestedQuote {
+  quotation: Quotation;
+  row: number;
+  /** The quoting work, with this quotation alone. */
+  by: QuotingWork;
+}
+
+export interface SectionToCheck {
+  section_id: string;
+  title: string;
+  block_id: string;
+  count: number;
+}
+
+export type QuoteAnswer = "kept" | "dismissed" | "unsure";
 
 /** The leading text, with other versions lined up beside it when asked for. */
 export interface DocView extends TextView {

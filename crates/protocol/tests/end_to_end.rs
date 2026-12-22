@@ -3,7 +3,8 @@ use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
     LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId,
     NoteChange, NoteContent, NoteError, OkfPage,
-    OpenError, OpenWork, OutlineEntry, PerspectiveView, PlaceRow, PlacesInfo, Provenance, Quotation, QuoteUse,
+    OpenError, OpenWork, OutlineEntry, PerspectiveView, PlaceRow, PlacesInfo, Provenance, Quotation,
+    QuoteAnswer, QuoteUse,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
     check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
@@ -876,6 +877,33 @@ fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
         [&QuoteUse::Outside, &quoted(&[0], false), &quoted(&[1, 2], false)]
     );
     assert_eq!(open("original", &["loose"]), None);
+
+    // A suggestion changes nothing above until it is kept, and one answer can replace another.
+    let check = |library: &mut LibraryState, minute: u32, answer: QuoteAnswer| {
+        library.events.push(UserEvent::QuoteCheck {
+            schema: 1,
+            ts: DateTime::parse_from_rfc3339(&format!("2026-12-22T10:{minute:02}:00Z"))
+                .unwrap()
+                .with_timezone(&Utc),
+            host: "test".into(),
+            quotation: view.to_check[0].quotation.clone(),
+            answer,
+        });
+        let open = OpenWork { edition_id: None, beside: &[], section_id: None };
+        let view = open_work(library, "speech", open).unwrap().quoted.unwrap();
+        (view.rows[2].uses[1].clone(), view.to_check.len())
+    };
+    let skipped = QuoteUse::Skipped { next: 1 };
+    assert_eq!((view.to_check.len(), view.to_check[0].row), (1, 2));
+    assert_eq!(view.to_check[0].by.quotes[0].text, "he says");
+    let mut answered = library.clone();
+    assert_eq!(check(&mut answered, 1, QuoteAnswer::Dismissed), (skipped.clone(), 0));
+    assert_eq!(check(&mut answered, 2, QuoteAnswer::Unsure), (skipped, 1));
+    // An answer outlasts the overlay that made the suggestion.
+    answered.overlays.values_mut().for_each(|o| {
+        o.quotes.retain(|q| q.provenance != Provenance::Generated);
+    });
+    assert_eq!(check(&mut answered, 3, QuoteAnswer::Kept), (quoted(&[0], false), 0));
 
     // An address without its last level names all of the passage.
     let part = |locator: &str| resolve_passage(&library, "speech", None, locator, 0);

@@ -751,6 +751,16 @@ pub enum NameAnswer {
     Unsure,
 }
 
+/// Whether a suggested quotation is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteAnswer {
+    Kept,
+    Dismissed,
+    /// Takes back an earlier answer, so the question is asked again.
+    Unsure,
+}
+
 /// What the reader did to a highlight or question saved earlier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -864,6 +874,15 @@ pub enum UserEvent {
         node_id: NodeId,
         answer: NameAnswer,
     },
+    /// The reader checked a suggested quotation. It is saved whole, so that the answer outlasts
+    /// the overlay that suggested it.
+    QuoteCheck {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        quotation: Quotation,
+        answer: QuoteAnswer,
+    },
     PromoteWiki {
         schema: u32,
         ts: DateTime<Utc>,
@@ -892,6 +911,7 @@ impl UserEvent {
             | Self::Crystallize { ts, .. }
             | Self::EditNote { ts, .. }
             | Self::NameMatch { ts, .. }
+            | Self::QuoteCheck { ts, .. }
             | Self::PromoteWiki { ts, .. }
             | Self::CaptureCard { ts, .. } => *ts,
         }
@@ -907,6 +927,7 @@ impl UserEvent {
             | Self::Crystallize { host, .. }
             | Self::EditNote { host, .. }
             | Self::NameMatch { host, .. }
+            | Self::QuoteCheck { host, .. }
             | Self::PromoteWiki { host, .. }
             | Self::CaptureCard { host, .. } => host,
         }
@@ -922,6 +943,7 @@ impl UserEvent {
             | Self::Crystallize { schema, .. }
             | Self::EditNote { schema, .. }
             | Self::NameMatch { schema, .. }
+            | Self::QuoteCheck { schema, .. }
             | Self::PromoteWiki { schema, .. }
             | Self::CaptureCard { schema, .. } => *schema,
         }
