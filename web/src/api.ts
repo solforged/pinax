@@ -1,7 +1,9 @@
 import type {
+  AboutWork,
   AddedBook,
   BookCheck,
   BookToAdd,
+  DetailChanges,
   DocView,
   EntryList,
   EntryView,
@@ -197,6 +199,40 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    });
+  },
+
+  getWork(workId: string): Promise<AboutWork> {
+    return fetchJson(`/api/v1/works/${encodeURIComponent(workId)}`);
+  },
+
+  /** Corrects a work, or the version given. */
+  setDetails(payload: {
+    doc_id: string;
+    edition_id: string | null;
+    changes: DetailChanges;
+  }): Promise<LibraryOverview> {
+    return fetchJson("/api/v1/events/details", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Removes a version, or the whole work, and gives what `putBack` needs. */
+  removeBook(work_id: string, edition_id: string | null): Promise<{ removed: string }> {
+    return fetchJson("/api/v1/books/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ work_id, edition_id }),
+    });
+  },
+
+  putBack(removed: string): Promise<unknown> {
+    return fetchJson("/api/v1/books/put-back", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ removed }),
     });
   },
 

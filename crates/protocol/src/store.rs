@@ -1,11 +1,12 @@
+use crate::about::versions_needing;
 use crate::interop::{
     InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, check_deck_id,
     parse_okf_page, render_promoted_okf_page,
 };
 use crate::matches::link_confirmed_names;
 use crate::model::{
-    Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
-    SCHEMA_VERSION, SpanAnchor, UserEvent,
+    Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
+    OverlayManifest, SCHEMA_VERSION, SpanAnchor, UserEvent,
 };
 use crate::places::PlaceRow;
 use crate::reanchor::place_anchors;
@@ -60,6 +61,10 @@ pub enum StoreError {
         "{0} already holds a text from a different source file; use another edition id, or remove that directory first to replace the text"
     )]
     DifferentSource(PathBuf),
+    #[error("no such work or version")]
+    NoSuchBook,
+    #[error("other versions are lined up with this one: {}", .0.join(", "))]
+    Needed(Vec<String>),
 }
 
 /// Thin filesystem boundary over a Pinax library directory and optional OKF/Mneme wiki vault.
@@ -236,6 +241,88 @@ impl LibraryStore {
         Ok(dir)
     }
 
+    /// Takes a work, or one version of it, out of the library, with the footnotes that came with
+    /// it. The reader's notes and the codex stay. Everything goes to `removed/<id>/`, laid out as
+    /// it was, and `put_back` takes that id.
+    pub fn remove(
+        &self,
+        library: &LibraryState,
+        work_id: &str,
+        edition_id: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<String, StoreError> {
+        let mut works = library.works.details();
+        let (record, versions) = works
+            .find(|(record, _)| record.work_id == work_id)
+            .ok_or(StoreError::NoSuchBook)?;
+        let mut book = Path::new("docs").join(work_id);
+        let mut id = format!("{}-{work_id}", now.format("%Y%m%dt%H%M%S"));
+        if let Some(edition_id) = edition_id {
+            if !versions.iter().any(|version| version.edition_id == edition_id) {
+                return Err(StoreError::NoSuchBook);
+            }
+            let needed_by = versions_needing(record, versions, edition_id);
+            if !needed_by.is_empty() {
+                return Err(StoreError::Needed(needed_by));
+            }
+            book.push(edition_id);
+            id = format!("{id}-{edition_id}");
+        }
+
+        let came_with_it = |overlay: &&OverlayBundle| {
+            let of_version = |span: &SpanAnchor| Some(span.anchor.edition_id.as_str()) == edition_id;
+            overlay.manifest.kind == OverlayKind::Editorial
+                && overlay.manifest.target_works == [work_id]
+                && (edition_id.is_none()
+                    || !overlay.anchors.is_empty() && overlay.anchors.iter().all(of_version))
+        };
+        let footnotes = library
+            .overlays
+            .values()
+            .filter(came_with_it)
+            .map(|overlay| Path::new("overlays").join(&overlay.manifest.overlay_id));
+        let aside = self.library_root.join("removed").join(&id);
+        let moves: Vec<_> = std::iter::once(book)
+            .chain(footnotes)
+            .map(|path| (self.library_root.join(&path), aside.join(&path)))
+            .collect();
+        move_all(&moves)?;
+        Ok(id)
+    }
+
+    /// Undoes a `remove`.
+    pub fn put_back(&self, id: &str) -> Result<(), StoreError> {
+        let aside = entries_of(&self.library_root.join("removed"))?
+            .into_iter()
+            .find(|dir| dir.file_name().is_some_and(|name| name == id))
+            .ok_or(StoreError::NoSuchBook)?;
+        let mut moves = Vec::new();
+        for work in entries_of(&aside.join("docs"))? {
+            let to = self.moved(&work, &aside);
+            if work.join("work.json").exists() {
+                moves.push((work, to));
+            } else if to.join("work.json").exists() {
+                let versions = entries_of(&work)?.into_iter();
+                moves.extend(versions.map(|version| (version.clone(), self.moved(&version, &aside))));
+            } else {
+                return Err(StoreError::NoSuchBook);
+            }
+        }
+        let footnotes = entries_of(&aside.join("overlays"))?.into_iter();
+        moves.extend(footnotes.map(|dir| (dir.clone(), self.moved(&dir, &aside))));
+        move_all(&moves)?;
+        fs::remove_dir_all(&aside).map_err(|source| StoreError::Io {
+            path: aside,
+            source,
+        })
+    }
+
+    /// Where a path under `aside` belongs in the library.
+    fn moved(&self, path: &Path, aside: &Path) -> PathBuf {
+        let within = path.strip_prefix(aside).unwrap_or(path);
+        self.library_root.join(within)
+    }
+
     /// Loads one work without the rest of the library.
     pub fn load_work(&self, work_id: &str) -> Result<Work, StoreError> {
         load_work(&self.library_root.join("docs").join(work_id))
@@ -369,6 +456,31 @@ impl LibraryStore {
         })?;
         Ok(path)
     }
+}
+
+/// Moves every path to its new place, or none of them.
+fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<(), StoreError> {
+    let move_one = |from: &Path, to: &Path| {
+        if to.exists() {
+            return Err(StoreError::AlreadyExists(to.to_path_buf()));
+        }
+        let parent = to.parent().unwrap_or(to);
+        fs::create_dir_all(parent)
+            .and_then(|()| fs::rename(from, to))
+            .map_err(|source| StoreError::Io {
+                path: from.to_path_buf(),
+                source,
+            })
+    };
+    for (done, (from, to)) in moves.iter().enumerate() {
+        if let Err(err) = move_one(from, to) {
+            for (from, to) in moves[..done].iter().rev() {
+                move_one(to, from)?;
+            }
+            return Err(err);
+        }
+    }
+    Ok(())
 }
 
 fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {

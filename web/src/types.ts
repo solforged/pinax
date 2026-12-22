@@ -355,6 +355,51 @@ export interface EntryView {
   names_to_check: NameMatch[];
 }
 
+export type DetailField =
+  | "title"
+  | "original_title"
+  | "authors"
+  | "language"
+  | "written"
+  | "name"
+  | "contributors"
+  | "published"
+  | "license"
+  | "credits";
+
+export type DetailValue = string | string[] | Contributor[];
+
+/** New values by field; null brings back the imported one. */
+export type DetailChanges = Partial<Record<DetailField, DetailValue | null>>;
+
+interface Sourced {
+  value: DetailValue | null;
+  /** Null when it came with the text, and `reader` for a correction. */
+  from: string | null;
+}
+
+export interface Detail extends Sourced {
+  field: DetailField;
+  /** What was imported, when the reader has put something else in its place. */
+  imported: Sourced | null;
+}
+
+export interface AboutVersion {
+  edition_id: string;
+  details: Detail[];
+  chapters: number;
+  words: number;
+  /** Versions lined up with this one, which cannot stay without it. */
+  needed_by: string[];
+}
+
+export interface AboutWork {
+  work_id: string;
+  details: Detail[];
+  /** The base first. */
+  versions: AboutVersion[];
+}
+
 /** What an EPUB holds, before anything of it is added. */
 export interface BookCheck {
   title: string;

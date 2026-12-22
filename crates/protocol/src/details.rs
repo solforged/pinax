@@ -37,6 +37,23 @@ pub enum DetailValue {
 /// New values by field; `None` restores the imported one.
 pub type DetailChanges = BTreeMap<DetailField, Option<DetailValue>>;
 
+/// A detail as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail {
+    pub field: DetailField,
+    #[serde(flatten)]
+    pub shown: Sourced,
+    /// What was imported, when the reader has put something else in its place.
+    pub imported: Option<Sourced>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sourced {
+    pub value: Option<DetailValue>,
+    /// None when it came with the text.
+    pub from: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 #[error("{}s have no {field:?} of that form", if *.of_version { "version" } else { "work" })]
 pub struct DetailError {
@@ -87,6 +104,52 @@ fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &Detail
         _ => return false,
     }
     true
+}
+
+fn get_in_work(record: &WorkRecord, field: DetailField) -> Option<DetailValue> {
+    let text = |text: &Option<String>| text.clone().map(DetailValue::Text);
+    match field {
+        DetailField::Title => Some(DetailValue::Text(record.title.clone())),
+        DetailField::OriginalTitle => text(&record.original_title),
+        DetailField::Authors => Some(DetailValue::Names(record.authors.clone())),
+        DetailField::Language => text(&record.language),
+        DetailField::Written => text(&record.written),
+        _ => None,
+    }
+}
+
+fn get_in_version(manifest: &DocManifest, field: DetailField) -> Option<DetailValue> {
+    let text = |text: &Option<String>| text.clone().map(DetailValue::Text);
+    match field {
+        DetailField::Title => Some(DetailValue::Text(manifest.title.clone())),
+        DetailField::Language => Some(DetailValue::Text(manifest.language.clone())),
+        DetailField::Name => text(&manifest.name),
+        DetailField::Contributors => {
+            Some(DetailValue::Contributors(manifest.contributors.clone()))
+        }
+        DetailField::Published => text(&manifest.published),
+        DetailField::License => text(&manifest.license),
+        DetailField::Credits => text(&manifest.credits),
+        _ => None,
+    }
+}
+
+/// Sets a field as shown beside what was imported.
+fn describe(
+    field: DetailField,
+    get: impl Fn(bool) -> (Option<DetailValue>, Option<String>),
+) -> Detail {
+    let sourced = |is_shown| {
+        let (value, from) = get(is_shown);
+        Sourced { value, from }
+    };
+    let shown = sourced(true);
+    let is_corrected = shown.from.as_deref() == Some(READER);
+    Detail {
+        field,
+        shown,
+        imported: is_corrected.then(|| sourced(false)),
+    }
 }
 
 /// Checks changes against the record they are for: a version's when `edition_id` is given, else
@@ -169,6 +232,50 @@ impl<'a> Corrections<'a> {
             }
         }
         corrected
+    }
+
+    /// Every detail of a work, in the order a page shows them.
+    pub fn describe_work(&self, record: &WorkRecord) -> Vec<Detail> {
+        const FIELDS: [DetailField; 5] = [
+            DetailField::Title,
+            DetailField::OriginalTitle,
+            DetailField::Authors,
+            DetailField::Written,
+            DetailField::Language,
+        ];
+        let corrected = self.work(record);
+        FIELDS
+            .map(|field| {
+                describe(field, |is_shown| {
+                    let record = if is_shown { &corrected } else { record };
+                    let from = record.details_from.get(&name(field)).cloned();
+                    (get_in_work(record, field), from)
+                })
+            })
+            .into()
+    }
+
+    /// Every detail of a version, in the order a page shows them.
+    pub fn describe_version(&self, manifest: &DocManifest) -> Vec<Detail> {
+        const FIELDS: [DetailField; 7] = [
+            DetailField::Name,
+            DetailField::Contributors,
+            DetailField::Language,
+            DetailField::Published,
+            DetailField::Title,
+            DetailField::License,
+            DetailField::Credits,
+        ];
+        let corrected = self.version(manifest);
+        FIELDS
+            .map(|field| {
+                describe(field, |is_shown| {
+                    let manifest = if is_shown { &corrected } else { manifest };
+                    let from = manifest.details_from.get(&name(field)).cloned();
+                    (get_in_version(manifest, field), from)
+                })
+            })
+            .into()
     }
 
     pub fn version(&self, manifest: &DocManifest) -> DocManifest {

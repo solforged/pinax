@@ -13,6 +13,10 @@ export function hrefOfEntry(nodeId: string): string {
   return `#codex/${encodeURIComponent(nodeId)}`;
 }
 
+export function hrefOfWork(workId: string): string {
+  return `#about/${encodeURIComponent(workId)}`;
+}
+
 /** For an `<a>`, which on its own opens the right chapter, for example in another tab. */
 export function passageLinkAttributes(link: PassageLink): string {
   const { workId, editionId, sectionId, blockId } = link;

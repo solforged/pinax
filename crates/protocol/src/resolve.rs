@@ -268,6 +268,10 @@ fn read_through(sections: &[Section<'_>], marked: Option<&Block>) -> u32 {
     marked.map_or(0, |b| b.ord).max(front_matter)
 }
 
+pub(crate) fn count_chapters(doc: &CanonicalDoc) -> usize {
+    sections(doc).iter().filter(|s| s.is_chapter).count()
+}
+
 /// Resolves how far a work has been read and what may show while `open_section` of a version is
 /// on screen (`None` when the whole work is). The base version is meant when none is given.
 pub fn resolve_reading_position(
