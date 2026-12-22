@@ -35,6 +35,7 @@ import type {
   ReplacedText,
   ResolvedCard,
   SearchResults,
+  Tie,
   VersionId,
   WikidataItem,
   Words,
@@ -164,6 +165,11 @@ export const api = {
   /** Everyone in the codex and every author, by when they were born. */
   getPeople(): Promise<KnownPerson[]> {
     return fetchJson("/api/v1/people");
+  },
+
+  /** Who writes about whom, in the whole library. */
+  getTies(): Promise<Tie[]> {
+    return fetchJson("/api/v1/ties");
   },
 
   /** Whom an author without a codex entry writes about, and who quotes them. */

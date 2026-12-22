@@ -15,6 +15,7 @@ import {
 import { type OpenInCodex, renderCodex } from "./codex";
 import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
+import { renderGrid } from "./grid";
 import { openLifetime, type SaidOfLife } from "./lifetime";
 import {
   hrefOfAuthor,
@@ -147,7 +148,7 @@ const LIBRARY_HASH = "#library";
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
-type Page = "library" | "about" | "codex" | "lives" | "notes" | "find" | "review";
+type Page = "library" | "about" | "codex" | "lives" | "grid" | "notes" | "find" | "review";
 
 /** The hash of the page on screen when it is not the reader. */
 let pageHash = LIBRARY_HASH;
@@ -183,6 +184,7 @@ root.innerHTML = `
   <main class="about" id="about"></main>
   <main class="codex" id="codex"></main>
   <main class="lives" id="lives"></main>
+  <main class="grid" id="grid"></main>
   <main class="notes" id="notes"></main>
   <main class="find" id="find"></main>
   <main class="review" id="review"></main>
@@ -212,6 +214,7 @@ const libraryEl = document.querySelector<HTMLElement>("#library")!;
 const aboutEl = document.querySelector<HTMLElement>("#about")!;
 const codexEl = document.querySelector<HTMLElement>("#codex")!;
 const livesEl = document.querySelector<HTMLElement>("#lives")!;
+const gridEl = document.querySelector<HTMLElement>("#grid")!;
 const notesEl = document.querySelector<HTMLElement>("#notes")!;
 const findEl = document.querySelector<HTMLElement>("#find")!;
 const reviewEl = document.querySelector<HTMLElement>("#review")!;
@@ -851,7 +854,7 @@ function rememberPlace(): void {
 /** Shows in the menu which page this is, and links Read to the last chapter opened. */
 function drawMenu(): void {
   const view = root.dataset.view!;
-  const page = { about: "library", lives: "codex" }[view] ?? view;
+  const page = { about: "library", lives: "codex", grid: "codex" }[view] ?? view;
   for (const link of mainMenu.querySelectorAll<HTMLAnchorElement>("a")) {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -1387,6 +1390,14 @@ async function showLives(library: LibraryOverview, named: string | null): Promis
   });
 }
 
+/** Shows how often everyone writes about everyone else. */
+async function showGrid(library: LibraryOverview): Promise<void> {
+  const asked = location.hash;
+  const [people, ties] = await Promise.all([api.getPeople(), api.getTies()]);
+  if (location.hash !== asked) return;
+  showPage("grid", asked, () => renderGrid(gridEl, library, people, ties));
+}
+
 /** Lets the reader say when someone lived. An author without an entry is given one. */
 async function askLifetime(person: Person): Promise<void> {
   const { name, entry: nodeId } = person;
@@ -1648,7 +1659,8 @@ function focusReview(): void {
 
 /** The page a hash is of, and what it names there; null for the reader and the library. */
 function pageOf(hash: string): { page: string; named: string | null } | null {
-  const [, page, named] = /^#(about|author|codex|words|lives|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
+  const [, page, named] =
+    /^#(about|author|codex|words|lives|grid|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
   return page ? { page, named: named === undefined ? null : decodeURIComponent(named) } : null;
 }
 
@@ -1670,6 +1682,10 @@ async function route(): Promise<void> {
   }
   if (page === "lives") {
     await showLives(library, named);
+    return;
+  }
+  if (page === "grid") {
+    await showGrid(library);
     return;
   }
   if (page === "notes") {

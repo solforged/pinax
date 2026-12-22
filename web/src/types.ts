@@ -217,6 +217,17 @@ export interface Relation extends Person {
   quotes: number;
 }
 
+/** How much one person writes about another, over all the works in the library. */
+export interface Tie {
+  writer: Person;
+  subject: Person;
+  /** Paragraphs that name the subject or quote them. */
+  paragraphs: number;
+  quotes: number;
+  /** Paragraphs that may name the subject too, once the reader has said so. */
+  to_check: number;
+}
+
 export interface Around {
   /** Whom this person writes about, those in the most works first. */
   writes_about: Relation[];

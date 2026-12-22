@@ -164,6 +164,36 @@ test("someone is given a lifetime, and an author without an entry is given both"
   await pinax.see(".lives-rows li > a", "Fyodor Dostoyevsky, 1821–1881");
 });
 
+test("the grid leads to who writes about whom, and to the names still to check", async () => {
+  await using pinax = await Pinax.open("#lives", {
+    prepare: async (library) => {
+      // Nothing ties the Theses to Feuerbach any more, so that his name there is a question.
+      const path = join(library, "overlays/kolakowski-v1-codex/overlay.json");
+      const overlay = await Bun.file(path).json();
+      overlay.target_works = overlay.target_works.filter((work: string) => work !== THESES);
+      await Bun.write(path, JSON.stringify(overlay));
+    },
+  });
+  await pinax.click('.view-switch a[href="#grid"]');
+  await pinax.see(".grid tbody th a", "Marx | Fyodor Dostoyevsky | Leszek Kołakowski");
+  const cells = await pinax.ask(() =>
+    [...document.querySelectorAll<HTMLElement>(".grid td > a")].map(
+      (cell) => `${[...cell.children].map((mark) => mark.className).join(" in ")}, ${cell.title}`,
+    ),
+  );
+  expect(cells).toContain("is-asked, Marx on Feuerbach: 2 paragraphs to check");
+  expect(cells).toContain("is-named, Leszek Kołakowski on Feuerbach: 1 paragraph");
+
+  // A question leads to the answer, which fills the mark in.
+  await pinax.click('.grid td > a[title^="Marx on Feuerbach"]');
+  await pinax.see(".review-place", "1 of");
+  await pinax.click("[data-review=same]");
+  await pinax.see(".notice", "Undo");
+  await pinax.go("#grid");
+  await pinax.click('.grid td > a[title="Marx on Feuerbach: 2 paragraphs"]');
+  await pinax.see(".entry-name", "Karl Marx on Ludwig Feuerbach");
+});
+
 test("the codex keeps back what is ahead until it has been read", async () => {
   const zosima = `#codex/${encodeURIComponent(`work:${NOVEL}/zosima`)}`;
   await using pinax = await Pinax.open(zosima);
@@ -464,6 +494,7 @@ test("every page fits the window it is in", async () => {
     ["#codex/local:praxis", ".entry-name", "Revolutionary praxis"],
     ["#words/wd:Q76422", ".entry-name", "2 writers on Ludwig Feuerbach"],
     ["#lives/wd:Q9061", ".lives-side", "Karl Marx"],
+    ["#grid", ".grid", "Feuerbach"],
     ["#notes", ".note-list", "contemplative materialism"],
     ["#find/praxis", ".found-work", "praxis"],
     ["#review/wd:Q9235", ".review-entry", "Hegel"],

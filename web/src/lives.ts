@@ -232,6 +232,13 @@ function renderSide(library: LibraryOverview, chosen: ChosenLife | null): string
     ${lists ? `<div class="around">${lists}</div>` : `<p class="page-note">Nothing in your library ties them to anyone else yet.</p>`}`;
 }
 
+/** Leads from one of the two pages on who writes about whom to the other. */
+export function renderSwitch(current: "lives" | "grid"): string {
+  const link = (page: string, name: string): string =>
+    `<a href="#${page}"${page === current ? ' aria-current="page"' : ""}>${name}</a>`;
+  return `<nav class="view-switch" aria-label="Who writes about whom">${link("lives", "Lives")}${link("grid", "Grid")}</nav>`;
+}
+
 /** Draws everyone against the years they lived in, and beside them the one that is chosen. */
 export function renderLives(
   container: HTMLElement,
@@ -283,6 +290,7 @@ export function renderLives(
         <a class="narrow-only" href="#codex">‹ Codex</a>
         <h1>Lives</h1>
         <span class="shelf-count">${rows.length} ${rows.length === 1 ? "person" : "people"}, by date of birth</span>
+        ${renderSwitch("lives")}
       </header>
       ${rows.length > 0 ? chart : `<p class="page-note">Nobody in your codex has a date yet, and neither do the works in your library.</p>`}
       ${others.length > 0 ? `<p class="lives-undated">Without a date: ${others.join(", ")}</p>` : ""}
