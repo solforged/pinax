@@ -396,12 +396,72 @@ export interface EntrySummary {
   aliases: string[];
   summary: string;
   works: string[];
+  /** Whether it says something the reader has reached and nobody has checked. */
+  to_check: boolean;
 }
 
 export interface EntryList {
   entries: EntrySummary[];
   /** Entries the reader has not met yet, counted but never named. */
   not_met: number;
+  /** Entries with something to check only once the reader has read further. */
+  to_check_later: number;
+}
+
+/** The point that reveals one of the texts of an entry. */
+export type RevealPoint =
+  | { axis: "reading_order"; work_id: string; reveal_at: string }
+  | { axis: "historical_era"; at: string };
+
+/** What an entry says at one point. */
+export interface EntryText {
+  summary: string;
+  body?: string;
+}
+
+export type TextAnswer =
+  | { kind: "approved" }
+  | ({ kind: "corrected" } & EntryText)
+  /** Takes back an earlier answer. */
+  | { kind: "unsure" };
+
+/** An answer to one text of an entry, with what the codex said there. */
+export interface CheckedText {
+  /** None for the entry's own summary. */
+  at: RevealPoint | null;
+  text: EntryText;
+  answer: TextAnswer;
+}
+
+/** A passage that a text rests on. */
+export interface SourcePassage extends Mention {
+  /** The whole paragraph, when the snippet is not. */
+  whole: Snippet | null;
+}
+
+export interface ReviewedText {
+  at: RevealPoint | null;
+  /** What the codex says. */
+  text: EntryText;
+  /** Title of the section that reveals it. */
+  section: string | null;
+  answer: TextAnswer | null;
+  status: ReviewStatus;
+  provenance: Provenance;
+  passages: { work_id: string; passages: SourcePassage[]; later: number }[];
+  sources: SourceRef[];
+}
+
+/** An entry with every text of it that the reader has reached. */
+export interface EntryReview {
+  node_id: string;
+  kind: NodeKind;
+  label: string;
+  aliases: string[];
+  time_span: TimeSpan | null;
+  texts: ReviewedText[];
+  /** Texts further on. */
+  later: number;
 }
 
 /** A paragraph that mentions an entry, and what it calls it. */
@@ -721,6 +781,14 @@ export interface TimeSpan {
   display: string;
 }
 
+/** A paragraph of a book, or something outside the library. */
+export interface SourceRef {
+  doc_id?: string;
+  block_id?: string;
+  ref?: string;
+  title?: string;
+}
+
 export interface ResolvedCard {
   node_id: string;
   kind: NodeKind;
@@ -733,7 +801,7 @@ export interface ResolvedCard {
   status: ReviewStatus;
   spoiler_gated: boolean;
   wiki_path: string | null;
-  sources: Array<{ doc_id?: string; block_id?: string; ref?: string; title?: string }>;
+  sources: SourceRef[];
 }
 
 export interface PassageView {

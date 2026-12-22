@@ -13,6 +13,11 @@ export function hrefOfEntry(nodeId: string): string {
   return `#codex/${encodeURIComponent(nodeId)}`;
 }
 
+/** The page to check or edit what an entry says. */
+export function hrefOfReview(nodeId: string): string {
+  return `#review/${encodeURIComponent(nodeId)}`;
+}
+
 export function hrefOfWork(workId: string): string {
   return `#about/${encodeURIComponent(workId)}`;
 }

@@ -124,8 +124,8 @@ fn wikidata_names_expose_ids_that_belong_to_something_else() {
 }
 
 #[test]
-fn epistemic_cascade_curated_wiki_and_user_override_win() {
-    let mut library = load_fixture_store().load().unwrap();
+fn a_wiki_page_speaks_for_its_entry() {
+    let library = load_fixture_store().load().unwrap();
 
     // 1. Wiki page with `x-pinax-id: wd:Q9235` overrides generated Hegel overlay while keeping aliases.
     let hegel_id: NodeId = "wd:Q9235".parse().unwrap();
@@ -141,26 +141,6 @@ fn epistemic_cascade_curated_wiki_and_user_override_win() {
     let praxis = resolve_node(&library, &praxis_id, &HorizonCursor::Unrestricted).unwrap();
     assert_eq!(praxis.provenance, Provenance::Curated);
     assert_eq!(praxis.wiki_path.as_deref(), Some("concepts/praxis.md"));
-
-    // 3. Explicit user `NodeOverride` event beats even the wiki page.
-    let ts = DateTime::parse_from_rfc3339("2026-12-21T20:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc);
-    library.events.push(UserEvent::NodeOverride {
-        schema: 1,
-        ts,
-        host: "hyperion".into(),
-        node_id: hegel_id.clone(),
-        summary: "Direct override from active reading session.".into(),
-        body: None,
-        status: ReviewStatus::Reviewed,
-    });
-    let overridden = resolve_node(&library, &hegel_id, &HorizonCursor::Unrestricted).unwrap();
-    assert_eq!(overridden.provenance, Provenance::Curated);
-    assert_eq!(
-        overridden.summary,
-        "Direct override from active reading session."
-    );
 }
 
 #[test]

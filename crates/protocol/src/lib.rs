@@ -13,6 +13,7 @@ pub mod places;
 pub mod quotes;
 pub mod reanchor;
 pub mod resolve;
+pub mod review;
 pub mod search;
 pub mod sheets;
 pub mod shelf;
@@ -60,6 +61,10 @@ pub use resolve::{
     fold_events, open_work, resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, search_work,
+};
+pub use review::{
+    AnswerError, CheckedText, EntryChecks, EntryReview, ReviewedText, SourcePassage,
+    SourcesInWork, check_answers, entry_as_corrected, review_entry,
 };
 pub use search::{SearchHitBlock, Snippet, fold_text};
 pub use sheets::{SheetProblem, quote_for_sheet};

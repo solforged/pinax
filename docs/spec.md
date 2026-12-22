@@ -379,13 +379,15 @@ An author in `work.json`, a holder in a sheet, and a wiki page without `x-pinax-
 
 Resolving a `NodeId` merges available layers in strict order:
 
-1. **Curated (`curated`):** User `node_override` events from `events/*.jsonl`, then matching OKF v0.3 pages in `~/wiki` (the one with its `x-pinax-id`, or else the only one without any that goes by one of its names, §5.10).
+1. **Curated (`curated`):** Matching OKF v0.3 pages in `~/wiki` (the one with its `x-pinax-id`, or else the only one without any that goes by one of its names, §5.10).
 2. **Grounded (`grounded`):** Overlays with `provenance: "grounded"` (local reference packs or primary-source library overlays).
 3. **Generated (`generated`):** Book-compiled overlays (`draft` or `reviewed`), visibly tagged with provenance and sources.
 
 Lower-precedence layers remain accessible as secondary context (for example, a `~/wiki` curated card can still surface historical dates from an underlying overlay without being overwritten).
 
-At a reading cursor, wiki pages and base summaries have no reveal point, so a revealed reading-order facet (§5.4) replaces them. The card keeps its `wiki_path`, and the page's own text returns once the horizon is unrestricted. A `node_override` still outranks a revealed facet, but not the not-yet-introduced stub.
+At a reading cursor, wiki pages and base summaries have no reveal point, so a revealed reading-order facet (§5.4) replaces them. The card keeps its `wiki_path`, and the page's own text returns once the horizon is unrestricted.
+
+The reader's corrections (§7.4) are no layer of their own. Each takes the place of the very text it corrects, so it shows where that text would, and is held back where that text would be.
 
 ### 6.2 OKF v0.3 wiki promotion
 
@@ -408,7 +410,7 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `progress` (`doc_id`, `edition_id?`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
 - `set_details` (`doc_id`, `edition_id?`, `section_id?`, `changes`, `from?`, `differs?`): corrections to the fields of `work.json`, or of that version's `doc.json`, or to who wrote that section of it, and the reader's `shelves`, `why_here` and `wikidata` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, the rest of `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
-- `node_override` (`node_id`, `summary`, `body?`, `status`)
+- `entry_check` (`node_id`, `at?`, `text`, `answer`): what the reader made of one text of a codex entry (§7.4)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
 - `edit_note` (`id`, `change`): what the reader did to a highlight or crystallized note. `change.kind` is `highlight` (new `note?` and `tags`), `question` (new `question` and `answer`), `deleted`, or `restored`. These apply after all notes have been added, so a clock that runs ahead on another device cannot undo them.
 - `name_match` (`doc_id`, `node_id`, `answer`): whether a name in `doc_id` means that codex entry (§7.2)
@@ -453,6 +455,15 @@ The latest `quote_check.answer` to a suggestion stands:
 
 An answer is to every record that says the same words quote the same address: those with the same `work_id` and `address` whose anchors overlap in one block. So it stands when a later run of the matcher puts the boundaries elsewhere, and when no overlay has the suggestion any more.
 
+### 7.4 Checking the codex
+
+An entry has a text for each of its facets (§5.4) and its own `summary` with the body, and the reader answers for each of them. `entry_check.at` says which: the facet's `axis` with its `work_id` and `reveal_at`, or its `at`, and nothing for the entry's own. `text` is the `summary` and `body` that the codex had when the reader answered. The latest `answer` stands, by its `kind`:
+- `approved`: the text counts as `reviewed`, as long as the codex says the same there.
+- `corrected` (`summary`, `body?`): the reader's own wording takes its place, as `curated` and `reviewed`. It stays when the codex is written anew, but not when nothing is revealed there any more.
+- `unsure`: withdraws the earlier answer.
+
+Only texts within the reader's `limit` can be checked (§7.1). The entry's own text could spoil anything, so it comes last, once every facet has been revealed. A text that a wiki page stands in for is not asked about, nor is a `passage` node, whose words are those of an edition, nor a blank `summary`, though a reader may write one. Overlays are never changed.
+
 ## 8. Query protocol (3 lenses)
 
 Each of these takes an optional `edition_id`, the version being read; without one, the base version is meant.
@@ -471,7 +482,8 @@ Text search (`search_work`) follows the same horizon: at a reading cursor, block
 These look across the whole library, where no one book is open. Each book then shows only what its own `limit` allows (§7.1), and the rest is counted. A version that does not line up with the others has no known limit, so all of it counts as later.
 
 - `find_in_library(text, …)` → `FindResults`: codex entries by name or alias, the reader's own notes by their words, tags or quote, and for each work the passages in one of its versions, with the other versions that match. A reader can ask for a work to be searched to its end.
-- `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. A `passage` node belongs to its edition's notes and is left out.
+- `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. An entry is `to_check` when a `draft` text of it can be checked now (§7.4), and `to_check_later` counts those with drafts further on alone. A `passage` node belongs to its edition's notes and is left out.
+- `review_entry(node_id, …)` → `EntryReview`: each text of an entry that the reader has reached, with their answer, the passages it rests on, and its other sources. Texts and passages further on are counted. A reader can ask for the passages of a work to be quoted to its end.
 - `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2). Also the `perspectives` on the entry and those it `holds`, by date, with a count of those still held back (§5.8), and for a person the works they `wrote`, by date. A work is theirs when one of its `authors` is the label or an alias of their entry and of no other person's. `LibraryOverview.authors` gives the same from the other side: every name that works are under, with those works by date, and the `entry` they are if the reader has met it. An author without an entry still has a page, which shows the works.
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
 - `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.

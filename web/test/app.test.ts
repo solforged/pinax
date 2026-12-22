@@ -146,6 +146,41 @@ test("selected words become a note, which can be deleted and brought back", asyn
   await pinax.see(".note-list", "Begin here");
 });
 
+test("a draft is approved, put into the reader's words, and taken back", async () => {
+  await using pinax = await Pinax.open("#library");
+  await pinax.click("[data-page=review]");
+  // People come first, and beside each text is what it rests on.
+  await pinax.see(".review .shelf-count", "2 drafts");
+  await pinax.see(".review-place", "1 of 2");
+  await pinax.see(".review-entry", "Georg Wilhelm Friedrich Hegel");
+  await pinax.see(".review-sources mark", "Hegel");
+
+  await pinax.ask(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+  });
+  await pinax.see(".review-entry", "Revolutionary praxis");
+  await pinax.see(".draft-lists", "Hegel", true);
+  await pinax.click(".notice button");
+  await pinax.see(".review-entry", "Georg Wilhelm Friedrich Hegel");
+  await pinax.see(".draft-lists", "Hegel");
+
+  // A letter typed into the text is not a shortcut.
+  await pinax.click("[data-review=edit]");
+  await pinax.fill(".review-text textarea", "A philosopher, as [Marx](node:wd:Q9061) read him.");
+  await pinax.click("[data-review=save]");
+  await pinax.see(".review-entry", "Revolutionary praxis");
+  await pinax.go("#codex/wd:Q9235");
+  await pinax.see(".entry-text", "A philosopher, as Marx read him.");
+  await pinax.see(".entry", "not reviewed", true);
+
+  // The codex's own words are still there to go back to.
+  await pinax.click('a[href^="#review/"]');
+  await pinax.see(".review-text", "The codex had: German idealist philosopher");
+  await pinax.click("[data-put-back]");
+  await pinax.see(".review-text .entry-text", "German idealist philosopher");
+  await pinax.see(".review .shelf-count", "2 drafts");
+});
+
 test("what a newer Pinax logged elsewhere is told of, and the rest still shows", async () => {
   await using pinax = await Pinax.open("#library", {
     prepare: (library) => log(library, { op: "read_aloud", schema: 1, host: "phone" }),
@@ -163,6 +198,7 @@ test("every page fits the window it is in", async () => {
     ["#codex/local:praxis", ".entry-name", "Revolutionary praxis"],
     ["#notes", ".note-list", "contemplative materialism"],
     ["#find/praxis", ".found-work", "praxis"],
+    ["#review/wd:Q9235", ".review-entry", "Hegel"],
     [`#read/${THESES}@public-domain-1845`, "#reader-col", "The chief defect"],
     // Side by side, or on a phone with the other version behind a button.
     [`#read/${THESES}@public-domain-1845+original-1845`, ".topbar, #reader-col", "German"],

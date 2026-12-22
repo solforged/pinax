@@ -105,24 +105,38 @@ impl Snippet {
         Self::cut(text, 0..text.len(), found)
     }
 
-    /// Quotes `text` around the first match, or from its start when it has none. A short text is
-    /// quoted whole.
+    /// Quotes a line or two of `text` around the first match, or from its start when it has none.
+    /// A short text is quoted whole.
     pub(crate) fn around(text: &str, found: &[Range<usize>]) -> Self {
-        const SHORT: usize = 160;
-        const BEFORE: usize = 55;
-        const AFTER: usize = 85;
-        if text.chars().nth(SHORT).is_none() {
+        Self::within(text, found, 160, 55, 85)
+    }
+
+    /// Quotes enough of `text` around the first match to judge what it says.
+    pub(crate) fn passage(text: &str, found: &[Range<usize>]) -> Self {
+        Self::within(text, found, 900, 300, 500)
+    }
+
+    /// Quotes a text longer than `short` from `before` characters ahead of the first match to
+    /// `after` characters past it.
+    fn within(
+        text: &str,
+        found: &[Range<usize>],
+        short: usize,
+        before_chars: usize,
+        after_chars: usize,
+    ) -> Self {
+        if text.chars().nth(short).is_none() {
             return Self::whole(text, found);
         }
         let first = found.first().cloned().unwrap_or(0..0);
 
         // Cut between words, unless there is no space near by, as in a script written without them.
         let (before, after) = (&text[..first.start], &text[first.end..]);
-        let from = before.char_indices().rev().nth(BEFORE - 1).map_or(0, |(cut, _)| {
+        let from = before.char_indices().rev().nth(before_chars - 1).map_or(0, |(cut, _)| {
             let near = before[cut..].split_once(char::is_whitespace);
             near.map_or(cut, |(_, words)| before.len() - words.len())
         });
-        let to = after.char_indices().nth(AFTER).map_or(text.len(), |(cut, _)| {
+        let to = after.char_indices().nth(after_chars).map_or(text.len(), |(cut, _)| {
             first.end + after[..cut].rfind(char::is_whitespace).unwrap_or(cut)
         });
 

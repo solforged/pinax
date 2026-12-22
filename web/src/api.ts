@@ -4,10 +4,12 @@ import type {
   AddedBook,
   BookCheck,
   BookToAdd,
+  CheckedText,
   DetailChanges,
   Differences,
   DocView,
   EntryList,
+  EntryReview,
   EntryView,
   FindResults,
   HorizonParam,
@@ -110,6 +112,22 @@ export const api = {
 
   getEntry(nodeId: string): Promise<EntryView> {
     return fetchJson(`/api/v1/entries/${encodeURIComponent(nodeId)}`);
+  },
+
+  /** What an entry says as far as the reader has read, and what each text rests on. Passages of the
+   * works in `whole` are quoted to their end. */
+  getReview(nodeId: string, whole: string[]): Promise<EntryReview> {
+    const params = new URLSearchParams(whole.length > 0 ? { whole: whole.join(",") } : {});
+    return fetchJson(`/api/v1/review/${encodeURIComponent(nodeId)}?${params.toString()}`);
+  },
+
+  /** Answers for texts of an entry, and gives it as it is then. */
+  checkEntry(nodeId: string, answers: CheckedText[]): Promise<EntryReview> {
+    return fetchJson("/api/v1/events/entry-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: nodeId, answers }),
+    });
   },
 
   getNode(nodeId: string, docId: string | null, horizon: HorizonParam): Promise<ResolvedCard> {

@@ -11,7 +11,7 @@ import {
 import { type OpenInCodex, renderCodex } from "./codex";
 import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
-import { hrefOfEntry, hrefOfSearch, type PassageLink } from "./links";
+import { hrefOfEntry, hrefOfReview, hrefOfSearch, type PassageLink } from "./links";
 import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
@@ -19,6 +19,14 @@ import { parseTags, renderNotes } from "./notes";
 import { quotesShown, renderQuotes, sameRow, shortName, showQuotes } from "./quotes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, markChosen, renderDocument, type TextSelection } from "./reader";
+import {
+  draftAfter,
+  draftsShown,
+  isDraft,
+  isToCheck,
+  renderReview,
+  worksToQuoteWhole,
+} from "./review";
 import "./styles.css";
 import { TooltipStack } from "./tooltips";
 import {
@@ -34,7 +42,9 @@ import {
 import type {
   AboutWork,
   AddedBook,
+  CheckedText,
   DocView,
+  EntryReview,
   HorizonParam,
   LibraryOverview,
   MarkMove,
@@ -113,7 +123,7 @@ const LIBRARY_HASH = "#library";
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
-type Page = "library" | "about" | "codex" | "notes" | "find";
+type Page = "library" | "about" | "codex" | "notes" | "find" | "review";
 
 /** The hash of the page on screen when it is not the reader. */
 let pageHash = LIBRARY_HASH;
@@ -127,6 +137,7 @@ root.innerHTML = `
     <a href="#codex" data-page="codex">Codex</a>
     <a href="#notes" data-page="notes">Notes</a>
     <a href="#find" data-page="find">Find</a>
+    <a href="#review" data-page="review">Review</a>
   </nav>
   <header class="topbar">
     <div class="bar-start">
@@ -149,6 +160,7 @@ root.innerHTML = `
   <main class="codex" id="codex"></main>
   <main class="notes" id="notes"></main>
   <main class="find" id="find"></main>
+  <main class="review" id="review"></main>
   <main class="desk" id="desk">
     <aside class="toc-col" id="toc-col" aria-label="Contents" tabindex="-1"></aside>
     <article class="reader-col" id="reader-col"></article>
@@ -176,6 +188,7 @@ const aboutEl = document.querySelector<HTMLElement>("#about")!;
 const codexEl = document.querySelector<HTMLElement>("#codex")!;
 const notesEl = document.querySelector<HTMLElement>("#notes")!;
 const findEl = document.querySelector<HTMLElement>("#find")!;
+const reviewEl = document.querySelector<HTMLElement>("#review")!;
 const mainMenu = document.querySelector<HTMLElement>("#main-menu")!;
 const barTitle = document.querySelector<HTMLElement>("#bar-title")!;
 const barChapter = document.querySelector<HTMLElement>("#bar-chapter")!;
@@ -1352,9 +1365,71 @@ async function showFind(library: LibraryOverview, query: string | null): Promise
   if (root.dataset.view === "find") window.scrollTo({ top: places.get(pageHash) ?? 0 });
 }
 
+/** Shows the drafts of the codex, with the entry the URL names or, beside the list, the first. */
+async function showReview(library: LibraryOverview, named: string | null): Promise<void> {
+  const asked = location.hash;
+  const list = await api.getEntries();
+  const nodeId = named ?? (narrow.matches ? null : (draftsShown(list)[0]?.node_id ?? null));
+  const review = nodeId && (await api.getReview(nodeId, worksToQuoteWhole()).catch(() => null));
+  if (location.hash !== asked) return;
+  if (nodeId && !named) history.replaceState(null, "", hrefOfReview(nodeId));
+  showPage("review", location.hash, () => {
+    renderReview(reviewEl, library, list, nodeId ? { nodeId, review: review || null } : null, {
+      tooltips,
+      onOpenPassage: openPassage,
+      onSkip: (from) => {
+        location.hash = hrefOfReview(draftAfter(list, from)!);
+      },
+      onQuoteWhole: () => void route().then(focusReview),
+      onAnswer: (entry, answers, said) => {
+        const { node_id } = entry;
+        const next = isToCheck(list, node_id) ? draftAfter(list, node_id) : node_id;
+        const before = answers.map(({ at, text }): CheckedText => {
+          const point = JSON.stringify(at);
+          const answer = entry.texts.find((shown) => JSON.stringify(shown.at) === point)!.answer;
+          return { at, text, answer: answer ?? { kind: "unsure" } };
+        });
+        void answerEntry(entry, answers, next, said, () => {
+          void answerEntry(entry, before, node_id, "Undone");
+        });
+      },
+    });
+  });
+}
+
+/** Saves what the reader made of an entry, and goes on to `next` unless it still needs them. */
+async function answerEntry(
+  { node_id }: EntryReview,
+  answers: CheckedText[],
+  next: string | null,
+  said: string,
+  undo?: () => void,
+): Promise<void> {
+  let review;
+  try {
+    review = await api.checkEntry(node_id, answers);
+  } catch (err) {
+    showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  if (state.doc) state.docIsStale = true;
+  if (root.dataset.view === "review") {
+    const to = review.texts.some(isDraft) ? node_id : next;
+    const hash = to ? hrefOfReview(to) : "#review";
+    if (hash !== location.hash) history.pushState(null, "", hash);
+    await route();
+    focusReview();
+  }
+  showNotice(said, undo);
+}
+
+function focusReview(): void {
+  reviewEl.querySelector<HTMLElement>(".review-entry")?.focus({ preventScroll: true });
+}
+
 /** The page a hash is of, and what it names there; null for the reader and the library. */
 function pageOf(hash: string): { page: string; named: string | null } | null {
-  const [, page, named] = /^#(about|author|codex|notes|find)(?:\/(.+))?$/.exec(hash) ?? [];
+  const [, page, named] = /^#(about|author|codex|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
   return page ? { page, named: named === undefined ? null : decodeURIComponent(named) } : null;
 }
 
@@ -1379,6 +1454,10 @@ async function route(): Promise<void> {
   }
   if (page === "find") {
     await showFind(library, named);
+    return;
+  }
+  if (page === "review") {
+    await showReview(library, named);
     return;
   }
 
@@ -1469,7 +1548,8 @@ window.addEventListener("scroll", hideVersionMenu, { passive: true });
 
 backdrop.addEventListener("click", () => showSheet(null));
 
-// Keyboard shortcuts: `[` previous chapter, `]` next chapter when not typing in an input.
+// Keyboard shortcuts when not typing in an input: `[` previous chapter, `]` next chapter, and in
+// review the letter on each button.
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && root.dataset.sheet && !versionMenu.matches(":popover-open")) {
     const opener =
@@ -1483,6 +1563,12 @@ document.addEventListener("keydown", (ev) => {
   }
   const tag = (ev.target as HTMLElement | null)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (root.dataset.view === "review" && !(ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat)) {
+    const key = CSS.escape(ev.key.toLowerCase());
+    const button = reviewEl.querySelector<HTMLElement>(`[data-shortcut="${key}"]`);
+    if (button) ev.preventDefault(); // It may put the cursor in a field, which would get the letter.
+    button?.click();
+  }
   if (!state.doc || root.dataset.view !== "read") return;
   if (ev.key === "[" && state.doc.prev_section) {
     void openWork(state.doc.manifest.work_id, state.doc.prev_section);

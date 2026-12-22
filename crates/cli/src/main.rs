@@ -13,7 +13,8 @@ use pinax_ingest::{
 };
 use pinax_protocol::{
     Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard,
-    MnemeCardKind, NodeId, PlaceRow, check_wikidata_names, reanchor_overlay, resolve_hover,
+    MnemeCardKind, NodeId, PlaceRow, check_wikidata_names, entry_as_corrected, reanchor_overlay,
+    resolve_hover,
     resolve_node, resolve_passage, resolve_rail, validate_library, wikidata_ids,
 };
 use std::collections::BTreeMap;
@@ -649,20 +650,11 @@ fn main() -> ExitCode {
             }
         }
         Commands::PromoteWiki { node } => {
-            let found = library
-                .overlays
-                .values()
-                .find_map(|ov| {
-                    ov.nodes.iter().find(|n| n.id == node).map(|n| {
-                        let body = n.body_file.as_ref().and_then(|p| ov.bodies.get(p));
-                        (n, body)
-                    })
-                });
-            let Some((n, body)) = found else {
+            let Some((n, body)) = entry_as_corrected(&library, &node) else {
                 eprintln!("pinax: node '{node}' not found in any overlay");
                 return ExitCode::FAILURE;
             };
-            match store.promote_node_to_wiki(n, body.map(String::as_str), Utc::now()) {
+            match store.promote_node_to_wiki(&n, body.as_deref(), Utc::now()) {
                 Ok((path, _)) => {
                     println!("promoted {node} -> {}", path.display());
                     ExitCode::SUCCESS
