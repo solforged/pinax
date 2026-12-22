@@ -3,6 +3,7 @@ import {
   passageLinkAttributes,
   type PassageLink,
   wirePassageLinks,
+  wireShowAll,
 } from "./links";
 import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { describeSpellings, titleOf } from "./names";
@@ -83,7 +84,7 @@ function renderMentions(
   });
   const more =
     mentions.length > FIRST_MENTIONS
-      ? `<button type="button" class="link-btn" data-all-mentions>All ${mentions.length} mentions</button>`
+      ? `<button type="button" class="link-btn" data-show-all>All ${mentions.length} mentions</button>`
       : "";
   const ahead =
     later > 0
@@ -226,14 +227,7 @@ export function renderCodex(
   wireProtocolLinks(article, cb.tooltips, (nodeId) => {
     location.hash = hrefOfEntry(nodeId);
   });
-  for (const btn of article.querySelectorAll<HTMLElement>("[data-all-mentions]")) {
-    btn.addEventListener("click", () => {
-      const rest = btn.parentElement!.querySelectorAll<HTMLElement>("li[hidden]");
-      for (const item of rest) item.hidden = false;
-      rest[0]?.querySelector("a")?.focus({ preventScroll: true });
-      btn.remove();
-    });
-  }
+  wireShowAll(article);
   for (const btn of article.querySelectorAll<HTMLElement>("[data-answer]")) {
     const index = Number(btn.closest<HTMLElement>("[data-question]")!.dataset.question);
     btn.addEventListener("click", () => {

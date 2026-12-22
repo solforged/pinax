@@ -21,6 +21,18 @@ export function passageLinkAttributes(link: PassageLink): string {
   return `href="${escapeHtml(`${linkTo(workId, [editionId])}/${sectionId}`)}" ${attributes.join(" ")}`;
 }
 
+/** Lets a button marked `data-show-all` bring out the hidden items of the list beside it. */
+export function wireShowAll(container: HTMLElement): void {
+  for (const btn of container.querySelectorAll<HTMLElement>("[data-show-all]")) {
+    btn.addEventListener("click", () => {
+      const rest = btn.parentElement!.querySelectorAll<HTMLElement>("li[hidden]");
+      for (const item of rest) item.hidden = false;
+      rest[0]?.querySelector("a")?.focus({ preventScroll: true });
+      btn.remove();
+    });
+  }
+}
+
 /** Opens a followed passage at its paragraph, which its address cannot name. */
 export function wirePassageLinks(
   container: HTMLElement,

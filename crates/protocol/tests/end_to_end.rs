@@ -1010,23 +1010,35 @@ fn a_note_shows_its_latest_wording_until_it_is_deleted() {
         notes.map(|n| (n.id, wording(n.content))).collect()
     };
     let is = |id: &str, wording: &str| (id.to_owned(), wording.to_owned());
+    let find = |library: &LibraryState, text, work_id| -> Vec<String> {
+        let found = find_in_library(library, FindQuery { text, work_id, limit: 5, ..FindQuery::default() });
+        found.notes.into_iter().map(|n| n.id).collect()
+    };
 
     // In the order of the text, whichever was made first.
     assert_eq!(shown(&library), [is("marked", "third son family"), is("asked", "Who? Alyosha")]);
+    let quoted = library.works.get(BK).unwrap().base().doc.blocks[1].text[..7].to_owned();
+    for text in ["third SON", "#family", &quoted] {
+        assert_eq!(find(&library, text, None), ["marked"]);
+    }
+    assert_eq!(find(&library, "alyosha", Some(BK)), ["asked"]);
+    assert!(find(&library, "alyosha", Some("marx-theses-on-feuerbach")).is_empty());
 
     let highlight = |note: &str| NoteChange::Highlight { note: Some(note.into()), tags: vec![] };
     let question = |question: &str, answer: &str| NoteChange::Question {
         question: question.into(),
         answer: answer.into(),
     };
-    edit_note(&mut library, 20, "marked", highlight("later"));
+    edit_note(&mut library, 20, "marked", highlight("corrected"));
     edit_note(&mut library, 10, "marked", highlight("earlier, but logged after"));
     edit_note(&mut library, 30, "asked", question("Who hurried?", "Alyosha did"));
-    let changed = [is("marked", "later "), is("asked", "Who hurried? Alyosha did")];
+    let changed = [is("marked", "corrected "), is("asked", "Who hurried? Alyosha did")];
     assert_eq!(shown(&library), changed);
 
+    assert_eq!(find(&library, "corrected", None), ["marked"]);
     edit_note(&mut library, 40, "marked", NoteChange::Deleted);
     assert_eq!(shown(&library), changed[1..]);
+    assert!(find(&library, "corrected", None).is_empty());
     let page = open_work(&library, BK, OpenWork::default()).unwrap().text;
     assert!(page.highlights_by_block.is_empty());
     edit_note(&mut library, 50, "marked", NoteChange::Restored);

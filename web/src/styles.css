@@ -784,6 +784,11 @@ body {
   margin: 0;
 }
 
+.note-foot a {
+  color: var(--lapis);
+  text-decoration: none;
+}
+
 .note-form {
   margin-top: 0.4rem;
 }
@@ -917,7 +922,7 @@ body {
   margin: 0.5rem 0 0;
 }
 
-:is(.passages, .entry-list, .ties) {
+:is(.passages, .entry-list, .ties, .found-notes) {
   margin: 0;
   padding: 0;
   list-style: none;

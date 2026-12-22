@@ -3,6 +3,7 @@
 
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
+use crate::notes::{NoteContent, NotePlace, list_notes};
 use crate::resolve::{
     ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
 };
@@ -236,6 +237,20 @@ pub struct FoundEntry {
     pub name: Snippet,
 }
 
+/// A note found by its words, or by those of the book it is about.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundNote {
+    pub id: String,
+    pub work_id: String,
+    /// The words of the book.
+    pub quote: Snippet,
+    /// The note, or the question and then its answer.
+    pub written: Vec<Snippet>,
+    /// Each with a `#` before it.
+    pub tags: Vec<Snippet>,
+    pub place: Option<NotePlace>,
+}
+
 /// Passages found in one work, quoted from one of its versions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundInWork {
@@ -254,14 +269,16 @@ pub struct FoundInWork {
 pub struct FindResults {
     pub query: String,
     pub entries: Vec<FoundEntry>,
+    pub notes: Vec<FoundNote>,
     pub works: Vec<FoundInWork>,
 }
 
-/// Searches the codex and the text of every version of every work.
+/// Searches the codex, the reader's notes and the text of every version of every work.
 pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults {
     let mut results = FindResults {
         query: query.text.trim().to_owned(),
         entries: Vec::new(),
+        notes: Vec::new(),
         works: Vec::new(),
     };
     let Some(needle) = Needle::new(query.text) else {
@@ -269,6 +286,7 @@ pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults 
     };
 
     results.entries = find_entries(library, &needle, query.work_id);
+    results.notes = find_notes(library, &needle, query.work_id);
     results.works = library
         .works
         .details()
@@ -303,6 +321,31 @@ fn find_entries(
     found.sort_by_key(|found| (!found.name.has_match(), node_kind_rank(found.entry.kind)));
     found.truncate(MAX_ENTRIES_FOUND);
     found
+}
+
+/// Finds the reader's own notes, which hold back nothing: whoever made one has seen its passage.
+fn find_notes(library: &LibraryState, needle: &Needle, work_id: Option<&str>) -> Vec<FoundNote> {
+    let quote = |text: &String| Snippet::around(text, &needle.find(text));
+    list_notes(library)
+        .into_iter()
+        .filter(|note| work_id.is_none_or(|id| note.work_id == id))
+        .filter_map(|note| {
+            let (written, tags) = match note.content {
+                NoteContent::Highlight { note, tags } => (Vec::from_iter(note), tags),
+                NoteContent::Question { question, answer, .. } => (vec![question, answer], vec![]),
+            };
+            let found = FoundNote {
+                quote: quote(&note.quote),
+                written: written.iter().map(quote).collect(),
+                tags: tags.iter().map(|tag| quote(&format!("#{tag}"))).collect(),
+                id: note.id,
+                work_id: note.work_id,
+                place: note.place,
+            };
+            let mut parts = from_ref(&found.quote).iter().chain(&found.written).chain(&found.tags);
+            parts.any(Snippet::has_match).then_some(found)
+        })
+        .collect()
 }
 
 /// Quotes the first version, in order of preference, with a match the reader may see. `limit` is a
