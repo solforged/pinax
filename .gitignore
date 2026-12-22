@@ -1,4 +1,6 @@
 /target
+/app/target
+/app/gen/schemas
 /.direnv
 /.local
 /result

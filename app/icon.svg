@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A Π, for the Pinakes. See icon.json. -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#f8f4eb" />
+  <g fill="#9b2c22">
+    <path d="M250 292h524v84q-46-14-98-14H348q-52 0-98 14z" />
+    <path d="M350 362h92v316q0 40 40 44v34H310v-34q40-4 40-44z" />
+    <path d="M582 362h92v316q0 40 40 44v34H542v-34q40-4 40-44z" />
+  </g>
+</svg>

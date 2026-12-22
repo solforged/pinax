@@ -1,3 +1,4 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { TextSelection } from "./reader";
 import type {
   AboutWork,
@@ -38,16 +39,35 @@ import type {
 } from "./types";
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  if (isTauri()) return askApp(url, init);
   const resp = await fetch(url, init);
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const msg =
-      typeof data === "object" && data !== null && "error" in data
-        ? String((data as { error: unknown }).error)
-        : `HTTP ${resp.status}`;
-    throw new Error(msg);
-  }
+  if (!resp.ok) throw new Error(problemIn(data) ?? `HTTP ${resp.status}`);
   return data as T;
+}
+
+/** In the app there is no server, and the app itself answers. It is not asked by `fetch`, since
+ * Android gives an app the address of a request but not its body. */
+async function askApp<T>(target: string, init?: RequestInit): Promise<T> {
+  const method = init?.method ?? "GET";
+  const body = init?.body ? await toBase64(await new Response(init.body).blob()) : "";
+  return invoke<T>("answer", { method, target, body }).catch((refusal: unknown) => {
+    throw new Error(problemIn(refusal) ?? String(refusal));
+  });
+}
+
+/** `Uint8Array.toBase64` is missing from the WebView of phones that are not up to date. */
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,?/, ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function problemIn(data: unknown): string | null {
+  return typeof data === "object" && data !== null && "error" in data ? String(data.error) : null;
 }
 
 function appendHorizon(params: URLSearchParams, docId: string | null, horizon: HorizonParam): void {
