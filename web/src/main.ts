@@ -1,4 +1,4 @@
-import { type DetailEdit, renderAbout } from "./about";
+import { type DetailEdit, renderAbout, type WorkEdit } from "./about";
 import { openAddBook, openReplaceFile } from "./add-book";
 import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./catalogue";
@@ -1052,6 +1052,7 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
         const shelved = { edits: editsTo("after"), said, onSaved: onDone };
         return saveDetails(shelved, changes.length > 0 ? undo : null);
       },
+      onLookUp: (workIds, ticks) => void lookUp(workIds, ticks),
       onSelect: () => {
         if (!narrow.matches) return;
         showSheet("work");
@@ -1067,6 +1068,27 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
         showNotice(`Put back ${book.is_whole ? "" : part}${book.title}`);
       },
     });
+  });
+}
+
+/** Looks works up on Wikidata. `ticks` has the library page let go of those it had ticked. */
+async function lookUp(
+  workIds: string[],
+  ticks?: { onDone: () => void; onUndone: () => void },
+): Promise<void> {
+  let works;
+  try {
+    works = await Promise.all(workIds.map((id) => api.getWork(id)));
+  } catch (err) {
+    showNotice(`Could not look that up: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  openLookup(works, (edits, undo) => {
+    const said = edits.length === 1 ? "Saved" : `Saved ${edits.length} works`;
+    void saveDetails(
+      { edits, said, onSaved: ticks?.onDone },
+      { edits: undo, said: "Undone", onSaved: ticks?.onUndone },
+    );
   });
 }
 
@@ -1102,8 +1124,7 @@ async function showAbout(library: LibraryOverview, workId: string): Promise<void
     renderAbout(aboutEl, library, about, {
       onSave: save,
       onAddVersion: () => openAddBook(library, workId, (added) => void showAdded(added)),
-      onLookUp: () =>
-        openLookup(about, titleOf(library, workId), (edits, undo) => void save(edits, undo)),
+      onLookUp: () => void lookUp([workId]),
       onReplace: (editionId) => {
         const version = { work_id: workId, edition_id: editionId };
         openReplaceFile(library, version, (done) => void showReplaced(version, done));
@@ -1134,17 +1155,13 @@ async function showReplaced({ work_id }: VersionId, done: ReplacedText): Promise
   showNotice(messages.filter(Boolean).join(". "), () => void putBack(work_id, done.removed));
 }
 
-interface WorkEdit extends DetailEdit {
-  workId: string;
-}
-
 /** Edits that go together, of one work or of several. */
 interface Saving {
   edits: WorkEdit[];
   /** What to tell the reader once they are saved. */
   said: string;
   /** Runs once they are saved, before the page is drawn again. */
-  onSaved?: () => void;
+  onSaved?: (() => void) | undefined;
 }
 
 async function saveDetails({ edits, said, onSaved }: Saving, undo: Saving | null): Promise<void> {

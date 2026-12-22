@@ -1,5 +1,5 @@
 use crate::add::{AddBookReq, add_book, check_book};
-use crate::lookup::{LookUpReq, Question, look_up};
+use crate::lookup::{WorkToFind, Question, look_up};
 use crate::replace::{ReplaceReq, put_back, replace_text};
 use chrono::Utc;
 use pinax_protocol::{
@@ -212,11 +212,11 @@ pub fn run_server(
             if !is_read && !is_same_origin(header_value(&request, "Origin"), requested_host) {
                 ApiResponse::error(403, "cross-origin writes are not allowed")
             } else if method == Method::Post && url == "/api/v1/wikidata" {
-                match question_in(&library, &body_bytes) {
-                    Ok(question) => {
+                match questions_in(&library, &body_bytes) {
+                    Ok(questions) => {
                         // Wikidata takes a while, and the reader may go on meanwhile.
                         thread::spawn(move || {
-                            let answer = match look_up(&question) {
+                            let answer = match look_up(&questions) {
                                 Ok(candidates) => ApiResponse::json(200, &candidates),
                                 Err(problem) => ApiResponse::error(502, problem),
                             };
@@ -263,10 +263,12 @@ fn respond(request: Request, resp: ApiResponse) {
 }
 
 /// Reads what to look up on Wikidata, which `run_server` then does aside from other requests.
-fn question_in(library: &LibraryState, body: &[u8]) -> Result<Question, ApiResponse> {
-    let req: LookUpReq = serde_json::from_slice(body)
+fn questions_in(library: &LibraryState, body: &[u8]) -> Result<Vec<Question>, ApiResponse> {
+    let works: Vec<WorkToFind> = serde_json::from_slice(body)
         .map_err(|err| ApiResponse::error(400, format!("invalid JSON: {err}")))?;
-    Question::new(library, &req).ok_or_else(|| ApiResponse::error(404, "no such work"))
+    let questions = works.iter().map(|work| Question::new(library, work));
+    let questions: Option<Vec<_>> = questions.collect();
+    questions.ok_or_else(|| ApiResponse::error(404, "no such work"))
 }
 
 fn header_value<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
@@ -1505,12 +1507,44 @@ mod tests {
         assert_eq!(authors.imported.as_ref().unwrap().value, names("Karl Marx"));
         assert_eq!(detail(DetailField::Written).imported, None);
         assert!(detail(DetailField::Language).imported.is_some());
-        let [shelves, why_here] = about.yours.as_slice() else { panic!("two of them") };
+        let [shelves, why_here, item] = about.yours.as_slice() else { panic!("three of them") };
         assert_eq!((&shelves.shown.value, &why_here.shown.value), (&names("Short"), &None));
         assert!(shelves.imported.is_some() && why_here.imported.is_none());
+        // The language was taken from an item, which is then the work until the reader says so.
+        let text = |text: &str| Some(DetailValue::Text(text.to_owned()));
+        assert_eq!((&item.shown.value, &item.imported), (&text("wd:Q623153"), &None));
         assert_eq!(about.versions[0].needed_by, ["original-1845"]);
         assert!(about.versions[0].words > 0 && about.versions[1].needed_by.is_empty());
+
+        // A link of the reader's own wins, and an empty one says the work is no item at all.
+        let (_, work) = link_work(&mut lib, &store, r#""wd:Q8275""#);
+        assert_eq!(work["wikidata"], "wd:Q8275");
+        assert!(work["details_from"].get("wikidata").is_none());
+        let (_, work) = link_work(&mut lib, &store, r#""""#);
+        assert_eq!(work["wikidata"], serde_json::Value::Null);
+        let about = describe_work(&lib, "marx-theses-on-feuerbach").unwrap();
+        assert_eq!(about.yours[2].shown.value, None);
+        assert!(about.yours[2].imported.is_some());
+        assert_eq!(link_work(&mut lib, &store, "null").1["wikidata"], "wd:Q623153");
+        for refused in [r#""Q8275""#, r#""local:me""#, r#"["wd:Q8275"]"#] {
+            assert_eq!(link_work(&mut lib, &store, refused).0, 400, "{refused}");
+        }
         let _ = fs::remove_dir_all(&temp);
+    }
+
+    fn link_work(
+        lib: &mut LibraryState,
+        store: &LibraryStore,
+        item: &str,
+    ) -> (u16, serde_json::Value) {
+        let id = "marx-theses-on-feuerbach";
+        let body = format!(r#"{{"doc_id":"{id}","edition_id":null,"changes":{{"wikidata":{item}}}}}"#);
+        let path = "/api/v1/events/details";
+        let resp = dispatch_api(lib, store, "test-host", "POST", path, body.as_bytes());
+        let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+        let docs = json["docs"].as_array().cloned().unwrap_or_default();
+        let work = docs.into_iter().find(|doc| doc["work_id"] == id);
+        (resp.status, work.unwrap_or_default())
     }
 
     #[test]

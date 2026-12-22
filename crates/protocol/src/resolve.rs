@@ -1019,6 +1019,8 @@ pub struct WorkSummary {
     pub shelves: Vec<String>,
     /// Why the reader has it.
     pub why_here: Option<String>,
+    /// The Wikidata item it is.
+    pub wikidata: Option<NodeId>,
     /// Every version, the base first.
     pub versions: Vec<VersionSummary>,
     /// Blocks in the base version, which `outline` and `read_to` refer to.
@@ -1238,6 +1240,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
             WorkSummary {
                 shelves: corrections.shelves(work_id),
                 why_here: corrections.why_here(work_id),
+                wikidata: corrections.wikidata(&record),
                 work_id: record.work_id,
                 title: record.title,
                 original_title: record.original_title,
