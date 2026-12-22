@@ -4,14 +4,14 @@ mod suggest;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{
-    EpubIngestOptions, GlossaVersion, ImportReport, LeftOutReason, align, import_glossa,
-    ingest_epub_file, keep_ids, read_recipe, write_ingested,
+    EpubIngestOptions, GlossaVersion, ImportReport, IngestResult, LeftOutReason, align,
+    import_glossa, ingest_epub_file, keep_ids, place_by_numbers, read_recipe, write_ingested,
 };
 use pinax_protocol::{
     Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard,
-    MnemeCardKind, NodeId, PlaceRow, check_wikidata_names, entry_as_corrected, reanchor_overlay,
-    resolve_hover,
-    resolve_node, resolve_passage, resolve_rail, validate_library, wikidata_ids,
+    MnemeCardKind, NodeId, PlaceRow, PlacesInfo, Work, check_wikidata_names, entry_as_corrected,
+    reanchor_overlay, resolve_hover, resolve_node, resolve_passage, resolve_rail,
+    validate_library, wikidata_ids,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ enum Commands {
         published: Option<String>,
         /// Who wrote a section, where the authors of the work did not all write all of it, e.g.
         /// `chapter-2=Haruki Wada` (repeatable, also for one section).
-        #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_author)]
+        #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
         section_author: Vec<(String, String)>,
         /// A heading of a book whose file marks none, as its paragraphs read (repeatable).
         /// Sections then start at these alone.
@@ -90,6 +90,15 @@ enum Commands {
         /// Leave out a section, such as a list of contents (repeatable).
         #[arg(long, value_name = "SECTION")]
         leave_out: Vec<String>,
+        /// What the numbers printed in the text count, e.g. `Section`. They become the addresses
+        /// of a new work, so that 36 is the same passage in every version. Other versions of it are
+        /// then numbered without being asked.
+        #[arg(long, value_name = "LEVEL", conflicts_with = "align_via")]
+        numbered: Option<String>,
+        /// Address for a section of a numbered work that has no number, e.g. `vorrede=Preface`
+        /// (repeatable). Give the same one in every version.
+        #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
+        section_address: Vec<(String, String)>,
         /// Line this version up with the others by comparing it with this one, which must know its
         /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
         #[arg(long, value_name = "EDITION_ID")]
@@ -241,7 +250,7 @@ fn parse_host_name(raw: &str) -> Result<String, String> {
     }
 }
 
-fn parse_section_author(raw: &str) -> Result<(String, String), String> {
+fn parse_section_name(raw: &str) -> Result<(String, String), String> {
     let (section, name) = raw.split_once('=').unwrap_or_default();
     let (section, name) = (section.trim(), name.trim());
     if section.is_empty() || name.is_empty() {
@@ -287,6 +296,51 @@ fn print_report(report: &ImportReport) {
                 println!("  unreadable: {} ({error})", part.file);
             }
         }
+    }
+}
+
+/// Reads the numbers printed in a book, if the work goes by them or is new and `level` says so.
+/// Says what was found.
+fn number_sections(
+    book: &mut IngestResult,
+    known: Option<&Work>,
+    level: Option<String>,
+    named: &BTreeMap<String, String>,
+) -> Result<Option<String>, String> {
+    if let Some(work) = known {
+        book.work.levels.clone_from(&work.record.levels);
+        if let Some(level) = &level
+            && book.work.levels != [level.as_str()]
+        {
+            let by = match book.work.levels.as_slice() {
+                [] => "paragraph".to_owned(),
+                levels => levels.join(" and "),
+            };
+            return Err(format!("'{}' goes by {by}, not by {level}", work.record.work_id));
+        }
+    } else {
+        book.work.levels.extend(level.clone());
+    }
+    if book.work.levels.len() != 1 {
+        return match named.keys().next() {
+            Some(_) => Err("only a work numbered by one level has sections to address".to_owned()),
+            None => Ok(None),
+        };
+    }
+    match place_by_numbers(&mut book.doc, named, known) {
+        Ok(found) => {
+            book.doc.manifest.places = Some(PlacesInfo::Native);
+            book.places = found.places;
+            let (count, first, last) = (found.count, found.first, found.last);
+            let mut says = format!("  numbered: {count} addresses, {first} to {last}");
+            if !found.skipped.is_empty() {
+                let skipped: Vec<String> = found.skipped.iter().map(u32::to_string).collect();
+                says.push_str(&format!(", without {}", skipped.join(", ")));
+            }
+            Ok(Some(says))
+        }
+        Err(err) if level.is_some() || !named.is_empty() => Err(err.to_string()),
+        Err(err) => Ok(Some(format!("  can only be read by itself: {err}"))),
     }
 }
 
@@ -351,6 +405,8 @@ fn main() -> ExitCode {
         section_author,
         heading,
         leave_out,
+        numbered,
+        section_address,
         align_via,
     } = cli.command
     {
@@ -405,6 +461,17 @@ fn main() -> ExitCode {
             };
             entry.authors = authors;
         }
+        let mut numbers_found = None;
+        if align_via.is_none() {
+            let named = section_address.into_iter().collect();
+            numbers_found = match number_sections(&mut res, known.as_ref(), numbered, &named) {
+                Ok(found) => found,
+                Err(err) => {
+                    eprintln!("pinax ingest: cannot number this version: {err}");
+                    return ExitCode::FAILURE;
+                }
+            };
+        }
         if let Some(via) = align_via {
             let placed = known
                 .ok_or_else(|| format!("there is no '{work_id}' in the library yet"))
@@ -434,6 +501,9 @@ fn main() -> ExitCode {
                     }
                 );
                 print_report(&res.report);
+                if let Some(found) = numbers_found {
+                    println!("{found}");
+                }
                 ExitCode::SUCCESS
             }
             Err(err) => {

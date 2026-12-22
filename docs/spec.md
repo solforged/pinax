@@ -140,6 +140,10 @@ The text of an address runs from the place with the greatest address not after i
 
 Where a version numbers its text differently from the work, its places hold the work's address and the block's `cite` holds the number it prints. The Vulgate's Mark 8.39 is a place for `9.1`, and its chapter 9 runs one verse behind from there.
 
+Many books print one series of numbers through the whole text, as Nietzsche's do before each aphorism. `pinax ingest --numbered Section` makes them the addresses of a new work with that one level, and each later version is placed by the numbers it prints, whatever its language. It must print at least nine in ten of those the work goes by, so that a numbered list is not taken for them. A section put in later keeps its letter, in lowercase: `65a`. Lists inside a section and years at the start of a paragraph are passed over, and numbers missing from the text are reported. A number on a line of its own is stored as a heading, and its place is the text below.
+
+A section without a number belongs to the address before it, unless it has one of its own. `--section-address vorrede=Preface` gives it one, which has to be the same in every version. It may be a word, and does not start with a digit.
+
 `PlacesInfo` in `doc.json` says how far to trust them:
 
 - `{ "source": "native" }`: the numbering came with the text.
