@@ -1,6 +1,6 @@
 import { type DetailEdit, isOpen, openQuestion, renderAsk } from "./details";
 import { hrefOfItem, hrefOfWork, renderAuthors } from "./links";
-import { fillLongTable, type LongTable } from "./long-table";
+import { fillLongTable, type LongTable, type PlaceInTable } from "./long-table";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
@@ -636,9 +636,22 @@ export function rowOf(workId: string): HTMLElement | null {
   return index < 0 ? null : onPage!.table.draw(index);
 }
 
-/** Fills the part of the list on screen, once the page has been scrolled to its place. */
-export function drawWorksInView(): void {
-  onPage?.table.drawNear();
+/** Where the reader left the list; null when that was not past its start. */
+let placeInList: PlaceInTable | null = null;
+
+/** Notes where the reader is in the list, while it still shows. */
+export function rememberPlaceInList(): void {
+  const now = onPage?.table.place() ?? null;
+  // Browsers scroll by whole pixels, which would add up for a reader who goes back and forth.
+  const isWhereItWas =
+    now && placeInList?.index === now.index && Math.abs(placeInList.top - now.top) < 3;
+  if (!isWhereItWas) placeInList = now;
+}
+
+/** Goes back to where the reader was in the list, once it is drawn again and the page is scrolled. */
+export function returnToPlaceInList(): void {
+  if (placeInList) onPage?.table.returnTo(placeInList);
+  else onPage?.table.drawNear();
 }
 
 /** Selects a work, which the list then holds even if it was narrowed to others. */
@@ -980,7 +993,7 @@ export function renderCatalogue(
       listed,
       table: fillLongTable(table, {
         look: listed.length > 0 ? view.layout : "none",
-        keys: listed.length > 0 ? listed.map((work) => work.work_id) : [""],
+        rowCount: Math.max(listed.length, 1),
         renderRow: listed.length > 0 ? renderListed : () => none,
         onDrawn: markRows,
       }),

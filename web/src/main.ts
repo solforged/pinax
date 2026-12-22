@@ -5,9 +5,10 @@ import { api } from "./api";
 import {
   type Aftermath,
   describeReadTo,
-  drawWorksInView,
+  rememberPlaceInList,
   renderCatalogue,
   renderRuler,
+  returnToPlaceInList,
   rowOf,
   selectWork,
 } from "./catalogue";
@@ -837,6 +838,7 @@ function drawColumns(doc: DocView): void {
 }
 
 function rememberPlace(): void {
+  if (root.dataset.view === "library") rememberPlaceInList();
   if (root.dataset.view !== "read") places.set(pageHash, window.scrollY);
   else if (state.doc) places.set(hashOf(state.doc), window.scrollY);
 }
@@ -1160,7 +1162,7 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
       },
     });
   });
-  drawWorksInView();
+  returnToPlaceInList();
 }
 
 /** Gets every detail of some works, or tells the reader that it could not. */

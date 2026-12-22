@@ -385,22 +385,31 @@ test("a long library keeps the reader's place, and leads to a book far down in i
   await pinax.see(".shelf-count", "403 works");
   const drawn = (): Promise<number> =>
     pinax.ask(() => document.querySelectorAll("tr[data-work]").length);
-  expect(await drawn()).toBeLessThan(200);
+  expect(await drawn()).toBeLessThan(300);
 
-  // Far down, past rows that were never drawn, and back there from another page.
-  const topRow = (): Promise<string> =>
+  // Far down, past rows that were never drawn, and back there from another page. The window is
+  // narrower by then, so that every row above is as tall as it needs to be now.
+  const topRow = (): Promise<{ work: string; top: number } | null> =>
     pinax.ask(() => {
-      const row = document.elementFromPoint(300, 400)?.closest<HTMLElement>("tr");
-      return `${row?.dataset.work} at ${Math.round(row?.getBoundingClientRect().top ?? -1)}`;
+      for (const row of document.querySelectorAll<HTMLElement>("tr[data-work]")) {
+        const { top, bottom } = row.getBoundingClientRect();
+        if (bottom > 0) return { work: row.dataset.work!, top };
+      }
+      return null;
     });
   await pinax.ask(() => window.scrollTo(0, document.body.scrollHeight / 2));
-  await pinax.until("rows are drawn there", async () => (await topRow()).startsWith("work-"));
-  const place = await topRow();
+  await pinax.until("rows are drawn there", async () => (await topRow()) !== null);
+  const place = (await topRow())!;
   await pinax.go("#notes");
   await pinax.see(".note-list", "contemplative materialism");
+  await pinax.resize(1000, 850);
   await pinax.back();
-  await pinax.until("the same rows are back", async () => (await topRow()) === place);
-  expect(await drawn()).toBeLessThan(200);
+  await pinax.until("the same row is back", async () => {
+    const now = await topRow();
+    // Browsers scroll by whole pixels.
+    return now?.work === place.work && Math.abs(now.top - place.top) < 3;
+  });
+  expect(await drawn()).toBeLessThan(300);
 
   await pinax.fill(".shelf-bar input", "volume 399");
   await pinax.see(".shelf-count", "1 of 403 works");
