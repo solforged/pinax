@@ -1069,6 +1069,81 @@ body {
   margin-top: 0.5rem;
 }
 
+.lookup .add-body {
+  padding: 1.1rem 1.4rem 1.4rem;
+}
+
+.lookup :is(p, dl) {
+  margin: 0;
+}
+
+.lookup dl {
+  margin-top: 1rem;
+}
+
+.lookup .add-file + .ctrl-btn {
+  margin-left: auto;
+}
+
+.lookup-which {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: 0 1rem;
+  align-items: center;
+  color: var(--ink-muted);
+}
+
+.lookup-item > a {
+  display: inline-block;
+  margin: 0.4rem 0 0 9rem;
+  color: var(--lapis);
+}
+
+.lookup-item > p {
+  margin-top: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.lookup .fact {
+  grid-template-columns: 8rem minmax(0, 1fr) auto;
+}
+
+.lookup-options {
+  grid-column: 2 / -1;
+}
+
+.lookup-options label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.7rem;
+  align-items: baseline;
+  padding: 0.15rem 0;
+  cursor: pointer;
+}
+
+.lookup-options input {
+  accent-color: var(--lapis);
+}
+
+.lookup-options label:has(:checked) .fact-value {
+  font-weight: 700;
+}
+
+.lookup-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.7rem;
+  align-items: center;
+  margin-top: 1.2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
+
+.lookup-search input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
 .note-filters {
   display: flex;
   flex-wrap: wrap;
@@ -3581,6 +3656,12 @@ b.rail-card-title {
   /* Where it came from goes under what it says. */
   .fact-from {
     grid-area: 2 / 2;
+  }
+  .lookup :is(.fact, .lookup-which) {
+    grid-template-columns: 5rem minmax(0, 1fr);
+  }
+  .lookup-item > a {
+    margin-left: 6rem;
   }
   .about .ctrl-btn {
     min-height: 44px;

@@ -26,6 +26,8 @@ const numbers = new Intl.NumberFormat("en");
 export interface DetailEdit {
   editionId: string | null;
   changes: DetailChanges;
+  /** Where the values are from, such as `wd:Q8275`, when the reader did not type them. */
+  from?: string;
 }
 
 interface Row {
@@ -43,7 +45,7 @@ interface Row {
   isRequired: boolean;
 }
 
-const workRows: [DetailField, string, Row["kind"]][] = [
+export const workRows: [DetailField, string, Row["kind"]][] = [
   ["title", "Title", "text"],
   ["original_title", "Original title", "text"],
   ["authors", "Author", "names"],
@@ -102,7 +104,7 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
       })
       .filter((row) => {
         const { detail, role } = row;
-        if (detail.from === "reader") return true;
+        if (detail.imported) return true;
         if (detail.field === "title") return detail.value !== work.title;
         const isExpected =
           role === "translator" ? !isOriginal : !["license", "credits"].includes(detail.field);
@@ -118,7 +120,7 @@ function typedOf(value: DetailValue | null): string {
   return joinNames(value.map((item) => (typeof item === "string" ? item : item.name)));
 }
 
-function shownOf({ kind }: Row, value: DetailValue | null): string {
+export function shownOf({ kind }: Pick<Row, "kind">, value: DetailValue | null): string {
   const typed = typedOf(value);
   return kind === "language" && typed ? languageName(typed) : typed;
 }
@@ -132,8 +134,13 @@ function valueOf({ kind, role, whole }: Row, typed: string): DetailValue {
 }
 
 /** Brings back what a field says now, once it has been changed. */
-function undoOf({ field, from, value }: Detail): DetailChanges {
-  return { [field]: from === "reader" ? (value ?? "") : null };
+export function undoOf(
+  editionId: string | null,
+  { field, from, value, imported }: Detail,
+): DetailEdit {
+  if (!imported) return { editionId, changes: { [field]: null } };
+  const edit = { editionId, changes: { [field]: value ?? "" } };
+  return from === null || from === "reader" ? edit : { ...edit, from };
 }
 
 function renderSource(from: string | null): string {
@@ -143,6 +150,12 @@ function renderSource(from: string | null): string {
   }
   if (from === "reader") return `<b>You</b>`;
   return from === null ? "File" : escapeHtml(from[0]!.toUpperCase() + from.slice(1));
+}
+
+/** Names a source within a sentence. */
+export function sourceName(from: string | null): string {
+  if (from === "reader") return "you";
+  return from?.startsWith("wd:") ? "Wikidata" : `the ${from ?? "file"}`;
 }
 
 function renderRow(row: Row): string {
@@ -166,8 +179,9 @@ function renderForm(row: Row, languages: string[]): string {
       ? `<select class="tt-input" name="value" aria-label="${label}">${isRequired ? "" : `<option value="">Not known</option>`}${renderLanguages(languages, typed)}</select>`
       : `<input class="tt-input" name="value" aria-label="${label}" value="${escapeHtml(typed)}"${isRequired ? " required" : ""} />`;
   const imported = detail.imported;
+  const before = imported && shownOf(row, imported.value);
   const restore = imported
-    ? `<button type="button" class="link-btn" data-restore>Go back to ${imported.value === null || !shownOf(row, imported.value) ? "nothing" : `“${escapeHtml(shownOf(row, imported.value))}”`}, from ${imported.from === null ? "the file" : renderSource(imported.from).replace(/<[^>]+>/g, "")}</button>`
+    ? `<button type="button" class="link-btn" data-restore>${before ? `Go back to “${escapeHtml(before)}”, from ${sourceName(imported.from)}` : "Leave it empty again"}</button>`
     : "";
   return `
     <dt>${label}</dt>
@@ -230,6 +244,7 @@ export interface AboutCallbacks {
   /** Saves edits and draws the page again; `undo` holds the edits that take them back. */
   onSave: (edits: DetailEdit[], undo: DetailEdit[]) => Promise<void>;
   onAddVersion: () => void;
+  onLookUp: () => void;
   /** Removes a version, or the whole work. */
   onRemove: (editionId: string | null) => void;
 }
@@ -247,7 +262,7 @@ export function renderAbout(
     w.language ?? [],
     ...w.versions.map((v) => v.language),
   ]).flat();
-  const isMine = rows.some((row) => row.detail.from === "reader");
+  const isMine = rows.some((row) => row.detail.imported);
   const count = work.versions.length;
   container.innerHTML = `
     <header class="page-bar">
@@ -259,6 +274,7 @@ export function renderAbout(
     <section>
       <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
       <dl>${rows.filter((row) => row.editionId === null).map(renderRow).join("")}</dl>
+      <button type="button" class="link-btn" data-look-up>Look up on Wikidata</button>
     </section>
     ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
     <section>
@@ -294,7 +310,7 @@ export function renderAbout(
       const { editionId, whole } = row;
       await cb.onSave(
         [{ editionId, changes: { [whole.field]: value } }],
-        [{ editionId, changes: undoOf(whole) }],
+        [undoOf(editionId, whole)],
       );
       if (container.querySelector(`[data-key="${CSS.escape(row.key)}"]`)) focusOn(row);
     };
@@ -325,15 +341,16 @@ export function renderAbout(
       // Translators and editors are one field.
       const mine = new Map(
         rows
-          .filter((row) => row.editionId === editionId && row.detail.from === "reader")
+          .filter((row) => row.editionId === editionId && row.detail.imported)
           .map(({ whole }) => [whole.field, whole]),
       );
       if (mine.size === 0) continue;
       edits.push({ editionId, changes: Object.fromEntries([...mine.keys()].map((f) => [f, null])) });
-      undo.push({ editionId, changes: Object.assign({}, ...[...mine.values()].map(undoOf)) });
+      undo.push(...[...mine.values()].map((detail) => undoOf(editionId, detail)));
     }
     void cb.onSave(edits, undo);
   });
+  container.querySelector("[data-look-up]")!.addEventListener("click", cb.onLookUp);
   container.querySelector("[data-add-version]")!.addEventListener("click", cb.onAddVersion);
   for (const btn of container.querySelectorAll<HTMLElement>("[data-remove]")) {
     btn.addEventListener("click", () => cb.onRemove(btn.dataset.remove || null));

@@ -1,7 +1,7 @@
 //! Details of works and versions as the reader corrected them. The files keep what was imported;
 //! corrections are events laid over it, so importing again never undoes one.
 
-use crate::model::{DocManifest, UserEvent};
+use crate::model::{DocManifest, NodeId, UserEvent};
 use crate::resolve::in_log_order;
 use crate::works::{Contributor, Work, WorkRecord};
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,7 @@ fn get_in_version(manifest: &DocManifest, field: DetailField) -> Option<DetailVa
 /// Sets a field as shown beside what was imported.
 fn describe(
     field: DetailField,
+    is_corrected: bool,
     get: impl Fn(bool) -> (Option<DetailValue>, Option<String>),
 ) -> Detail {
     let sourced = |is_shown| {
@@ -144,7 +145,6 @@ fn describe(
         Sourced { value, from }
     };
     let shown = sourced(true);
-    let is_corrected = shown.from.as_deref() == Some(READER);
     Detail {
         field,
         shown,
@@ -187,9 +187,20 @@ pub fn check_changes(
     Ok(())
 }
 
+struct Correction<'a> {
+    value: &'a DetailValue,
+    from: Option<&'a NodeId>,
+}
+
+impl Correction<'_> {
+    fn source(&self) -> String {
+        self.from.map_or_else(|| READER.to_owned(), NodeId::to_string)
+    }
+}
+
 /// The corrections in force, by work and version (`None` for the work itself).
 pub struct Corrections<'a>(
-    BTreeMap<(&'a str, Option<&'a str>), BTreeMap<DetailField, &'a DetailValue>>,
+    BTreeMap<(&'a str, Option<&'a str>), BTreeMap<DetailField, Correction<'a>>>,
 );
 
 impl<'a> Corrections<'a> {
@@ -203,6 +214,7 @@ impl<'a> Corrections<'a> {
                 doc_id,
                 edition_id,
                 changes,
+                from,
                 ..
             } = event
             else {
@@ -213,7 +225,10 @@ impl<'a> Corrections<'a> {
                 .or_default();
             for (field, value) in changes {
                 match value {
-                    Some(value) => fields.insert(*field, value),
+                    Some(value) => {
+                        let from = from.as_ref();
+                        fields.insert(*field, Correction { value, from })
+                    }
                     None => fields.remove(field),
                 };
             }
@@ -224,14 +239,19 @@ impl<'a> Corrections<'a> {
     pub fn work(&self, record: &WorkRecord) -> WorkRecord {
         let mut corrected = record.clone();
         let key = (record.work_id.as_str(), None);
-        for (&field, value) in self.0.get(&key).into_iter().flatten() {
-            if set_in_work(&mut corrected, field, value) {
+        for (&field, correction) in self.0.get(&key).into_iter().flatten() {
+            if set_in_work(&mut corrected, field, correction.value) {
                 corrected
                     .details_from
-                    .insert(name(field), READER.to_owned());
+                    .insert(name(field), correction.source());
             }
         }
         corrected
+    }
+
+    fn corrects(&self, work_id: &str, edition_id: Option<&str>, field: DetailField) -> bool {
+        let fields = self.0.get(&(work_id, edition_id));
+        fields.is_some_and(|fields| fields.contains_key(&field))
     }
 
     /// Every detail of a work, in the order a page shows them.
@@ -246,7 +266,8 @@ impl<'a> Corrections<'a> {
         let corrected = self.work(record);
         FIELDS
             .map(|field| {
-                describe(field, |is_shown| {
+                let is_corrected = self.corrects(&record.work_id, None, field);
+                describe(field, is_corrected, |is_shown| {
                     let record = if is_shown { &corrected } else { record };
                     let from = record.details_from.get(&name(field)).cloned();
                     (get_in_work(record, field), from)
@@ -269,7 +290,9 @@ impl<'a> Corrections<'a> {
         let corrected = self.version(manifest);
         FIELDS
             .map(|field| {
-                describe(field, |is_shown| {
+                let edition_id = Some(manifest.edition_id.as_str());
+                let is_corrected = self.corrects(&manifest.work_id, edition_id, field);
+                describe(field, is_corrected, |is_shown| {
                     let manifest = if is_shown { &corrected } else { manifest };
                     let from = manifest.details_from.get(&name(field)).cloned();
                     (get_in_version(manifest, field), from)
@@ -284,11 +307,11 @@ impl<'a> Corrections<'a> {
             manifest.work_id.as_str(),
             Some(manifest.edition_id.as_str()),
         );
-        for (&field, value) in self.0.get(&key).into_iter().flatten() {
-            if set_in_version(&mut corrected, field, value) {
+        for (&field, correction) in self.0.get(&key).into_iter().flatten() {
+            if set_in_version(&mut corrected, field, correction.value) {
                 corrected
                     .details_from
-                    .insert(name(field), READER.to_owned());
+                    .insert(name(field), correction.source());
             }
         }
         corrected
