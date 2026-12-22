@@ -2,6 +2,7 @@
 //! and quotes texts by their words. Both are looked up whenever the library is loaded, and nothing
 //! about them is stored. What cannot be made out is reported by its line; the rest still shows.
 
+use crate::details::Corrections;
 use crate::interop::{parse_okf_page, slugify};
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
@@ -10,6 +11,7 @@ use crate::model::{
 };
 use crate::reanchor::anchor_words;
 use crate::search::fold_text;
+use crate::works::Work;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,8 +171,15 @@ fn parse_reading(
     }
 
     let is_quoting = |text: &str| text.trim_start().starts_with('>');
+    // One callout may follow another without a blank line, as when both were pasted.
+    let is_callout = |text: &str| {
+        let quoted = text.trim_start().strip_prefix('>');
+        quoted.is_some_and(|quoted| quoted.trim_start().starts_with("[!"))
+    };
     let is_same_part = |(_, a): &Line, (_, b): &Line| {
-        a.trim().is_empty() == b.trim().is_empty() && is_quoting(a) == is_quoting(b)
+        a.trim().is_empty() == b.trim().is_empty()
+            && is_quoting(a) == is_quoting(b)
+            && !is_callout(b)
     };
     let mut fields: Vec<(usize, &str, String)> = Vec::new();
     let mut prose: Vec<String> = Vec::new();
@@ -280,11 +289,77 @@ fn parse_passages(
 
 /// The words of a quotation, without its marks, its emphasis or the dash before its source.
 fn only_words(text: &str) -> String {
-    let plain = text.replace('*', "");
+    // `\*` is an asterisk of the text itself.
+    let parts: Vec<String> = text.split("\\*").map(|part| part.replace('*', "")).collect();
+    let plain = parts.join("*");
     let words: Vec<&str> = plain.split_whitespace().collect();
     let words = words.join(" ").replace("...", "…");
     let is_around = |c: char| c.is_whitespace() || "“”„«»‘’\"'–—-…()".contains(c);
     words.trim_matches(is_around).to_owned()
+}
+
+/// Writes the words an anchor covers as a callout to paste into a sheet. It is read back first, so
+/// that a sheet is sure to find the words; if it would not, says why.
+pub fn quote_for_sheet(library: &LibraryState, anchor: &DualKeyAnchor) -> Result<String, String> {
+    let found = library.works.get(&anchor.doc_id).and_then(|work| {
+        let version = work.version(Some(&anchor.edition_id))?;
+        Some((work, version, version.block(&anchor.block_id)?))
+    });
+    let Some((work, version, block)) = found else {
+        return Err("the library no longer has this text".to_owned());
+    };
+    let words = block.text[anchor.start..anchor.end].trim_start();
+    let place = version.places.at((block.ord, anchor.end - words.len()));
+    let address = place.map(|place| place.address.as_str());
+
+    let name = block.cite.clone().unwrap_or_else(|| {
+        let title = Corrections::new(&library.events).work(&work.record).title;
+        match address.filter(|_| !work.record.levels.is_empty()) {
+            Some(address) => format!("{title} {address}"),
+            None => format!("{title}, {}", version.doc.section_title(block)),
+        }
+    });
+    let name = name.replace('[', "(").replace(']', ")");
+    let lines: Vec<String> = words
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| format!("> {}\n", line.replace('*', "\\*")))
+        .collect();
+    let lines = lines.concat();
+
+    // An address may cover many blocks, and have the words more than once where the block does not.
+    let mut problem = None;
+    for locator in address.into_iter().chain([block.id.as_str()]) {
+        let callout = format!("> [!passage] [{name}](passage:{}#{locator})\n{lines}", anchor.doc_id);
+        match read_back(work, &callout) {
+            Ok(found)
+                if found.edition_id != anchor.edition_id
+                    || (found.block_id == anchor.block_id
+                        && found.start < anchor.end
+                        && found.end > anchor.start) =>
+            {
+                return Ok(callout);
+            }
+            Ok(_) => {}
+            Err(why) => {
+                problem.get_or_insert(why);
+            }
+        }
+    }
+    Err(problem.unwrap_or_else(|| "a sheet would find these words somewhere else".to_owned()))
+}
+
+/// Finds the words of a callout as a sheet that has it would.
+fn read_back(work: &Work, callout: &str) -> Result<DualKeyAnchor, String> {
+    let lines: Vec<Line> = (1..).zip(callout.lines()).collect();
+    let (mut quotes, mut problems) = (Vec::new(), Vec::new());
+    parse_passages(&lines, Bearing::Supports, &mut quotes, &mut Vec::new(), &mut problems);
+    match (quotes.pop(), problems.pop()) {
+        (Some(quote), _) => anchor_words(work, &quote.locator, &quote.words),
+        (None, Some((_, why))) => Err(why),
+        (None, None) => Err("this place cannot be linked to".to_owned()),
+    }
 }
 
 /// Splits `> [!passage] …`, which speaks for a reading, or `> [!against] …`.

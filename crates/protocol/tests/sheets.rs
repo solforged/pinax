@@ -2,7 +2,7 @@
 
 use pinax_protocol::{
     Bearing, EntryView, LibraryState, LibraryStore, NodeId, NodeKind, Provenance, ReviewStatus,
-    describe_entry, validate_library,
+    describe_entry, quote_for_sheet, validate_library,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -280,6 +280,81 @@ fn a_name_that_two_entries_share_is_not_guessed() {
     );
     let by_hand = entry(&library, "local:praxis").perspectives;
     assert_eq!(by_hand.iter().filter(|p| p.overlay_id == "by-hand").count(), 1);
+}
+
+/// Gives a version of the *Theses* other text, one block to a line.
+fn rewrite(shelf: &Shelf, edition: &str, texts: &[(&str, &str)]) {
+    let dir = shelf.0.join("docs/marx-theses-on-feuerbach").join(edition);
+    let blocks: Vec<String> = (0..)
+        .zip(texts)
+        .map(|(ord, (id, text)): (u32, _)| {
+            let block = serde_json::json!({
+                "id": id, "ord": ord, "section_id": "s", "kind": "verse", "text": text,
+            });
+            block.to_string()
+        })
+        .collect();
+    fs::write(dir.join("blocks.jsonl"), blocks.join("\n")).unwrap();
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("doc.json")).unwrap()).unwrap();
+    manifest["block_count"] = texts.len().into();
+    manifest["outline"] = serde_json::json!([]);
+    manifest.as_object_mut().unwrap().remove("places");
+    fs::write(dir.join("doc.json"), manifest.to_string()).unwrap();
+    let _ = fs::remove_file(dir.join("places.jsonl"));
+}
+
+/// The callout for `words`, which the version has in this block.
+fn callout(library: &LibraryState, edition: &str, block: &str, words: &str) -> Result<String, String> {
+    let work = library.works.get("marx-theses-on-feuerbach").unwrap();
+    let version = work.version(Some(edition)).unwrap();
+    let block = version.block(block).unwrap();
+    let start = block.text.find(words).unwrap();
+    quote_for_sheet(library, &version.doc.anchor_at(block, start, start + words.len()))
+}
+
+#[test]
+fn copied_words_are_found_again_when_pasted() {
+    let shelf = Shelf::new("copies", &[]);
+    let (base, other) = ("public-domain-1845", "original-1845");
+    let lines = "One [note]* here ... and\n\n“there”… twice, twice.";
+    // The base has a block `th01` too, with other words.
+    rewrite(&shelf, other, &[("th01", "Not lined up."), ("x2", lines)]);
+    let library = shelf.load();
+    callout(&library, other, "th01", "Not lined up").unwrap();
+
+    // By address where there is one, and else by the block of a version that does not line up.
+    let thesis = callout(&library, base, "th11", " the point is to change it").unwrap();
+    assert_eq!(
+        thesis,
+        "> [!passage] [Thesis XI](passage:marx-theses-on-feuerbach#11)\n> the point is to change it\n"
+    );
+    let verse = callout(&library, other, "x2", "[note]* here ... and\n\n“there”…").unwrap();
+    let (link, words) = verse.split_once('\n').unwrap();
+    assert!(link.ends_with("(passage:marx-theses-on-feuerbach#x2)"), "{link}");
+    assert_eq!(words, "> [note]\\* here ... and\n> “there”…\n");
+    assert_eq!(
+        callout(&library, other, "x2", "twice").unwrap_err(),
+        "`marx-theses-on-feuerbach#x2` has “twice” more than once; quote a few more words"
+    );
+
+    // Pasted one right after the other, each stays its own.
+    let verse = verse.replace("[!passage]", "[!against]");
+    let sheet = format!("{PRAXIS}## Perspectives\n### Hegel\ngist:: x\n{thesis}{verse}");
+    shelf.write("praxis.md", &sheet);
+    let library = shelf.load();
+    assert_eq!(problems(&library), Vec::<String>::new());
+    let shown = entry(&library, "local:praxis").perspectives;
+    let pasted = shown.iter().find(|p| p.overlay_id == "by-hand").unwrap();
+    let evidence: Vec<_> =
+        pasted.evidence.iter().map(|e| (e.bearing, e.quote.as_str())).collect();
+    assert_eq!(
+        evidence,
+        [
+            (Bearing::Supports, "the point is to change it"),
+            (Bearing::Resists, "[note]* here ... and\n\n“there"),
+        ]
+    );
 }
 
 #[test]

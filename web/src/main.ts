@@ -593,10 +593,51 @@ async function changeShow(show: string): Promise<void> {
   railCol.querySelector<HTMLElement>("#show-select")?.focus({ preventScroll: true });
 }
 
+/** Copies text during a click. Over plain HTTP, except from this machine, browsers have no
+ * `navigator.clipboard`. */
+async function copyText(text: string): Promise<void> {
+  if (navigator.clipboard) return navigator.clipboard.writeText(text);
+  const field = document.createElement("textarea");
+  field.value = text;
+  document.body.append(field);
+  field.select();
+  const isCopied = document.execCommand("copy");
+  field.remove();
+  if (!isCopied) throw new Error("the browser did not allow it");
+}
+
+/** Lets the button copy the selected words for a sheet. They are fetched ahead of the click, since
+ * some browsers let a page copy only while it is handling one. */
+async function offerSheetQuote(sel: TextSelection): Promise<void> {
+  const button = selectionBar.querySelector<HTMLButtonElement>("#sel-copy")!;
+  const status = selectionBar.querySelector<HTMLElement>("#sel-copy-status")!;
+  try {
+    const { markdown } = await api.getSheetQuote(sel);
+    button.addEventListener("click", async () => {
+      try {
+        await copyText(markdown);
+        selectionBar.hidden = true;
+        window.getSelection()?.removeAllRanges();
+        showNotice("Copied as a passage quote");
+      } catch (err) {
+        status.textContent = `Could not copy: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    });
+    button.disabled = false;
+  } catch (err) {
+    const why = escapeHtml(err instanceof Error ? err.message : String(err));
+    status.innerHTML = `Can’t be quoted in a sheet: ${why.replace(/`([^`]+)`/g, "<code>$1</code>")}`;
+  }
+}
+
 function showSelectionBar(sel: TextSelection): void {
   selectionBar.hidden = false;
   selectionBar.innerHTML = `
     <div class="sel-quote">“${escapeHtml(sel.exact)}”</div>
+    <div class="sel-copy">
+      <button type="button" class="tt-btn" id="sel-copy" disabled>Copy as passage quote</button>
+      <span id="sel-copy-status" role="status"></span>
+    </div>
     <form class="sel-form" id="sel-form">
       <input class="tt-input" name="note" placeholder="Highlight note or question to crystallize…" />
       <input class="tt-input" name="answer" placeholder="Optional crystallized answer (leave blank for plain highlight)…" />
@@ -609,6 +650,8 @@ function showSelectionBar(sel: TextSelection): void {
       </div>
     </form>
   `;
+
+  void offerSheetQuote(sel);
 
   selectionBar.querySelector("#sel-cancel")?.addEventListener("click", () => {
     selectionBar.hidden = true;

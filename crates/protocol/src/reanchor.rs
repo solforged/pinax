@@ -253,7 +253,8 @@ fn place_anchor(anchor: &mut DualKeyAnchor, target: &AnchorTarget) -> Result<(),
 }
 
 /// Anchors words quoted by hand, where `locator` says they are: in the first version of the work
-/// that has them there. Says what is wrong when none has, or has them more than once.
+/// that has them there. It may also be the id of a block in any version. Says what is wrong when
+/// none has the words, or has them more than once.
 pub(crate) fn anchor_words(
     work: &Work,
     locator: &str,
@@ -265,10 +266,12 @@ pub(crate) fn anchor_words(
         suffix: String::new(),
     };
     let (mut has_place, mut is_repeated) = (false, false);
-    for version in work.versions() {
-        let Some((first, last)) = work.locate(version, locator) else {
-            continue;
-        };
+    let places = work.versions().flat_map(|version| {
+        let own_block = version.block(locator).map(|block| (block.ord, block.ord));
+        let places = [work.locate(version, locator), own_block];
+        places.into_iter().flatten().map(move |place| (version, place))
+    });
+    for (version, (first, last)) in places {
         has_place = true;
         let blocks: Vec<&Block> =
             version.doc.blocks[first as usize..=last as usize].iter().collect();
@@ -536,6 +539,12 @@ fn normalize_with_map(input: &str) -> NormalizedText {
 
     for (byte_idx, ch) in input.char_indices() {
         let end_idx = byte_idx + ch.len_utf8();
+        if ch == '…' {
+            out.push_str("...");
+            map.extend([(byte_idx, end_idx); 3]);
+            last_was_space = false;
+            continue;
+        }
         let mapped: Option<char> = match ch {
             '\u{2018}' | '\u{2019}' => Some('\''),
             '\u{201C}' | '\u{201D}' => Some('"'),

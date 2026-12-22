@@ -59,7 +59,7 @@ pub use resolve::{
     resolve_work_links, search_work,
 };
 pub use search::{SearchHitBlock, Snippet, fold_text};
-pub use sheets::SheetProblem;
+pub use sheets::{SheetProblem, quote_for_sheet};
 pub use shelf::Works;
 pub use store::{LibraryStore, Obstacle, RemovedBook, StoreError, Text};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

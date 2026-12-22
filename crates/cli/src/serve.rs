@@ -7,7 +7,8 @@ use pinax_protocol::{
     LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError,
     OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
     check_changes, check_note_change, describe_entry, describe_work, find_in_library,
-    link_confirmed_names, list_entries, list_notes, open_work, quotations_of, resolve_codex,
+    link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
+    resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, search_work, validate_library,
@@ -557,6 +558,25 @@ pub fn dispatch_api(
             match resolve_passage(library, work, edition, locator, window) {
                 Some(pv) => ApiResponse::json(200, &pv),
                 None => ApiResponse::error(404, format!("passage '{work}#{locator}' not found")),
+            }
+        }
+        ("GET", "/api/v1/sheet-quote") => {
+            let (Some(work), Some(block)) = (query.get("work"), query.get("block")) else {
+                return ApiResponse::error(400, "missing 'work' or 'block' query parameter");
+            };
+            let byte = |name| query.get(name).and_then(|s| s.parse::<usize>().ok());
+            let (Some(start), Some(end)) = (byte("start"), byte("end")) else {
+                return ApiResponse::error(400, "missing or invalid 'start' or 'end'");
+            };
+            let anchor = match build_verified_anchor(library, work, edition, block, start, end) {
+                Ok(anchor) => anchor,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            match quote_for_sheet(library, &anchor) {
+                Ok(markdown) => {
+                    ApiResponse::json(200, &serde_json::json!({ "markdown": markdown }))
+                }
+                Err(why) => ApiResponse::error(422, why),
             }
         }
         ("POST", "/api/v1/events/highlight") => {
