@@ -1,6 +1,8 @@
 use crate::model::{
     Block, CanonicalDoc, DualKeyAnchor, LibraryState, OverlayBundle, TextQuoteSelector, UserEvent,
 };
+use crate::notes::deleted_notes;
+use crate::resolve::in_log_order;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -113,14 +115,20 @@ struct StoredAnchor<'a> {
 
 /// Fits every overlay span and user highlight to its own version, or to the base once that is
 /// gone, in memory only.
-/// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets.
+/// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets, and
+/// their events to `library.set_aside`.
 /// Anchors into works that are not loaded are left alone.
 pub fn place_anchors(library: &mut LibraryState) {
+    let deleted: BTreeSet<String> = deleted_notes(&in_log_order(library.events.iter()))
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
     let LibraryState {
         works,
         overlays,
         events,
         unplaced,
+        set_aside,
         ..
     } = library;
 
@@ -165,6 +173,9 @@ pub fn place_anchors(library: &mut LibraryState) {
                     continue;
                 };
                 lost.insert(stored.slot);
+                if stored.overlay_id.is_none() && deleted.contains(stored.id) {
+                    continue;
+                }
                 unplaced.push(UnplacedAnchor {
                     origin: stored
                         .overlay_id
@@ -186,10 +197,14 @@ pub fn place_anchors(library: &mut LibraryState) {
     for overlay in overlays.values_mut() {
         overlay.anchors.retain(|_| is_placed());
     }
-    events.retain(|event| match event {
-        UserEvent::Highlight { .. } | UserEvent::Crystallize { .. } => is_placed(),
-        _ => true,
-    });
+    let (kept, not_placed) = std::mem::take(events)
+        .into_iter()
+        .partition(|event| match event {
+            UserEvent::Highlight { .. } | UserEvent::Crystallize { .. } => is_placed(),
+            _ => true,
+        });
+    *events = kept;
+    set_aside.extend::<Vec<UserEvent>>(not_placed);
 }
 
 /// Fits an anchor to a text. Fails when it has no unique match, saying whether it had several.

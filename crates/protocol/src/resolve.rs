@@ -5,8 +5,10 @@ use crate::matches::{NameMatch, names_to_check};
 use crate::model::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind,
     HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
-    NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
+    NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan,
+    UserEvent,
 };
+use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::reanchor::UnplacedAnchor;
 use crate::works::{Contributor, Version, Work, WorkRecord};
@@ -40,6 +42,7 @@ pub struct ReadingPosition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HighlightState {
     pub id: String,
+    pub made_at: DateTime<Utc>,
     pub anchor: DualKeyAnchor,
     pub note: Option<String>,
     pub tags: Vec<String>,
@@ -48,6 +51,7 @@ pub struct HighlightState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrystallizedNote {
     pub id: String,
+    pub made_at: DateTime<Utc>,
     pub anchor: DualKeyAnchor,
     pub question: String,
     pub answer: String,
@@ -84,7 +88,8 @@ pub(crate) fn in_log_order<'a>(events: impl Iterator<Item = &'a UserEvent>) -> V
 /// documents too, so `resolve_reading_position` folds that.
 pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> FoldedEvents {
     let mut state = FoldedEvents::default();
-    for ev in in_log_order(events.into_iter()) {
+    let ordered = in_log_order(events.into_iter());
+    for &ev in &ordered {
         match ev {
             UserEvent::Highlight {
                 id,
@@ -95,6 +100,7 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
             } => {
                 state.highlights.push(HighlightState {
                     id: id.clone(),
+                    made_at: ev.ts(),
                     anchor: anchor.clone(),
                     note: note.clone(),
                     tags: tags.clone(),
@@ -128,6 +134,7 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
             } => {
                 state.crystallized.push(CrystallizedNote {
                     id: id.clone(),
+                    made_at: ev.ts(),
                     anchor: anchor.clone(),
                     question: question.clone(),
                     answer: answer.clone(),
@@ -157,9 +164,38 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
             }
             UserEvent::Progress { .. }
             | UserEvent::Bookmark { .. }
+            | UserEvent::EditNote { .. }
             | UserEvent::SetDetails { .. }
             | UserEvent::CaptureCard { .. } => {}
         }
+    }
+
+    // Last, because the clock of the device a note was made on may be ahead of the one it was
+    // changed on.
+    for ev in &ordered {
+        let UserEvent::EditNote { id, change, .. } = ev else {
+            continue;
+        };
+        match change {
+            NoteChange::Highlight { note, tags } => {
+                for hl in state.highlights.iter_mut().filter(|hl| &hl.id == id) {
+                    hl.note.clone_from(note);
+                    hl.tags.clone_from(tags);
+                }
+            }
+            NoteChange::Question { question, answer } => {
+                for cr in state.crystallized.iter_mut().filter(|cr| &cr.id == id) {
+                    cr.question.clone_from(question);
+                    cr.answer.clone_from(answer);
+                }
+            }
+            NoteChange::Deleted | NoteChange::Restored => {}
+        }
+    }
+    let deleted = deleted_notes(&ordered);
+    if !deleted.is_empty() {
+        state.highlights.retain(|hl| !deleted.contains(hl.id.as_str()));
+        state.crystallized.retain(|cr| !deleted.contains(cr.id.as_str()));
     }
     state
 }

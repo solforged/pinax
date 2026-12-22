@@ -1,4 +1,5 @@
 import { escapeHtml, renderProtocolMarkdown } from "./markdown";
+import { hrefOfNote } from "./notes";
 import type { TooltipStack } from "./tooltips";
 import type { NodeKind, RailView, ResolvedCard, SearchResults } from "./types";
 
@@ -220,6 +221,7 @@ function renderContextBody(rail: RailView | null, addressOf: RailRenderState["ad
                   <blockquote class="rail-excerpt">“${escapeHtml(n.quote)}”</blockquote>
                   ${n.note ? `<p class="rail-note-body">${escapeHtml(n.note)}</p>` : ""}
                   ${tags ? `<div class="rail-tags">${tags}</div>` : ""}
+                  <a class="rail-edit" href="${hrefOfNote(n.id)}">Edit</a>
                 </article>`;
             }
             return `
@@ -230,6 +232,7 @@ function renderContextBody(rail: RailView | null, addressOf: RailRenderState["ad
                 </div>
                 <p class="rail-question">${escapeHtml(n.question)}</p>
                 <p class="rail-note-body">${escapeHtml(n.answer)}</p>
+                <a class="rail-edit" href="${hrefOfNote(n.id)}">Edit</a>
               </article>`;
           })
           .join("");

@@ -8,6 +8,8 @@ import type {
   MarkMove,
   MnemeCardKind,
   NameAnswer,
+  NoteChange,
+  NoteView,
   PassageView,
   RailView,
   ReadingPosition,
@@ -192,6 +194,19 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    });
+  },
+
+  getNotes(): Promise<NoteView[]> {
+    return fetchJson("/api/v1/notes");
+  },
+
+  /** Changes a note, and gives all of them as they are then. */
+  editNote(id: string, change: NoteChange): Promise<NoteView[]> {
+    return fetchJson("/api/v1/events/edit-note", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, change }),
     });
   },
 

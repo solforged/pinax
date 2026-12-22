@@ -166,7 +166,7 @@ A `DualKeyAnchor` binds a span inside a document by fast exact edition coordinat
 
 ### Re-anchoring algorithm (`reanchor_overlay`, `place_anchors`)
 
-A library opened for reading fits every overlay span, highlight, and crystallized note to its loaded document. This changes only the in-memory view: overlay files and event logs keep the anchors as written, and validation (§9) reports on those. An anchor that ends up `ambiguous` or `orphaned` is reported as unplaced and must not be displayed at its stored offsets.
+A library opened for reading fits every overlay span, highlight, and crystallized note to its loaded document. This changes only the in-memory view: overlay files and event logs keep the anchors as written, and validation (§9) reports on those. An anchor that ends up `ambiguous` or `orphaned` is reported as unplaced and must not be displayed at its stored offsets. A highlight or note is still listed among the reader's notes, without a place.
 
 When applying an anchor to a target document `D`:
 
@@ -288,6 +288,7 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
+- `edit_note` (`id`, `change`): what the reader did to a highlight or crystallized note. `change.kind` is `highlight` (new `note?` and `tags`), `question` (new `question` and `answer`), `deleted`, or `restored`. These apply after all notes have been added, so a clock that runs ahead on another device cannot undo them.
 - `name_match` (`doc_id`, `node_id`, `answer`): whether a name in `doc_id` means that codex entry (§7.2)
 - `promote_wiki` (`node_id`, `rel_path`)
 - `capture_card` (`deck_id`, `card_id`, `source_locator`)
@@ -339,6 +340,7 @@ These look across the whole library, where no one book is open. Each book then s
 - `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. A `passage` node belongs to its edition's notes and is left out.
 - `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2).
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
+- `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.
 
 ### 8.1 What each request may read
 
