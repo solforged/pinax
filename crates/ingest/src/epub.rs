@@ -1364,7 +1364,9 @@ fn is_book_wrapper_label(label: &str) -> bool {
 }
 
 fn contextualize_toc_title(parent: Option<&str>, raw: &str) -> (String, String) {
+    // Four digits are a year, as in a book of letters.
     let is_short_numeral = raw.len() <= 6
+        && !(raw.len() > 3 && raw.starts_with(|c: char| c.is_ascii_digit()))
         && raw
             .chars()
             .all(|c| matches!(c, 'I' | 'V' | 'X' | 'L' | 'C' | 'D' | 'M' | '0'..='9'));
@@ -2491,6 +2493,12 @@ mod tests {
         assert_eq!(result.report.left_out, [set_aside]);
         let wrong = ingest(book(&files, &contents), &[], &["chapter-9"]).unwrap_err();
         assert!(wrong.to_string().contains("there are chapter-1, chapter-2"), "{wrong}");
+    }
+
+    #[test]
+    fn a_number_is_a_chapter_and_a_year_is_not() {
+        let title = |raw| contextualize_toc_title(None, raw).1;
+        assert_eq!(["XVIII", "12", "1889"].map(title), ["Chapter XVIII", "Chapter 12", "1889"]);
     }
 
     #[test]
