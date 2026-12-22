@@ -9,6 +9,7 @@ use crate::sections::{Heading, section_ids};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sha2::{Digest, Sha256};
+use std::cmp::Reverse;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -257,13 +258,23 @@ impl Section<'_> {
 }
 
 /// Starts a section at each file, and within a file at each entry of the contents that is no
-/// deeper than its first: chapters that share a file, but not the parts of a chapter. Some books
-/// are cut into files by size alone, so that a file may begin with the end of the section before.
+/// deeper than its first: chapters that share a file, but not the parts of a chapter. The title of
+/// a part may share a file with the chapters below it, which are as deep as the entries that most
+/// files begin with. Some books are cut into files by size alone, so that a file may begin with the
+/// end of the section before.
 fn cut_by_contents<'a>(pages: Vec<Page<'a>>, toc: &[TocEntry]) -> Vec<Section<'a>> {
     let mut entries_of: HashMap<&str, Vec<usize>> = HashMap::new();
     for (at, entry) in toc.iter().enumerate() {
         entries_of.entry(&entry.zip_path).or_default().push(at);
     }
+    let mut files_at: BTreeMap<u8, usize> = BTreeMap::new();
+    for entries in entries_of.values() {
+        *files_at.entry(toc[entries[0]].depth).or_default() += 1;
+    }
+    let chapter_depth = files_at
+        .into_iter()
+        .max_by_key(|(depth, files)| (*files, Reverse(*depth)))
+        .map_or(0, |(depth, _)| depth);
     let mut sections: Vec<Section> = Vec::new();
     for Page { file, parsed } in pages {
         let ParsedXhtml { head_title, blocks, note_refs, starts, .. } = parsed;
@@ -284,7 +295,7 @@ fn cut_by_contents<'a>(pages: Vec<Page<'a>>, toc: &[TocEntry]) -> Vec<Section<'a
             cuts[0].0 = start;
         }
         for &entry in entries.iter().skip(1) {
-            if first.is_some_and(|first| toc[entry].depth <= toc[first].depth)
+            if first.is_some_and(|first| toc[entry].depth <= toc[first].depth.max(chapter_depth))
                 && let Some(start) = start_of(entry)
                 && cuts.last().is_some_and(|(last, _)| *last < start)
             {
@@ -2488,6 +2499,35 @@ mod tests {
         let entries = parse_epub2_ncx(ncx, "");
         let headings: Vec<_> = entries.iter().map(|entry| entry.heading.as_str()).collect();
         assert_eq!(headings, ["One"]);
+    }
+
+    #[test]
+    fn a_part_title_does_not_hide_the_chapter_that_shares_its_file() {
+        let files = [
+            (
+                "a.html",
+                r#"<h1 id="p1">Part One</h1><h2 id="c1">Prologue</h2><h3 id="s1">1.</h3><p>Once.</p>"#,
+            ),
+            ("b.html", r#"<h2 id="c2">Two</h2><p>Second.</p>"#),
+            ("c.html", r#"<h2 id="c3">Three</h2><p>Third.</p>"#),
+        ];
+        let contents = [
+            (1, "Part One", "a.html#p1"),
+            (2, "Prologue", "a.html#c1"),
+            (3, "1.", "a.html#s1"),
+            (2, "Chapter 2", "b.html#c2"),
+            (2, "Chapter 3", "c.html#c3"),
+        ];
+        let result = ingest(book(&files, &contents), &[], &[]).unwrap();
+        assert_eq!(
+            first_words(&result)[..4],
+            [
+                ("part-1.h001", "Part"),
+                ("prologue.h001", "Prologue"),
+                ("prologue.h002", "1."),
+                ("prologue.p001", "Once."),
+            ]
+        );
     }
 
     #[test]

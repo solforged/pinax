@@ -124,7 +124,7 @@ So that such an address can be read, and written by hand, an ingestor names sect
 
 A heading that is not in the Latin alphabet and has no number leaves the name of the file. A second section that would have the same id gets `-2`. Once given, an id stays with its text (§3.7).
 
-Sections are those of the book and not of its files. Where several chapters share a file, each entry of the contents that is no deeper than the first one for that file starts a section. Where a file was cut by size and begins with the end of a chapter, that text stays with its chapter. A book that marks no headings can be given them (`pinax ingest --heading`), and then sections start at these alone.
+Sections are those of the book and not of its files. Where several chapters share a file, each entry of the contents that is no deeper than the first one for that file starts a section, and so does a chapter that shares a file with the title of its part. Where a file was cut by size and begins with the end of a chapter, that text stays with its chapter. A book that marks no headings can be given them (`pinax ingest --heading`), and then sections start at these alone.
 
 A **place** is a point in a version's text where an address begins. Each line of `places.jsonl` is one of:
 
