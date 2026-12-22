@@ -124,6 +124,10 @@ enum Commands {
         /// (repeatable). Give the same one in every version.
         #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
         section_address: Vec<(String, String)>,
+        /// This version has only some of the work, such as a volume of selected letters. The rest is
+        /// shown as absent from it.
+        #[arg(long)]
+        selection: bool,
         /// Line this version up with the others by comparing it with this one, which must know its
         /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
         #[arg(long, value_name = "EDITION_ID")]
@@ -331,8 +335,9 @@ fn number_sections(
     known: Option<&Work>,
     levels: Vec<String>,
     named: &BTreeMap<String, String>,
+    is_selection: bool,
 ) -> Result<Option<String>, String> {
-    let is_asked = !levels.is_empty() || !named.is_empty();
+    let is_asked = !levels.is_empty() || !named.is_empty() || is_selection;
     match known {
         Some(work) if !levels.is_empty() && levels != work.record.levels => {
             let by = match work.record.levels.as_slice() {
@@ -353,7 +358,7 @@ fn number_sections(
         }
         _ => return Ok(None),
     }
-    match place_by_numbers(&mut book.doc, book.work.levels.len(), named, known) {
+    match place_by_numbers(&mut book.doc, book.work.levels.len(), named, known, is_selection) {
         Ok(Numbering { places, read, skipped }) => {
             book.doc.manifest.places = Some(PlacesInfo::Native);
             let count = places.iter().filter(|row| matches!(row, PlaceRow::Block { .. })).count();
@@ -442,6 +447,7 @@ fn main() -> ExitCode {
         leave_out,
         numbered,
         section_address,
+        selection,
         align_via,
     } = cli.command
     {
@@ -509,7 +515,7 @@ fn main() -> ExitCode {
         let mut numbers_found = None;
         if align_via.is_none() {
             let named = section_address.into_iter().collect();
-            numbers_found = match number_sections(&mut res, known.as_ref(), numbered, &named) {
+            numbers_found = match number_sections(&mut res, known.as_ref(), numbered, &named, selection) {
                 Ok(found) => found,
                 Err(err) => {
                     eprintln!("pinax ingest: cannot number this version: {err}");

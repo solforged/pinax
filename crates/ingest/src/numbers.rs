@@ -14,6 +14,9 @@ use thiserror::Error;
 const MAX_DIGITS: usize = 4;
 /// Words that tell a section from an entry in a list. More of them tell nothing more.
 const ENOUGH_WORDS: usize = 50;
+/// A chapter that starts at most this far on has lost what came before. One that starts later goes on
+/// from elsewhere, as the letters of a year do.
+const LOST_FIRST: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum NumberError {
@@ -33,8 +36,7 @@ pub struct Numbering {
     pub places: Vec<PlaceRow>,
     /// Addresses of the numbers read, in the order of the text.
     pub read: Vec<String>,
-    /// Those that are passed over between them, and the names of sections that the work has and this
-    /// text does not.
+    /// Those that are passed over between them.
     pub skipped: Vec<String>,
 }
 
@@ -46,8 +48,10 @@ pub struct Numbering {
 /// With one of `levels`, a single series runs through the text, and `named` is for what stands
 /// outside it, such as a preface, or for poems in a book without numbers. A named section that
 /// counts from one itself has the addresses `Preface-1`, `Preface-2`. With two, each named section
-/// is a chapter and counts for itself: `Preface.1`, `3.28`. A text that names its sections has
-/// nothing for those of the work that it does not name.
+/// is a chapter and counts for itself: `Preface.1`, `3.28`.
+///
+/// `is_selection` says that the text has only some of the work. It may then print any number of the
+/// numbers, and what it leaves out is missing rather than run together with what comes before.
 ///
 /// A number on a line of its own becomes a heading, so that its address is that of the text below.
 pub fn place_by_numbers(
@@ -55,6 +59,7 @@ pub fn place_by_numbers(
     levels: usize,
     named: &BTreeMap<String, String>,
     known: Option<&Work>,
+    is_selection: bool,
 ) -> Result<Numbering, NumberError> {
     let blocks = &doc.blocks;
     let has_chapters = levels > 1;
@@ -70,13 +75,6 @@ pub fn place_by_numbers(
         return Err(NumberError::NoChapters);
     }
 
-    let absent = match known {
-        Some(work) if !named.is_empty() && work.record.base != doc.manifest.edition_id => {
-            absent_sections(work.base(), has_chapters, &named.values().collect())
-        }
-        _ => BTreeMap::new(),
-    };
-
     let mut chapters: Vec<(Range<usize>, String)> = Vec::with_capacity(named.len());
     for (section, name) in named {
         let start = blocks.iter().position(|block| block.section_id == section);
@@ -85,11 +83,24 @@ pub fn place_by_numbers(
     }
     chapters.sort_by_key(|(chapter, _)| chapter.start);
 
+    // A selection passes over numbers as it likes, but has none that the work has not.
+    let whole: Option<BTreeSet<&str>> = known.filter(|_| is_selection).map(|work| {
+        work.base().places.points().iter().map(|point| point.address.as_str()).collect()
+    });
+    let pick = |mut numbers: Vec<Printed>, address: &dyn Fn(Number) -> String| {
+        if let Some(whole) = &whole {
+            numbers.retain(|printed| whole.contains(address(printed.number).as_str()));
+        }
+        longest_run(blocks, &numbers, is_selection)
+    };
+
     let mut found = Found::default();
     // What is not left for the series that runs through the text.
     let mut is_apart = vec![false; blocks.len()];
     for (chapter, name) in chapters {
-        let run = longest_run(blocks, &printed(blocks, chapter.clone(), &name));
+        let separator = if has_chapters { '.' } else { '-' };
+        let address = |number| format!("{name}{separator}{number}");
+        let run = pick(printed(blocks, chapter.clone(), &name), &address);
         // A poem whose stanzas only this version numbers is one passage in the others.
         let is_whole = known.is_some_and(|work| {
             work.base().places.points().iter().any(|point| point.address == name)
@@ -100,9 +111,7 @@ pub fn place_by_numbers(
         if has_chapters && run.is_empty() {
             found.places.push((text, format!("{name}.1")));
         } else if has_chapters || counts {
-            let separator = if has_chapters { '.' } else { '-' };
             is_apart[chapter.clone()].fill(true);
-            let address = |number| format!("{name}{separator}{number}");
             found.add(blocks, &run, chapter.end, true, address);
         } else {
             found.places.push((text, name));
@@ -111,8 +120,9 @@ pub fn place_by_numbers(
     if !has_chapters {
         let mut numbers = printed(blocks, 0..blocks.len(), "");
         numbers.retain(|printed| !is_apart[printed.ord]);
-        let run = longest_run(blocks, &numbers);
-        found.add(blocks, &run, blocks.len(), false, |number| number.to_string());
+        let address = |number: Number| number.to_string();
+        let run = pick(numbers, &address);
+        found.add(blocks, &run, blocks.len(), false, address);
     }
     if found.places.is_empty() {
         return Err(NumberError::NoNumbers);
@@ -120,13 +130,17 @@ pub fn place_by_numbers(
     found.places.sort_by_key(|(ord, _)| *ord);
     found.read.sort_by_key(|(ord, _)| *ord);
 
+    let mut missing = Vec::new();
     if let Some(work) = known {
         let read: BTreeSet<&str> = found.places.iter().map(|(_, address)| address.as_str()).collect();
         let points = work.base().places.points().iter().map(|point| point.address.as_str());
+        if is_selection {
+            missing = left_out(work.base(), &read);
+            found.skipped.clear();
+        }
         let known: Vec<&str> = points.filter(|a| has_chapters || is_number(a)).collect();
         let count = known.iter().filter(|address| read.contains(*address)).count();
-        // Poems may all go by a name, and a version may have only some of them.
-        if !known.is_empty() && count * 10 < known.len() * 9 {
+        if !is_selection && !known.is_empty() && count * 10 < known.len() * 9 {
             return Err(NumberError::TooFew { found: count, known: known.len() });
         }
     }
@@ -134,9 +148,8 @@ pub fn place_by_numbers(
         block: blocks[ord].id.clone(),
         at: vec![(0, address)],
     });
-    found.skipped.extend(absent.keys().cloned());
-    let absent = absent.into_values().map(|missing| PlaceRow::Missing { missing });
-    let places = places.chain(absent).collect();
+    let missing = missing.into_iter().map(|missing| PlaceRow::Missing { missing });
+    let places = places.chain(missing).collect();
     for ord in found.headings {
         doc.blocks[ord].kind = BlockKind::Heading;
         doc.blocks[ord].inline_marks.clear();
@@ -159,8 +172,7 @@ struct Found {
 }
 
 impl Found {
-    /// Adds the numbers of a series that ends before block `end`. That of a chapter should start at
-    /// one.
+    /// Adds the numbers of a series that ends before block `end`.
     fn add(
         &mut self,
         blocks: &[Block],
@@ -169,7 +181,8 @@ impl Found {
         is_chapter: bool,
         address: impl Fn(Number) -> String,
     ) {
-        let mut expected = if is_chapter { 1 } else { run.first().map_or(1, |p| p.number.value) };
+        let first = run.first().map_or(1, |printed| printed.number.value);
+        let mut expected = if is_chapter && first <= LOST_FIRST { 1 } else { first };
         for (i, &Printed { ord, number, is_alone }) in run.iter().enumerate() {
             let end = run.get(i + 1).map_or(end, |next| next.ord);
             let mut at = ord;
@@ -229,27 +242,17 @@ fn named_sections(version: &Version, has_chapters: bool) -> BTreeMap<String, Str
     named
 }
 
-/// The names that sections of `base` have and none of `own` is, each with its first and last address.
-fn absent_sections(
-    base: &Version,
-    has_chapters: bool,
-    own: &BTreeSet<&String>,
-) -> BTreeMap<String, (String, String)> {
-    let separator = if has_chapters { '.' } else { '-' };
-    let is_under = |address: &str, name: &str| {
-        let number = address.strip_prefix(name).and_then(|rest| rest.strip_prefix(separator));
-        address == name || number.is_some_and(is_number)
-    };
-    let names = named_sections(base, has_chapters).into_values().filter(|name| !own.contains(name));
-    names
-        .filter_map(|name| {
-            let points = base.places.points().iter().map(|point| &point.address);
-            let mut under = points.filter(|address| is_under(address, &name));
-            let first = under.next()?.clone();
-            let last = under.next_back().unwrap_or(&first).clone();
-            Some((name, (first, last)))
-        })
-        .collect()
+/// The addresses of `base` that are not in `own`, as ranges of those that follow on each other.
+fn left_out(base: &Version, own: &BTreeSet<&str>) -> Vec<(String, String)> {
+    let mut points: Vec<&Place> = base.places.points().iter().collect();
+    points.sort_by(|a, b| a.key.cmp(&b.key));
+    let absent = |point: &&Place| !own.contains(point.address.as_str());
+    let stretches = points.chunk_by(|a, b| absent(a) == absent(b));
+    let ends = stretches.filter(|stretch| absent(&stretch[0])).map(|stretch| {
+        let last = stretch.len() - 1;
+        (stretch[0].address.clone(), stretch[last].address.clone())
+    });
+    ends.collect()
 }
 
 fn section_start(blocks: &[Block], ord: usize) -> usize {
@@ -279,11 +282,15 @@ struct Printed {
     is_alone: bool,
 }
 
-/// Every number printed in blocks `within`. Where they come after that of their chapter, as in
-/// "25 [1]", only those are taken.
+/// Every number printed in blocks `within`, but not the heading of a chapter that goes by a number
+/// itself, such as a year. Where they come after that of their chapter, as in "25 [1]", only those
+/// are taken.
 fn printed(blocks: &[Block], within: Range<usize>, chapter: &str) -> Vec<Printed> {
     let read = |number: fn(&str, &str) -> Option<(Number, bool)>| -> Vec<Printed> {
-        let texts = within.clone().filter(|&ord| blocks[ord].kind != BlockKind::Footnote);
+        let is_title = |ord: usize| ord == within.start && blocks[ord].text == chapter;
+        let texts = within
+            .clone()
+            .filter(|&ord| blocks[ord].kind != BlockKind::Footnote && !is_title(ord));
         texts
             .filter_map(|ord| {
                 let (number, is_alone) = number(&blocks[ord].text, chapter)?;
@@ -369,7 +376,7 @@ impl Number {
 }
 
 /// Picks the numbers that count up through a text.
-fn longest_run(blocks: &[Block], numbers: &[Printed]) -> Vec<Printed> {
+fn longest_run(blocks: &[Block], numbers: &[Printed], is_selection: bool) -> Vec<Printed> {
     let mut words = 0;
     let mut at = 0;
     let counts: Vec<Count> = numbers
@@ -380,7 +387,7 @@ fn longest_run(blocks: &[Block], numbers: &[Printed]) -> Vec<Printed> {
             Count { number, words, is_alone }
         })
         .collect();
-    pick_run(&counts).into_iter().map(|at| numbers[at]).collect()
+    pick_run(&counts, is_selection).into_iter().map(|at| numbers[at]).collect()
 }
 
 /// A number that may be a section's.
@@ -404,12 +411,13 @@ struct Run {
 }
 
 /// Picks the numbers that count up, as indexes into `numbers`. A number is worth one and each number
-/// passed over costs one, so that a year at the start of a paragraph is not taken for a section.
+/// passed over costs one, so that a year at the start of a paragraph is not taken for a section. In
+/// a selection they cost nothing.
 ///
 /// The contents, or a list within a section, may count from one as well. Of two runs worth the same,
 /// the one with more to read under its numbers is taken, then the one whose numbers are printed
 /// alike, and otherwise the nearer number, so that the count goes on after a list.
-fn pick_run(numbers: &[Count]) -> Vec<usize> {
+fn pick_run(numbers: &[Count], is_selection: bool) -> Vec<usize> {
     let mut best: Vec<Option<Run>> = Vec::with_capacity(numbers.len());
     let mut times: HashMap<u32, usize> = HashMap::new();
     for (at, &Count { number, words, is_alone }) in numbers.iter().enumerate() {
@@ -428,8 +436,9 @@ fn pick_run(numbers: &[Count]) -> Vec<usize> {
         }
         let after = |i: usize| {
             let (run, from) = (best[i]?, numbers[i]);
+            let skips = from.number.skips_to(number)?;
             Some(Run {
-                worth: run.worth - from.number.skips_to(number)?,
+                worth: run.worth - if is_selection { 0 } else { skips },
                 read: run.read + (words - from.words).min(ENOUGH_WORDS),
                 alike: run.alike + usize::from(from.is_alone == is_alone),
                 before: Some(i),
@@ -469,7 +478,7 @@ mod tests {
             numbers.push(Count { number, words, is_alone: kind == "a" });
             words += if kind == "l" { 5 } else { 80 };
         }
-        let taken: Vec<&str> = pick_run(&numbers).into_iter().map(|at| marks[at]).collect();
+        let taken: Vec<&str> = pick_run(&numbers, false).into_iter().map(|at| marks[at]).collect();
         taken.join(" ")
     }
 
@@ -541,7 +550,7 @@ mod tests {
         named: &[(&str, &str)],
     ) -> Result<(Begins, Vec<String>), NumberError> {
         let mut doc = text("e", sections);
-        let found = place_by_numbers(&mut doc, levels, &names(named), None)?;
+        let found = place_by_numbers(&mut doc, levels, &names(named), None, false)?;
         let begins = found.places.into_iter().map(|row| {
             let PlaceRow::Block { block, at } = row else { panic!("nothing is missing") };
             let text = doc.blocks.iter().find(|b| b.id == block).unwrap().text.clone();
@@ -617,28 +626,46 @@ mod tests {
     }
 
     #[test]
-    fn a_version_may_have_only_some_of_the_poems() {
+    fn a_version_may_be_a_selection() {
+        // The letters of a year go on from the numbers of the year before, and may start over.
         let mut first = text("first", &[
-            ("a", &["# Narr", "Bei abgehellter Luft."]),
-            ("b", &["# Sonne", "1.", "Nicht lange.", "2.", "Tag meines Lebens."]),
-            ("c", &["# Ruhm", "Wie lange."]),
+            ("y81", &["# 1881", "# 183. An Gast", "Genua.", "# 184. An Overbeck", "Kalt."]),
+            ("y82", &["# 1882", "# 185. An Gast", "Bizet.", "# 186. An Elise", "Bald.", "# 187. An Gast", "Auf."]),
+            ("y83", &["# 1883", "# 1. An Overbeck", "Rapallo."]),
         ]);
-        let named = names(&[("a", "Poem-1"), ("b", "Poem-2"), ("c", "Poem-3")]);
-        let places = place_by_numbers(&mut first, 1, &named, None).unwrap().places;
+        let years = names(&[("y81", "1881"), ("y82", "1882"), ("y83", "1883")]);
+        let found = place_by_numbers(&mut first, 2, &years, None, false).unwrap();
+        assert_eq!((found.read.len(), found.skipped), (6, vec![]));
         first.manifest.places = Some(pinax_protocol::PlacesInfo::Native);
         let record = serde_json::from_value(serde_json::json!({
-            "schema": 1, "work_id": "w", "title": "T", "authors": [], "levels": ["Poem"], "base": "first",
+            "schema": 1, "work_id": "w", "title": "T", "authors": [], "levels": ["Year", "Letter"],
+            "base": "first",
         }));
-        let work = Work::new(record.unwrap(), vec![(first, places)]).unwrap();
+        let work = Work::new(record.unwrap(), vec![(first, found.places)]).unwrap();
 
-        let mut second = text("second", &[("x", &["# Fool", "In clear air."]), ("z", &["# Fame", "How long."])]);
-        let named = names(&[("x", "Poem-1"), ("z", "Poem-3")]);
-        let found = place_by_numbers(&mut second, 1, &named, Some(&work)).unwrap();
+        // A year at the start of a paragraph is no letter, however many are passed over.
+        let some: &[(&str, &[&str])] =
+            &[("a", &["# 1882", "185", "Bizet.", "1888.", "A year.", "187", "Up."])];
+        let years = names(&[("a", "1882")]);
+        let mut second = text("second", some);
+        let place = |doc: &mut CanonicalDoc, is_selection| {
+            place_by_numbers(doc, 2, &years, Some(&work), is_selection)
+        };
+        assert!(matches!(place(&mut second, false), Err(NumberError::TooFew { known: 6, .. })));
+        let found = place(&mut second, true).unwrap();
         let at = |ord: u32, address: &str| {
             PlaceRow::Block { block: format!("b{ord}"), at: vec![(0, address.into())] }
         };
-        let missing = PlaceRow::Missing { missing: ("Poem-2-1".into(), "Poem-2-2".into()) };
-        assert_eq!(found.places, [at(1, "Poem-1"), at(3, "Poem-3"), missing]);
-        assert_eq!(found.skipped, ["Poem-2"]);
+        let missing = |first: &str, last: &str| {
+            PlaceRow::Missing { missing: (first.into(), last.into()) }
+        };
+        let expected = [
+            at(2, "1882.185"),
+            at(6, "1882.187"),
+            missing("1881.183", "1881.184"),
+            missing("1882.186", "1882.186"),
+            missing("1883.1", "1883.1"),
+        ];
+        assert_eq!((found.places.as_slice(), found.skipped), (expected.as_slice(), vec![]));
     }
 }
