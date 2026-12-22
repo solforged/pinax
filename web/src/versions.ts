@@ -11,7 +11,7 @@ interface VersionInfo {
 }
 
 /** The language of the interface, whose translations come before the others. */
-const READER_LANGUAGE = "en";
+export const READER_LANGUAGE = "en";
 
 const languageNames = new Intl.DisplayNames([READER_LANGUAGE], { type: "language" });
 
@@ -47,16 +47,26 @@ function people(version: VersionInfo, role: Contributor["role"]): string {
   return new Intl.ListFormat("en").format(names);
 }
 
-/** What a reader calls a version: its own name, its translator, or the language of an original. */
+/** A version's own name, or its translator's. */
+function givenName(version: VersionInfo): string {
+  return version.name || people(version, "translator");
+}
+
+/** What a reader calls a version: by its given name, or by its language, as for an original. */
 export function versionName(version: VersionInfo): string {
-  return version.name || people(version, "translator") || languageName(version.language);
+  return givenName(version) || languageName(version.language);
+}
+
+/** What to call a translation where its language is already given. */
+export function translationName(version: VersionInfo): string {
+  return givenName(version) || "translator not recorded";
 }
 
 /** The rest of what tells versions apart, such as "English, 1924". */
 export function versionDetails(version: VersionInfo, withLanguage = true): string {
   const translators = people(version, "translator");
   const editors = people(version, "editor");
-  const isNamed = Boolean(version.name || translators);
+  const isNamed = givenName(version) !== "";
   const parts = [];
   if (isNamed && withLanguage) parts.push(languageName(version.language));
   if (!isNamed && editors) parts.push(`Edited by ${editors}`);
@@ -128,6 +138,11 @@ export function parseHash(hash: string): ReadingPlace | null {
     /^#read\/([^/@]+)(?:@([^/]+))?(?:\/(.+))?$/.exec(hash) ?? [];
   if (!workId) return null;
   return { workId, versions: versions?.split("+").filter(Boolean) ?? [], section };
+}
+
+/** Links to a work, at wherever the reader is in it. */
+export function linkTo(workId: string, versions: string[]): string {
+  return `#read/${workId}${versions.length > 0 ? `@${versions.join("+")}` : ""}`;
 }
 
 export function hashOf(doc: DocView): string {
