@@ -104,6 +104,26 @@ impl AddressKey {
         }
     }
 
+    /// Bounds of the addresses that begin with `raw`, which gives fewer than `levels` levels.
+    pub(crate) fn under(raw: &str, levels: usize) -> Option<(Self, Self)> {
+        let parts: Vec<&str> = raw.split('.').collect();
+        if parts.len() >= levels || parts.iter().any(|p| p.is_empty()) {
+            return None;
+        }
+        let parent = parts.iter().map(|p| pad_numbers(p)).collect::<Vec<_>>().join("\0");
+        let last = Self {
+            parent: format!("{parent}\0{LAST}"),
+            step: u32::MAX,
+            rest: LAST.to_owned(),
+        };
+        let first = Self {
+            parent,
+            step: 0,
+            rest: String::new(),
+        };
+        Some((first, last))
+    }
+
     /// Steps of the last level between two addresses that share the levels above it.
     fn steps_to(&self, other: &Self) -> Option<u32> {
         (self.parent == other.parent)
@@ -272,6 +292,11 @@ impl Places {
 
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
+    }
+
+    /// Whether every place is just where its address begins.
+    pub fn is_exact(&self) -> bool {
+        self.within == 0
     }
 
     /// The places in blocks `range`, in text order.

@@ -30,6 +30,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
       nodes.jsonl       # Node records
       edges.jsonl       # Edge records
       anchors.jsonl     # SpanAnchor records
+      quotes.jsonl      # Quotation records
       bodies/           # Optional Markdown bodies (<slug>.md)
   events/
     <host>-YYYY-MM.jsonl  # Append-only per-host UserEvent log (schema: 1)
@@ -56,7 +57,7 @@ A **work** is what its versions share: the *Iliad*. A **version** is one text of
 | `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
 | `details_from` | `map` | No | Where a field came from, by field name (e.g. `{"written": "wd:Q8275"}`); a field not listed came with the text |
 
-A codex marker (`reveal_at`) and a `passage:` locator name a block id, `cite`, or section id of the base version, or an address of the work (§3.4). Write an address where the work has `levels`: it still holds when the base version is replaced. An event says which version it was made in; one without an `edition_id` refers to the base version.
+A codex marker (`reveal_at`) and a `passage:` locator name a block id, `cite`, or section id of the base version, or an address of the work (§3.4). A `passage:` locator may leave out the last levels of an address: `6` is all of Book 6 of the *Iliad*. Write an address where the work has `levels`: it still holds when the base version is replaced. An event says which version it was made in; one without an `edition_id` refers to the base version.
 
 A block ordinal in a request or a reply counts blocks of the version shown. The reading horizon is the one exception: it always counts blocks of the base version (§7.1).
 
@@ -133,6 +134,8 @@ Where a place may be off, a reader shows a longer passage: it widens the passage
 `open_work(work_id, { edition_id, beside, section_id })` shows a section of one version, the leading one. With `beside`, it also returns the matching text of other versions and the `rows` that line them up. Each cell lists pieces, `{ block_id, start_utf16, end_utf16 }`: whole blocks, or whole lines of a verse block in a version whose places are exact. A row ends where every version starts a block or a line at the same address, to within the `within` of each. Inside that margin the start of a block wins over a line within one. Where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
 
 The view also lists every version, each with its `section_id` for the text the open section starts with, so that changing versions keeps the reader's place. A version without places can be read alone but not beside another.
+
+A version read alone also returns `quoted` when other works in the library quote the open section (§5.7): the quoting works in the order they were written, and the text in `rows`. A block that any of them quotes or skips is cut where its addresses begin, and other blocks stay whole. Each row says what each work does there: `quoted` (whole or `in_part`), `skipped`, or `outside` its excerpts. Where the places of a version may be off, `quoted` is absent.
 
 ### 3.6 Details
 
@@ -250,6 +253,14 @@ Card summaries and Markdown bodies use standard CommonMark links `[surface](uri)
 - `Edge`: `{ from, to, kind, evidence?, provenance }` where `kind` is `mentions | cites | contrasts_with | influences | contemporary_with | part_of | member_of`.
 - `SpanAnchor`: `{ id, anchor, target, role, horizon_tag?, confidence?, provenance }` where `role` is `mention | citation | footnote_ref | theme_span`.
 
+### 5.7 `quotes.jsonl` (`Quotation`)
+
+A quotation says that words in one text quote one address of another work: `{ anchor, work_id, address, in_part?, provenance }`. `anchor` is the quoting words, `work_id` and `address` are what they quote, and `in_part` is `true` when they leave out some of what the address says. A work quoted by the sentence needs an address for each one (§3.4), and a longer excerpt has a record for each address in it.
+
+Since it names an address, a quotation holds in every version of the quoted work, whatever translation the quoting text uses.
+
+What an excerpt skips is never stored. Two quotations in the order of the quoting text belong to one excerpt when the second quotes the same address or a later one, and they are in the same block, or in neighboring blocks with no words between them. The addresses between the two are skipped. This says only that the excerpt lacks them, not why, nor that the author passes over them elsewhere.
+
 ## 6. Epistemic cascade, `~/wiki`, and Mneme interop
 
 ### 6.1 Precedence stack
@@ -361,7 +372,7 @@ An overlay fails validation if any of the following hold:
 2. Any `SpanAnchor` references a missing `doc_id` or `block_id` (when the target doc is loaded), has out-of-bounds or non-char-boundary byte offsets, or `block.text[start..end] != quote.exact`.
 3. Any inline `node:` link in a node's summary, body, or horizon facet points to a nonexistent `NodeId` across loaded overlays/wiki.
 4. Any inline `passage:` link points to a loaded work with a nonexistent locator (§3.1).
-5. Any `Edge` references a missing `from` or `to` `NodeId`.
+5. Any `Edge` references a missing `from` or `to` `NodeId`, or any `Quotation` an address that a loaded work does not have. Rule 2 covers the anchor of a quotation too.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
 

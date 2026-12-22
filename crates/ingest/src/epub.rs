@@ -568,6 +568,7 @@ fn build_notes_overlay(
         nodes,
         edges: Vec::new(),
         anchors,
+        quotes: Vec::new(),
         bodies: BTreeMap::new(),
     })
 }

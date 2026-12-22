@@ -225,6 +225,23 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             }
         }
 
+        // Validate quotations.
+        for quote in &overlay.quotes {
+            let scope = format!("{scope}:quote:{}:{}", quote.anchor.doc_id, quote.address);
+            validate_anchor(&scope, &quote.anchor, library, &mut report);
+            match library.works.get(&quote.work_id) {
+                None => report.warn(
+                    &scope,
+                    format!("quoted work '{}' is not loaded in library", quote.work_id),
+                ),
+                Some(work) if work.address(&quote.address).is_none() => report.error(
+                    &scope,
+                    format!("'{}' has no address '{}'", quote.work_id, quote.address),
+                ),
+                Some(_) => {}
+            }
+        }
+
         // Validate span anchors.
         let mut seen_anchor_ids = BTreeSet::new();
         for span in &overlay.anchors {

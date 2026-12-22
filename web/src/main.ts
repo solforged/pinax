@@ -7,8 +7,9 @@ import type { PassageLink } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
 import { parseTags, renderNotes } from "./notes";
+import { quotesShown, renderQuotes, showQuotes } from "./quotes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
-import { addressIn, renderDocument, type TextSelection } from "./reader";
+import { addressIn, markChosen, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
 import { TooltipStack } from "./tooltips";
 import {
@@ -46,6 +47,8 @@ interface AppState {
   rail: RailView | null;
   codex: ResolvedCard[];
   railTab: RailTab;
+  /** The row of the open text whose quotations the margin shows. */
+  quotedRow: number | null;
   codexFilter: "all" | NodeKind;
   searchQuery: string;
   searchResults: SearchResults | null;
@@ -69,6 +72,7 @@ const state: AppState = {
   rail: null,
   codex: [],
   railTab: "context",
+  quotedRow: null,
   codexFilter: "all",
   searchQuery: "",
   searchResults: null,
@@ -243,12 +247,15 @@ function drawRail(): void {
     ? state.rail.events.length + state.rail.passages.length + state.rail.notes.length
     : 0;
   barMargin.textContent = inMargin > 0 ? `Margin, ${inMargin}` : "Margin";
+  const quoted = state.doc && quotesShown(state.doc);
+  if (!quoted && state.railTab === "quotes") state.railTab = "context";
   renderRailPanel(
     railCol,
     {
       activeTab: state.railTab,
       rail: state.rail,
       addressOf: (blockId) => (state.doc ? addressIn(state.doc, blockId) : undefined),
+      quotes: quoted && renderQuotes(state.doc!, quoted, state.quotedRow),
       codex: state.codex,
       codexFilter: state.codexFilter,
       onCodexFilterChange: (filter) => {
@@ -264,6 +271,11 @@ function drawRail(): void {
       tooltips,
       onJumpToPassage: (workId, locator) => {
         void jumpToPassage(workId, locator);
+      },
+      onOpenPassage: openPassage,
+      onChooseQuoted: (row) => {
+        chooseQuoted(row);
+        readerCol.querySelector(".is-chosen")?.scrollIntoView({ block: "center" });
       },
       onJumpToBlock: (sectionId, blockId) => {
         if (!state.doc) return;
@@ -293,6 +305,14 @@ function drawRail(): void {
       },
     },
   );
+}
+
+/** Shows in the margin who quotes a row of the open text. */
+function chooseQuoted(row: number): void {
+  state.quotedRow = row;
+  state.railTab = "quotes";
+  markChosen(readerCol, row);
+  drawRail();
 }
 
 async function runSearch(query: string): Promise<void> {
@@ -797,6 +817,7 @@ async function openWork(
     saveVersions(workId, []);
     doc = await api.getDoc(workId, []);
   }
+  if (!state.doc || hashOf(state.doc) !== hashOf(doc)) state.quotedRow = null;
   state.doc = doc;
   state.docIsStale = false;
   state.endFinishesChapter = endFinishesChapter;
@@ -834,7 +855,18 @@ async function openWork(
     },
     onSelectForAnnotation: (sel) => showSelectionBar(sel),
     onVersionMenu: prepareVersionMenu,
+    onChooseQuoted: (row) => {
+      chooseQuoted(row);
+      if (narrow.matches) showSheet("margin");
+    },
+    onShowQuotes: (isShown) => {
+      const keepAt = blockAtTop();
+      showQuotes(isShown);
+      void openWork(workId, doc.active_section ?? undefined, { keepAt, endFinishesChapter });
+    },
+    onOpenPassage: openPassage,
   });
+  markChosen(readerCol, state.quotedRow);
   drawMark(doc);
 
   const kept = keepAt && leadingBlock(keepAt);

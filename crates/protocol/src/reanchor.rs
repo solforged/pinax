@@ -113,8 +113,8 @@ struct StoredAnchor<'a> {
     anchor: &'a mut DualKeyAnchor,
 }
 
-/// Fits every overlay span and user highlight to its own version, or to the base once that is
-/// gone, in memory only.
+/// Fits every overlay span, quotation, and user highlight to its own version, or to the base once
+/// that is gone, in memory only.
 /// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets, and
 /// their events to `library.set_aside`.
 /// Anchors into works that are not loaded are left alone.
@@ -136,10 +136,15 @@ pub fn place_anchors(library: &mut LibraryState) {
     let mut by_work: BTreeMap<String, Vec<StoredAnchor>> = BTreeMap::new();
     let in_overlays = overlays.values_mut().flat_map(|overlay| {
         let overlay_id = Some(overlay.manifest.overlay_id.as_str());
-        overlay
+        let spans = overlay
             .anchors
             .iter_mut()
-            .map(move |span| (overlay_id, span.id.as_str(), &mut span.anchor))
+            .map(move |span| (overlay_id, span.id.as_str(), &mut span.anchor));
+        let quotes = overlay
+            .quotes
+            .iter_mut()
+            .map(move |quote| (overlay_id, quote.address.as_str(), &mut quote.anchor));
+        spans.chain(quotes)
     });
     let in_events = events.iter_mut().filter_map(|event| match event {
         UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
@@ -196,6 +201,7 @@ pub fn place_anchors(library: &mut LibraryState) {
     };
     for overlay in overlays.values_mut() {
         overlay.anchors.retain(|_| is_placed());
+        overlay.quotes.retain(|_| is_placed());
     }
     let (kept, not_placed) = std::mem::take(events)
         .into_iter()

@@ -509,6 +509,7 @@ fn load_overlay(dir: &Path) -> Result<OverlayBundle, StoreError> {
     let nodes: Vec<Node> = read_jsonl_optional(&dir.join("nodes.jsonl"))?;
     let edges: Vec<Edge> = read_jsonl_optional(&dir.join("edges.jsonl"))?;
     let anchors: Vec<SpanAnchor> = read_jsonl_optional(&dir.join("anchors.jsonl"))?;
+    let quotes = read_jsonl_optional(&dir.join("quotes.jsonl"))?;
 
     let mut bodies = BTreeMap::new();
     let bodies_dir = dir.join("bodies");
@@ -535,6 +536,7 @@ fn load_overlay(dir: &Path) -> Result<OverlayBundle, StoreError> {
         nodes,
         edges,
         anchors,
+        quotes,
         bodies,
     })
 }

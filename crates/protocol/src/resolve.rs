@@ -10,6 +10,7 @@ use crate::model::{
 };
 use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
+use crate::quotes::{QuotedView, quoted_view};
 use crate::reanchor::UnplacedAnchor;
 use crate::search::{Needle, SearchHitBlock, search_text};
 use crate::works::{Contributor, Version, Work, WorkRecord};
@@ -1136,6 +1137,8 @@ pub struct DocView {
     #[serde(flatten)]
     pub text: TextView,
     pub beside: Option<BesideView>,
+    /// Who quotes the leading text, when it is on its own.
+    pub quoted: Option<QuotedView>,
     /// Every version of the work, the base first.
     pub versions: Vec<VersionLink>,
     pub reading: ReadingPosition,
@@ -1455,6 +1458,10 @@ pub fn open_work(
     Ok(DocView {
         work: corrections.work(&work.record),
         text: text_view(shown, range.clone()),
+        quoted: beside
+            .is_none()
+            .then(|| quoted_view(library, &corrections, work, shown, range.clone()))
+            .flatten(),
         beside,
         versions: work
             .versions()
