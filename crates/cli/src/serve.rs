@@ -1,7 +1,8 @@
 use chrono::Utc;
 use pinax_protocol::{
-    DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MarkMove, MnemeCard,
-    MnemeCardKind, NameAnswer, NodeId, SCHEMA_VERSION, UserEvent, link_confirmed_names,
+    DetailChanges, DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore,
+    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, SCHEMA_VERSION, UserEvent,
+    check_changes, link_confirmed_names,
     resolve_codex, resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
     resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
     validate_library,
@@ -77,6 +78,14 @@ struct ProgressReq {
     mark: MarkMove,
     /// Chapter on screen, so the reply can say what may show there.
     open_section: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DetailsReq {
+    doc_id: String,
+    /// Version to correct; the work itself when not given.
+    edition_id: Option<String>,
+    changes: DetailChanges,
 }
 
 #[derive(Deserialize)]
@@ -495,6 +504,35 @@ pub fn dispatch_api(
             }
             ApiResponse::json(200, &resolve_reading_position(library, &req.doc_id, open))
         }
+        ("POST", "/api/v1/events/details") => {
+            let req: DetailsReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let work = library
+                .works
+                .get(&req.doc_id)
+                .filter(|work| work.version(req.edition_id.as_deref()).is_some());
+            let Some(work) = work else {
+                return ApiResponse::error(404, "no such work or version");
+            };
+            if let Err(err) = check_changes(work, req.edition_id.as_deref(), &req.changes) {
+                return ApiResponse::error(400, err.to_string());
+            }
+            let event = UserEvent::SetDetails {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                doc_id: req.doc_id,
+                edition_id: req.edition_id,
+                changes: req.changes,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write details: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(200, &resolve_library_overview(library))
+        }
         ("POST", "/api/v1/events/name-match") => {
             let req: NameMatchReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
@@ -835,6 +873,51 @@ mod tests {
 
         assert_eq!(post(&mut lib, r#""no-such-section""#, "set").0, 400);
         assert_eq!(post(&mut lib, "null", "advance").0, 400);
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn details_can_be_corrected_and_restored_for_a_work_or_a_version() {
+        let temp = std::env::temp_dir().join(format!("pinax-details-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let (_, mut lib) = load_fixtures();
+        let mut post = |edition: &str, changes: &str| {
+            let body = format!(
+                r#"{{"doc_id":"marx-theses-on-feuerbach","edition_id":{edition},"changes":{changes}}}"#
+            );
+            let path = "/api/v1/events/details";
+            let resp = dispatch_api(&mut lib, &store, "test-host", "POST", path, body.as_bytes());
+            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+            let work = json["docs"]
+                .as_array()
+                .and_then(|docs| docs.iter().find(|d| d["work_id"] == "marx-theses-on-feuerbach"));
+            (resp.status, work.cloned().unwrap_or_default())
+        };
+
+        let (status, work) = post("null", r#"{"written":"Brussels, 1845","authors":["K. Marx"]}"#);
+        assert_eq!(status, 200);
+        assert_eq!(work["written"], "Brussels, 1845");
+        assert_eq!(work["authors"][0], "K. Marx");
+        assert_eq!(work["details_from"]["written"], "reader");
+
+        let german = r#""original-1845""#;
+        let editor = r#"{"contributors":[{"name":"F. Engels","role":"editor"}],"published":""}"#;
+        let (_, work) = post(german, editor);
+        assert_eq!(work["versions"][1]["contributors"][0]["name"], "F. Engels");
+        assert_eq!(work["versions"][1]["published"], serde_json::Value::Null);
+        assert_eq!(work["versions"][0]["contributors"].as_array().unwrap().len(), 0);
+
+        // Restoring brings back what was imported, and leaves other corrections alone.
+        let (_, work) = post("null", r#"{"written":null}"#);
+        assert_eq!(work["written"], "1845");
+        assert_eq!(work["authors"][0], "K. Marx");
+
+        assert_eq!(post("null", r#"{"published":"1888"}"#).0, 400);
+        assert_eq!(post("null", r#"{"title":" "}"#).0, 400);
+        assert_eq!(post("null", r#"{"authors":"K. Marx"}"#).0, 400);
+        assert_eq!(post("null", r#"{"base":"original-1845"}"#).0, 400);
+        assert_eq!(post(r#""no-such-version""#, r#"{"title":"T"}"#).0, 404);
         let _ = fs::remove_dir_all(&temp);
     }
 

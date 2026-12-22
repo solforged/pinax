@@ -1,3 +1,4 @@
+use crate::details::DetailChanges;
 use crate::places::PlacesInfo;
 use crate::works::{Contributor, Work};
 use chrono::{DateTime, Utc};
@@ -730,6 +731,16 @@ pub enum UserEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_node: Option<NodeId>,
     },
+    /// The reader corrected details of a work, or of one version when `edition_id` is given.
+    SetDetails {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        doc_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edition_id: Option<String>,
+        changes: DetailChanges,
+    },
     /// The reader compared a name found in `doc_id` with a codex entry.
     NameMatch {
         schema: u32,
@@ -761,6 +772,7 @@ impl UserEvent {
         match self {
             Self::Progress { ts, .. }
             | Self::Bookmark { ts, .. }
+            | Self::SetDetails { ts, .. }
             | Self::Highlight { ts, .. }
             | Self::NodeOverride { ts, .. }
             | Self::Crystallize { ts, .. }
@@ -774,6 +786,7 @@ impl UserEvent {
         match self {
             Self::Progress { host, .. }
             | Self::Bookmark { host, .. }
+            | Self::SetDetails { host, .. }
             | Self::Highlight { host, .. }
             | Self::NodeOverride { host, .. }
             | Self::Crystallize { host, .. }
@@ -787,6 +800,7 @@ impl UserEvent {
         match self {
             Self::Progress { schema, .. }
             | Self::Bookmark { schema, .. }
+            | Self::SetDetails { schema, .. }
             | Self::Highlight { schema, .. }
             | Self::NodeOverride { schema, .. }
             | Self::Crystallize { schema, .. }

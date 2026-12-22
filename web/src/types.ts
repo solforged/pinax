@@ -59,6 +59,8 @@ export interface VersionSummary {
   published: string | null;
   license: string | null;
   credits: string | null;
+  /** Where a field came from, when not from the text itself; `reader` for a correction. */
+  details_from: Record<string, string>;
   /** How this version lines up with the others; null when it does not. */
   places: PlacesInfo | null;
 }
@@ -74,6 +76,7 @@ export interface WorkSummary {
   authors: string[];
   language: string | null;
   written: string | null;
+  details_from: Record<string, string>;
   /** Every version, the base first. */
   versions: VersionSummary[];
   block_count: number;

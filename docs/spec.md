@@ -127,7 +127,7 @@ Where a place may be off, a reader shows a longer passage: it widens the passage
 
 ### 3.6 Details
 
-The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back. Importing again therefore never undoes a correction. Looking a work up elsewhere, as in Wikidata, writes to the files and names the source in `details_from`.
+The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back, and an empty text clears a field that may be absent. A corrected field is shown with `details_from` set to `reader`. Importing again therefore never undoes a correction. Looking a work up elsewhere, as in Wikidata, writes to the files and names the source in `details_from`.
 
 ### 3.7 Adding and replacing a version
 

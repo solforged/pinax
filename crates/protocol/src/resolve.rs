@@ -1,3 +1,4 @@
+use crate::details::Corrections;
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
@@ -68,7 +69,7 @@ pub struct FoldedEvents {
 }
 
 /// Sorts events into the `(ts, host, line)` order that every host agrees on.
-fn in_log_order<'a>(events: impl Iterator<Item = &'a UserEvent>) -> Vec<&'a UserEvent> {
+pub(crate) fn in_log_order<'a>(events: impl Iterator<Item = &'a UserEvent>) -> Vec<&'a UserEvent> {
     let mut ordered: Vec<&UserEvent> = events.collect();
     ordered.sort_by(|a, b| a.ts().cmp(&b.ts()).then_with(|| a.host().cmp(b.host())));
     ordered
@@ -151,6 +152,7 @@ pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
             }
             UserEvent::Progress { .. }
             | UserEvent::Bookmark { .. }
+            | UserEvent::SetDetails { .. }
             | UserEvent::CaptureCard { .. } => {}
         }
     }
@@ -749,7 +751,7 @@ pub fn resolve_passage(
     Some(PassageView {
         work_id: doc.manifest.work_id.clone(),
         edition_id: doc.manifest.edition_id.clone(),
-        title: doc.manifest.title.clone(),
+        title: Corrections::new(&library.events).version(&doc.manifest).title,
         target_block_id: target.id.clone(),
         blocks: doc.blocks[lo..hi].to_vec(),
     })
@@ -918,6 +920,7 @@ pub struct WorkSummary {
     /// Language the work was written in, if known.
     pub language: Option<String>,
     pub written: Option<String>,
+    pub details_from: BTreeMap<String, String>,
     /// Every version, the base first.
     pub versions: Vec<VersionSummary>,
     /// Blocks in the base version, which `outline` and `read_to` refer to.
@@ -937,6 +940,7 @@ pub struct VersionSummary {
     pub published: Option<String>,
     pub license: Option<String>,
     pub credits: Option<String>,
+    pub details_from: BTreeMap<String, String>,
     /// How this version lines up with the others; none when it does not.
     pub places: Option<PlacesInfo>,
 }
@@ -1065,21 +1069,24 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         }
     }
 
+    let corrections = Corrections::new(&library.events);
     let docs = library
         .works
         .iter()
         .map(|(work_id, work)| {
             let base = &work.base().doc.manifest;
+            let record = corrections.work(&work.record);
             WorkSummary {
                 work_id: work_id.clone(),
-                title: work.record.title.clone(),
-                original_title: work.record.original_title.clone(),
-                authors: work.record.authors.clone(),
-                language: work.record.language.clone(),
-                written: work.record.written.clone(),
+                title: record.title,
+                original_title: record.original_title,
+                authors: record.authors,
+                language: record.language,
+                written: record.written,
+                details_from: record.details_from,
                 versions: work
                     .versions()
-                    .map(|v| VersionSummary::new(&v.doc.manifest))
+                    .map(|v| VersionSummary::new(corrections.version(&v.doc.manifest)))
                     .collect(),
                 block_count: base.block_count,
                 outline: base.outline.clone(),
@@ -1115,16 +1122,17 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
 }
 
 impl VersionSummary {
-    fn new(manifest: &DocManifest) -> Self {
+    fn new(manifest: DocManifest) -> Self {
         Self {
-            edition_id: manifest.edition_id.clone(),
-            title: manifest.title.clone(),
-            contributors: manifest.contributors.clone(),
-            language: manifest.language.clone(),
-            published: manifest.published.clone(),
-            license: manifest.license.clone(),
-            credits: manifest.credits.clone(),
-            places: manifest.places.clone(),
+            edition_id: manifest.edition_id,
+            title: manifest.title,
+            contributors: manifest.contributors,
+            language: manifest.language,
+            published: manifest.published,
+            license: manifest.license,
+            credits: manifest.credits,
+            details_from: manifest.details_from,
+            places: manifest.places,
         }
     }
 }
@@ -1316,9 +1324,10 @@ pub fn resolve_doc_view_section(
 
     let reading = resolve_reading_position(library, work_id, chosen_section.as_deref())?;
 
+    let corrections = Corrections::new(&library.events);
     Some(DocView {
-        work: library.works.get(work_id)?.record.clone(),
-        manifest: doc.manifest.clone(),
+        work: corrections.work(&library.works.get(work_id)?.record),
+        manifest: corrections.version(&doc.manifest),
         blocks,
         spans_by_block,
         inline_marks_by_block,
