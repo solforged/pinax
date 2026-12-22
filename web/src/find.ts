@@ -5,9 +5,9 @@ import {
   type PassageLink,
   wirePassageLinks,
 } from "./links";
-import { escapeHtml, markMatches, plainText } from "./markdown";
+import { escapeHtml, plainText, renderSnippet } from "./markdown";
 import { titleOf } from "./names";
-import type { EntrySummary, FindResults, FoundInWork, LibraryOverview } from "./types";
+import type { FindResults, FoundEntry, FoundInWork, LibraryOverview } from "./types";
 import { savedVersions, versionName } from "./versions";
 
 /** What the page is looking for, kept while the reader is away in a book. */
@@ -26,19 +26,19 @@ const TYPING_MS = 140;
 /** How many searches have been asked for; only the last one's answer is shown. */
 let searches = 0;
 
-function renderEntry(library: LibraryOverview, entry: EntrySummary, query: string): string {
+function renderEntry(library: LibraryOverview, entry: FoundEntry): string {
   const books =
     entry.works.length === 1
       ? titleOf(library, entry.works[0]!)
       : `${entry.works.length} of your books`;
   return `
     <a class="found-entry" href="${hrefOfEntry(entry.node_id)}">
-      <b>${markMatches(entry.label, query)}</b> <small>${escapeHtml(books)}</small>
+      <b>${renderSnippet(entry.name)}</b> <small>${escapeHtml(books)}</small>
       <span>${escapeHtml(plainText(entry.summary))}</span>
     </a>`;
 }
 
-function renderWork(library: LibraryOverview, found: FoundInWork, query: string): string {
+function renderWork(library: LibraryOverview, found: FoundInWork): string {
   const work = library.docs.find((w) => w.work_id === found.work_id)!;
   const id = escapeHtml(work.work_id);
   const nameOf = (edition: string): string =>
@@ -58,7 +58,7 @@ function renderWork(library: LibraryOverview, found: FoundInWork, query: string)
       sectionId: block.section_id,
       blockId: block.block_id,
     });
-    return `<li><a class="passage-link" ${link}><small>${escapeHtml(block.section_title)}</small><q>${markMatches(block.snippet, query)}</q></a></li>`;
+    return `<li><a class="passage-link" ${link}><small>${escapeHtml(block.section_title)}</small><q>${renderSnippet(block.snippet)}</q></a></li>`;
   });
   const isCut = found.seen > found.blocks.length;
   const more = !isCut
@@ -89,11 +89,11 @@ function renderResults(library: LibraryOverview, results: FindResults): string {
   }
   const codex =
     entries.length > 0
-      ? `<section><h2>Codex</h2>${entries.map((e) => renderEntry(library, e, query)).join("")}</section>`
+      ? `<section><h2>Codex</h2>${entries.map((e) => renderEntry(library, e)).join("")}</section>`
       : "";
   const books =
     works.length > 0
-      ? `<section><h2>In your books</h2>${works.map((w) => renderWork(library, w, query)).join("")}</section>`
+      ? `<section><h2>In your books</h2>${works.map((w) => renderWork(library, w)).join("")}</section>`
       : "";
   return codex + books;
 }

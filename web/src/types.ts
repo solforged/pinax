@@ -111,7 +111,7 @@ export interface NameMatch {
   known_from: string[];
   spellings: string[];
   mentions: number;
-  quote: string | null;
+  quote: Snippet | null;
 }
 
 export type NameAnswer = "same" | "different" | "unsure";
@@ -258,12 +258,15 @@ export interface DocView extends TextView {
   total_blocks: number;
 }
 
+/** Words quoted from a text, cut where each match starts and ends; the parts at 1, 3, 5… match. */
+export type Snippet = string[];
+
 export interface SearchHitBlock {
   block_id: string;
   section_id: string;
   section_title: string;
   ord: number;
-  snippet: string;
+  snippet: Snippet;
 }
 
 export interface SearchResults {
@@ -292,7 +295,6 @@ export interface EntryList {
 /** A paragraph that mentions an entry, and what it calls it. */
 export interface Mention extends SearchHitBlock {
   edition_id: string;
-  name: string;
 }
 
 export type EdgeKind =
@@ -355,9 +357,14 @@ export interface FoundInWork {
   also_in: string[];
 }
 
+export interface FoundEntry extends EntrySummary {
+  /** Its label, showing what was found in it. */
+  name: Snippet;
+}
+
 export interface FindResults {
   query: string;
-  entries: EntrySummary[];
+  entries: FoundEntry[];
   works: FoundInWork[];
 }
 

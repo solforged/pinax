@@ -336,6 +336,14 @@ impl CanonicalDoc {
         self.blocks.iter().find(|b| b.id == block_id)
     }
 
+    /// The title of the section a block is in, or the section's ID when the outline lacks it.
+    pub fn section_title<'a>(&'a self, block: &'a Block) -> &'a str {
+        let mut sections = self.manifest.outline.iter();
+        sections
+            .find(|section| section.id == block.section_id)
+            .map_or(&block.section_id, |section| &section.title)
+    }
+
     /// Anchors `[start, end)` of one of this document's blocks; both must be character boundaries.
     pub fn anchor_at(&self, block: &Block, start: usize, end: usize) -> DualKeyAnchor {
         const CONTEXT_CHARS: usize = 24;

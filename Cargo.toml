@@ -19,6 +19,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tiny_http = "0.12"
+unicode-normalization = "0.1.26"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 quick-xml = "0.37"
 sha2 = "0.10"

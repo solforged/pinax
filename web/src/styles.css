@@ -864,7 +864,7 @@ body {
   color: var(--ink-muted);
 }
 
-:is(.codex, .find) mark {
+:is(.codex, .find, .name-results, .rail-note-body) mark {
   padding: 0 1px;
   border-radius: 2px;
   background: rgba(217, 169, 64, 0.34);

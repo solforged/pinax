@@ -4,12 +4,13 @@
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::resolve::{
-    ResolvedCard, SearchHitBlock, node_kind_rank, quote_block, resolve_node_at_marks,
-    resolve_reading_position, search_text,
+    ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
 };
+use crate::search::{Needle, SearchHitBlock, Snippet, search_text};
 use crate::works::{Version, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::slice::from_ref;
 
 /// The most codex entries that a search lists.
 const MAX_ENTRIES_FOUND: usize = 12;
@@ -91,8 +92,6 @@ pub struct Mention {
     pub edition_id: String,
     #[serde(flatten)]
     pub at: SearchHitBlock,
-    /// What the text calls it.
-    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,11 +174,10 @@ fn find_mentions(library: &LibraryState, node_id: &NodeId) -> Vec<MentionsInWork
                 later += 1;
                 continue;
             }
-            let len = anchor.end - anchor.start;
+            let name = anchor.start..anchor.end;
             let mention = Mention {
                 edition_id: version.doc.manifest.edition_id.clone(),
-                at: quote_block(&version.doc, block, anchor.start, len),
-                name: anchor.quote.exact.clone(),
+                at: SearchHitBlock::new(&version.doc, block, from_ref(&name)),
             };
             mentions.push((reached, mention));
         }
@@ -229,6 +227,15 @@ pub struct FindQuery<'a> {
     pub limit: usize,
 }
 
+/// A codex entry found by one of its names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundEntry {
+    #[serde(flatten)]
+    pub entry: EntrySummary,
+    /// Its label, showing what was found in it.
+    pub name: Snippet,
+}
+
 /// Passages found in one work, quoted from one of its versions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundInWork {
@@ -246,22 +253,20 @@ pub struct FoundInWork {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindResults {
     pub query: String,
-    pub entries: Vec<EntrySummary>,
+    pub entries: Vec<FoundEntry>,
     pub works: Vec<FoundInWork>,
 }
 
 /// Searches the codex and the text of every version of every work.
 pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults {
-    let text = query.text.trim();
-    let needle = text.to_lowercase();
     let mut results = FindResults {
-        query: text.to_owned(),
+        query: query.text.trim().to_owned(),
         entries: Vec::new(),
         works: Vec::new(),
     };
-    if needle.is_empty() {
+    let Some(needle) = Needle::new(query.text) else {
         return results;
-    }
+    };
 
     results.entries = find_entries(library, &needle, query.work_id);
     results.works = library
@@ -280,14 +285,22 @@ pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults 
 
 /// Finds entries by name. Many summaries mention a place like Saint Petersburg without being about
 /// it, so they are not searched.
-fn find_entries(library: &LibraryState, needle: &str, work_id: Option<&str>) -> Vec<EntrySummary> {
-    let has = |text: &String| text.to_lowercase().contains(needle);
-    let mut found = list_entries(library).entries;
-    found.retain(|entry| {
-        work_id.is_none_or(|id| entry.works.iter().any(|work| work == id))
-            && (has(&entry.label) || entry.aliases.iter().any(has))
-    });
-    found.sort_by_key(|entry| (!has(&entry.label), node_kind_rank(entry.kind)));
+fn find_entries(
+    library: &LibraryState,
+    needle: &Needle,
+    work_id: Option<&str>,
+) -> Vec<FoundEntry> {
+    let mut found: Vec<FoundEntry> = list_entries(library)
+        .entries
+        .into_iter()
+        .filter(|entry| work_id.is_none_or(|id| entry.works.iter().any(|work| work == id)))
+        .filter_map(|entry| {
+            let name = Snippet::whole(&entry.label, &needle.find(&entry.label));
+            let is_found = name.has_match() || entry.aliases.iter().any(|a| needle.is_in(a));
+            is_found.then_some(FoundEntry { entry, name })
+        })
+        .collect();
+    found.sort_by_key(|found| (!found.name.has_match(), node_kind_rank(found.entry.kind)));
     found.truncate(MAX_ENTRIES_FOUND);
     found
 }
@@ -296,7 +309,7 @@ fn find_entries(library: &LibraryState, needle: &str, work_id: Option<&str>) -> 
 /// block of the base version, or none to search to the end.
 fn find_in_work(
     work: &Work,
-    needle: &str,
+    needle: &Needle,
     limit: Option<u32>,
     query: FindQuery,
 ) -> Option<FoundInWork> {

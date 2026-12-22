@@ -5,11 +5,11 @@ use crate::model::{
     AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, NodeId, NodeKind, OverlayBundle,
     OverlayKind, OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SpanAnchor,
 };
-use crate::resolve::{
-    build_snippet, fold_events, resolve_node_at_marks, resolve_reading_position,
-};
+use crate::resolve::{fold_events, resolve_node_at_marks, resolve_reading_position};
+use crate::search::Snippet;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice::from_ref;
 
 /// Holds the derived links. Stored overlays cannot take this name, since `:` is not valid in an ID.
 const CONFIRMED_OVERLAY: &str = "events:name-match";
@@ -26,7 +26,7 @@ pub struct NameMatch {
     pub spellings: Vec<String>,
     pub mentions: usize,
     /// The first mention in context, once the reader has got that far.
-    pub quote: Option<String>,
+    pub quote: Option<Snippet>,
 }
 
 /// A name reduced to what editions agree on: "Hay Market" and "Haymarket" are the same.
@@ -288,7 +288,7 @@ fn find_unanswered(
             quote: mentions
                 .first()
                 .filter(|m| m.block.ord <= limit)
-                .map(|m| build_snippet(&m.block.text, m.start, m.end - m.start)),
+                .map(|m| Snippet::around(&m.block.text, from_ref(&(m.start..m.end)))),
         });
     }
     matches.sort_by_key(|m| std::cmp::Reverse(m.mentions));

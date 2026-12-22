@@ -2,7 +2,7 @@
 //! so a change to a note is an event of its own, and the latest one stands.
 
 use crate::model::{DualKeyAnchor, LibraryState, NoteChange, UserEvent};
-use crate::resolve::{fold_events, quote_block};
+use crate::resolve::fold_events;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -156,12 +156,11 @@ fn find_place(library: &LibraryState, anchor: &DualKeyAnchor) -> Option<(TextOrd
     let version = work.version(Some(&anchor.edition_id))?;
     let block = version.block(&anchor.block_id)?;
     let reached = work.base().reached_from(version, block.ord);
-    let at = quote_block(&version.doc, block, anchor.start, anchor.end - anchor.start);
     let place = NotePlace {
         edition_id: version.doc.manifest.edition_id.clone(),
-        block_id: at.block_id,
-        section_id: at.section_id,
-        section_title: at.section_title,
+        block_id: block.id.clone(),
+        section_id: block.section_id.clone(),
+        section_title: version.doc.section_title(block).to_owned(),
     };
     Some(((reached, block.ord, anchor.start), place))
 }

@@ -1149,7 +1149,7 @@ fn looking_across_books_stops_at_the_mark_in_each() {
             .into_iter()
             .map(|w| (w.work_id, w.blocks.into_iter().map(|b| b.ord).collect::<Vec<_>>(), w.later))
             .collect();
-        (found.entries.into_iter().map(|e| e.label).collect::<Vec<_>>(), works)
+        (found.entries.into_iter().map(|e| e.entry.label).collect::<Vec<_>>(), works)
     };
     let zosima: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
     let belinsky: NodeId = "wd:Q192885".parse().unwrap();

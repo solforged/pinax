@@ -8,6 +8,7 @@ pub mod notes;
 pub mod places;
 pub mod reanchor;
 pub mod resolve;
+pub mod search;
 pub mod shelf;
 pub mod store;
 pub mod validate;
@@ -15,8 +16,8 @@ pub mod wikidata;
 pub mod works;
 
 pub use across::{
-    Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundInWork, Mention,
-    MentionsInWork, describe_entry, find_in_library, list_entries,
+    Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
+    FoundInWork, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
 pub use details::{
     Corrections, DetailChanges, DetailError, DetailField, DetailValue, check_changes,
@@ -41,11 +42,12 @@ pub use resolve::{
     BesideView, BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView,
     LibraryOverview, OpenError, OpenWork, OverlaySummary, PassageView, PieceView, RailEvent,
     RailNote, RailPassage, RailView, ReadMark, ReadingPosition, ResolvedCard, RowView,
-    SearchHitBlock, SearchResults, SharedEntries, TextView, VersionLink, VersionSummary, WorkLinks,
-    WorkSummary, fold_events, open_work, resolve_codex, resolve_hover, resolve_library_overview,
-    resolve_node, resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
+    SearchResults, SharedEntries, TextView, VersionLink, VersionSummary, WorkLinks, WorkSummary,
+    fold_events, open_work, resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, search_work,
 };
+pub use search::{SearchHitBlock, Snippet};
 pub use shelf::Works;
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

@@ -1,3 +1,5 @@
+import type { Snippet } from "./types";
+
 export function escapeHtml(input: string): string {
   return input
     .replace(/&/g, "&amp;")
@@ -55,12 +57,8 @@ export function plainText(md: string): string {
   return md.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*+/g, "");
 }
 
-/** Escapes text, and marks each place where `needle` is in it. */
-export function markMatches(text: string, needle: string): string {
-  if (!needle) return escapeHtml(text);
-  const literal = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text
-    .split(new RegExp(`(${literal})`, "iu"))
+export function renderSnippet(parts: Snippet): string {
+  return parts
     .map((part, i) => (i % 2 === 1 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)))
     .join("");
 }
