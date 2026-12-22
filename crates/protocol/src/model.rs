@@ -124,14 +124,21 @@ impl HistoricalDate {
     /// The first date in a phrase such as "c. AD 100", "45–44 BC", "Brussels, 1845" or "5th
     /// century BC". A century counts from its first year.
     pub fn first_in(text: &str) -> Option<Self> {
-        if let Ok(date) = text.parse() {
-            return Some(date);
+        Self::read_first(text).map(|(date, _)| date)
+    }
+
+    /// The first date in a phrase, and the last year of the range or century that it begins.
+    fn read_first(text: &str) -> Option<(Self, i32)> {
+        if let Ok(date) = text.parse::<Self>() {
+            return Some((date, date.year));
         }
         let mut numbers = text
             .split(|c: char| !c.is_ascii_digit() && c != '-')
             .map(|number| number.trim_matches('-'))
             .filter(|number| !number.is_empty());
-        let year_of = |number: &str| number.split('-').next().unwrap_or_default().to_owned();
+        let year_of = |number: &str| -> String {
+            number.chars().take_while(char::is_ascii_digit).collect()
+        };
         // In "3 March 1881" the year is the longer number.
         let number = numbers
             .clone()
@@ -141,17 +148,52 @@ impl HistoricalDate {
         let is_bc = after.contains("BC") || after.contains("B.C.");
         let is_century = ["st", "nd", "rd", "th"].iter().any(|end| after.starts_with(end))
             && after.contains("century");
-        if !is_bc && !is_century && let Ok(date) = number.parse() {
-            return Some(date);
+        let first = year_of(number);
+        let said: i32 = first.parse().ok()?;
+        if is_century {
+            let year = if is_bc {
+                said.saturating_mul(-100)
+            } else {
+                said.saturating_sub(1).saturating_mul(100).saturating_add(1)
+            };
+            return Some((Self::new(year, None, None).ok()?, year.saturating_add(99)));
         }
-        let said: i32 = year_of(number).parse().ok()?;
-        let year = match (is_century, is_bc) {
-            (false, false) => said,
-            (false, true) => -said,
-            (true, false) => said.saturating_sub(1).saturating_mul(100).saturating_add(1),
-            (true, true) => said.saturating_mul(-100),
+
+        let whole = if is_bc { None } else { number.parse::<Self>().ok() };
+        let date = match whole {
+            Some(date) => date,
+            None => Self::new(if is_bc { -said } else { said }, None, None).ok()?,
         };
-        Self::new(year, None, None).ok()
+        // "1851-1852" is one number here, while any other dash comes after it.
+        let range = match number.split_once('-') {
+            Some((_, rest)) if whole.is_none() => Some(rest),
+            _ => after.trim_start().strip_prefix(['–', '—', '-', '/']),
+        };
+        let last = year_of(range.unwrap_or_default().trim_start());
+        // In "1857–58" the second year leaves out what it shares with the first.
+        let shared = if is_bc { 0 } else { first.len().saturating_sub(last.len()) };
+        let last_year = match last.as_str() {
+            "" => None,
+            _ => format!("{}{last}", &first[..shared]).parse::<i32>().ok(),
+        };
+        let last_year = last_year.map_or(date.year, |year| if is_bc { -year } else { year });
+        Some((date, last_year.max(date.year)))
+    }
+}
+
+/// The years that something took, the same one twice when it was done within it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Years {
+    pub from: i32,
+    pub to: i32,
+}
+
+impl Years {
+    /// The years that the first date in a phrase covers: two for "1851–1852", and a hundred for
+    /// "5th century BC".
+    pub fn first_in(text: &str) -> Option<Self> {
+        let (date, to) = HistoricalDate::read_first(text)?;
+        Some(Self { from: date.year, to })
     }
 }
 
@@ -1167,5 +1209,27 @@ mod tests {
         }
         assert_eq!(first("not known"), None);
         assert_eq!(first(""), None);
+    }
+
+    #[test]
+    fn years_that_a_phrase_covers() {
+        for (text, from, to) in [
+            ("1845", 1845, 1845),
+            ("1837-11-10", 1837, 1837),
+            ("1881-02/1881-03", 1881, 1881),
+            ("1851–1852", 1851, 1852),
+            ("1851-1852", 1851, 1852),
+            ("1857–58", 1857, 1858),
+            ("1843 - 44", 1843, 1844),
+            ("Brussels, 1845 – spring", 1845, 1845),
+            ("1845–99999999999", 1845, 1845),
+            ("c. AD 65", 65, 65),
+            ("45–44 BC", -45, -44),
+            ("5th century BC", -500, -401),
+            ("2nd century", 101, 200),
+        ] {
+            assert_eq!(Years::first_in(text), Some(Years { from, to }), "{text}");
+        }
+        assert_eq!(Years::first_in("not known"), None);
     }
 }

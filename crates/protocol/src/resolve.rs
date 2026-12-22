@@ -1,4 +1,4 @@
-use crate::authors::{Author, date_order, is_met, list_authors};
+use crate::authors::{Author, is_met, list_authors};
 use crate::details::{Corrections, Differences};
 use crate::entries::RemovedEntry;
 use crate::links::{InlineLink, ParsedLink, extract_links};
@@ -7,8 +7,7 @@ use crate::model::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, EntryChange,
     EntryNames, EntryText, HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove,
     NameAnswer, Node, NodeId, NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance,
-    ReviewStatus, SourceRef, TimeSpan,
-    UnreadEvent, UserEvent,
+    ReviewStatus, SourceRef, TimeSpan, UnreadEvent, UserEvent, Years,
 };
 use crate::names::WikiPages;
 use crate::notes::deleted_notes;
@@ -946,8 +945,10 @@ pub struct WorkSummary {
     /// Language the work was written in, if known.
     pub language: Option<String>,
     pub written: Option<String>,
-    /// When the first of its versions to be printed was.
-    pub first_printed: Option<String>,
+    /// The years that `written` gives.
+    pub written_in: Option<Years>,
+    /// The years in which the texts of its versions first came out.
+    pub printed_in: BTreeSet<i32>,
     pub details_from: BTreeMap<String, String>,
     /// Shelves the reader has put it on.
     pub shelves: Vec<String>,
@@ -1184,7 +1185,8 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
             let block_count = manifests[0].block_count;
             let outline = std::mem::take(&mut manifests[0].outline);
             let printed = manifests.iter().filter_map(|manifest| manifest.first_printed.as_deref());
-            let first_printed = printed.min_by_key(|date| date_order(Some(date))).map(str::to_owned);
+            let printed_in =
+                printed.filter_map(|text| Some(HistoricalDate::first_in(text)?.year)).collect();
             let versions = manifests
                 .into_iter()
                 .map(|manifest| VersionSummary::new(Some(record), manifest))
@@ -1203,8 +1205,9 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 original_title: record.original_title,
                 authors: record.authors,
                 language: record.language,
+                written_in: record.written.as_deref().and_then(Years::first_in),
                 written: record.written,
-                first_printed,
+                printed_in,
                 details_from: record.details_from,
                 versions,
                 block_count,

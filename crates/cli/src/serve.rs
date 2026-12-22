@@ -1574,14 +1574,16 @@ mod tests {
         let (status, work) = post("null", r#"{"written":"Brussels, 1845","authors":["K. Marx"]}"#);
         assert_eq!(status, 200);
         assert_eq!(work["written"], "Brussels, 1845");
+        assert_eq!(work["written_in"], serde_json::json!({ "from": 1845, "to": 1845 }));
         assert_eq!(work["authors"][0], "K. Marx");
         assert_eq!(work["details_from"]["written"], "reader");
 
         let german = r#""original-1845""#;
         let editor = r#"{"contributors":[{"name":"F. Engels","role":"editor"}],"published":""}"#;
-        assert_eq!(work["first_printed"], "Stuttgart, 1888");
-        assert_eq!(post(german, r#"{"first_printed":"Paris, 1886"}"#).1["first_printed"], "Paris, 1886");
-        assert_eq!(post(german, r#"{"first_printed":null}"#).1["first_printed"], "Stuttgart, 1888");
+        let printed_in = |(_, work): (u16, serde_json::Value)| work["printed_in"].to_string();
+        assert_eq!(work["printed_in"].to_string(), "[1888,1924]");
+        assert_eq!(printed_in(post(german, r#"{"first_printed":"Paris, 1886"}"#)), "[1886,1888]");
+        assert_eq!(printed_in(post(german, r#"{"first_printed":null}"#)), "[1888,1924]");
         assert_eq!(post("null", r#"{"first_printed":"1888"}"#).0, 400);
         let (_, work) = post(german, editor);
         assert_eq!(work["versions"][1]["contributors"][0]["name"], "F. Engels");
