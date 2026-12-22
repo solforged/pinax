@@ -244,10 +244,11 @@ export const api = {
     });
   },
 
-  /** Corrects a work, or the version given. */
+  /** Corrects a work, or the version given, or who wrote a section of it. */
   setDetails(payload: {
     doc_id: string;
     edition_id: string | null;
+    section_id: string | null;
     /** The Wikidata item the values are from, as `wd:Q8275`. */
     from: string | null;
     changes: DetailChanges;

@@ -1,7 +1,7 @@
 //! Details of works and versions as the reader corrected them. The files keep what was imported;
 //! corrections are events laid over it, so importing again never undoes one.
 
-use crate::model::{DocManifest, NodeId, UserEvent};
+use crate::model::{DocManifest, NodeId, OutlineEntry, UserEvent};
 use crate::resolve::in_log_order;
 use crate::works::{Contributor, Work, WorkRecord};
 use serde::{Deserialize, Serialize};
@@ -74,10 +74,10 @@ pub struct Sourced {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("{}s have no {field:?} of that form", if *.of_version { "version" } else { "work" })]
+#[error("{of}s have no {field:?} of that form")]
 pub struct DetailError {
     field: DetailField,
-    of_version: bool,
+    of: &'static str,
 }
 
 /// An optional field is cleared by an empty text.
@@ -235,10 +235,24 @@ pub fn check_changes(
             ),
         };
         if !fits {
-            return Err(DetailError { field, of_version });
+            let of = if of_version { "version" } else { "work" };
+            return Err(DetailError { field, of });
         }
     }
     Ok(())
+}
+
+/// Checks changes to a section, which has no details but its authors.
+pub fn check_section_changes(changes: &DetailChanges) -> Result<(), DetailError> {
+    let fits = |field, value: &Option<DetailValue>| match (field, value) {
+        (DetailField::Authors, Some(DetailValue::Names(names))) => {
+            names.iter().all(|name| !name.trim().is_empty())
+        }
+        (DetailField::Authors, None) => true,
+        _ => false,
+    };
+    let misfit = changes.iter().find(|(field, value)| !fits(**field, value));
+    misfit.map_or(Ok(()), |(&field, _)| Err(DetailError { field, of: "section" }))
 }
 
 /// Checks that `differs` says what a work's details may be.
@@ -247,7 +261,7 @@ pub fn check_differences(work: &Work, differs: &Differences) -> Result<(), Detai
     let misfit = differs.iter().find(|(field, options)| {
         !options.iter().all(|said| set_in_work(&mut record, **field, &said.value))
     });
-    misfit.map_or(Ok(()), |(&field, _)| Err(DetailError { field, of_version: false }))
+    misfit.map_or(Ok(()), |(&field, _)| Err(DetailError { field, of: "work" }))
 }
 
 struct Correction<'a> {
@@ -264,6 +278,8 @@ impl Correction<'_> {
 pub struct Corrections<'a> {
     /// The corrections in force, by work and version (`None` for the work itself).
     in_force: BTreeMap<(&'a str, Option<&'a str>), BTreeMap<DetailField, Correction<'a>>>,
+    /// Who wrote each section, as the reader has it, by work, version and section.
+    section_authors: BTreeMap<(&'a str, &'a str, &'a str), &'a [String]>,
     /// What Wikidata said otherwise when each work was last looked up.
     differs: BTreeMap<&'a str, &'a Differences>,
 }
@@ -275,10 +291,12 @@ impl<'a> Corrections<'a> {
             .filter(|ev| matches!(ev, UserEvent::SetDetails { .. }));
         let mut in_force: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         let mut differs = BTreeMap::new();
+        let mut section_authors = BTreeMap::new();
         for event in in_log_order(edits) {
             let UserEvent::SetDetails {
                 doc_id,
                 edition_id,
+                section_id,
                 changes,
                 from,
                 differs: said,
@@ -287,6 +305,20 @@ impl<'a> Corrections<'a> {
             else {
                 continue;
             };
+            if let Some(section_id) = section_id {
+                let edition_id = edition_id.as_deref().unwrap_or_default();
+                let section = (doc_id.as_str(), edition_id, section_id.as_str());
+                match changes.get(&DetailField::Authors) {
+                    Some(Some(DetailValue::Names(names))) => {
+                        section_authors.insert(section, names.as_slice());
+                    }
+                    Some(None) => {
+                        section_authors.remove(&section);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
             if let Some(said) = said {
                 differs.insert(doc_id.as_str(), said);
             }
@@ -303,7 +335,7 @@ impl<'a> Corrections<'a> {
                 };
             }
         }
-        Self { in_force, differs }
+        Self { in_force, section_authors, differs }
     }
 
     pub fn work(&self, record: &WorkRecord) -> WorkRecord {
@@ -437,8 +469,37 @@ impl<'a> Corrections<'a> {
             .into()
     }
 
+    /// Who wrote a section, when the reader has said so.
+    fn authors_given(&self, manifest: &DocManifest, section: &OutlineEntry) -> Option<&'a [String]> {
+        let key = (manifest.work_id.as_str(), manifest.edition_id.as_str(), section.id.as_str());
+        self.section_authors.get(&key).copied()
+    }
+
+    /// Who wrote a section, where that is not simply the authors of the work.
+    pub(crate) fn section_authors<'b>(
+        &'b self,
+        manifest: &DocManifest,
+        section: &'b OutlineEntry,
+    ) -> &'b [String] {
+        self.authors_given(manifest, section).unwrap_or(&section.authors)
+    }
+
+    pub fn describe_section(&self, manifest: &DocManifest, section: &OutlineEntry) -> Detail {
+        let given = self.authors_given(manifest, section);
+        describe(DetailField::Authors, given.is_some(), |is_shown| {
+            let given = given.filter(|_| is_shown);
+            let names = given.unwrap_or(&section.authors).to_vec();
+            (Some(DetailValue::Names(names)), given.map(|_| READER.to_owned()))
+        })
+    }
+
     pub fn version(&self, manifest: &DocManifest) -> DocManifest {
         let mut corrected = manifest.clone();
+        for section in &mut corrected.outline {
+            if let Some(names) = self.authors_given(manifest, section) {
+                section.authors = names.to_vec();
+            }
+        }
         let key = (
             manifest.work_id.as_str(),
             Some(manifest.edition_id.as_str()),

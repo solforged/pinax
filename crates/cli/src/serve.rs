@@ -6,7 +6,8 @@ use pinax_protocol::{
     DetailChanges, Differences, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor,
     LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange,
     NoteError, OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError,
-    UserEvent, check_changes, check_differences, check_note_change, describe_entry, describe_work,
+    UserEvent, check_changes, check_differences, check_note_change, check_section_changes,
+    describe_entry, describe_work,
     find_in_library,
     link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
     resolve_codex,
@@ -104,6 +105,8 @@ struct DetailsReq {
     doc_id: String,
     /// Version to correct; the work itself when not given.
     edition_id: Option<String>,
+    /// Section of that version to correct the authors of.
+    section_id: Option<String>,
     changes: DetailChanges,
     /// The item they were taken from, when the reader did not type them.
     from: Option<NodeId>,
@@ -811,7 +814,22 @@ pub fn dispatch_api(
             let Some(work) = work else {
                 return ApiResponse::error(404, "no such work or version");
             };
-            if let Err(err) = check_changes(work, req.edition_id.as_deref(), &req.changes) {
+            let edition_id = req.edition_id.as_deref();
+            let checked = match &req.section_id {
+                None => check_changes(work, edition_id, &req.changes),
+                Some(section_id) => {
+                    let version = edition_id.and_then(|id| work.version(Some(id)));
+                    let Some(version) = version else {
+                        return ApiResponse::error(400, "a section needs the version it is in");
+                    };
+                    let outline = &version.doc.manifest.outline;
+                    if !outline.iter().any(|section| &section.id == section_id) {
+                        return ApiResponse::error(404, "no such section");
+                    }
+                    check_section_changes(&req.changes)
+                }
+            };
+            if let Err(err) = checked {
                 return ApiResponse::error(400, err.to_string());
             }
             if let Some(differs) = &req.differs {
@@ -831,6 +849,7 @@ pub fn dispatch_api(
                 host: host.to_owned(),
                 doc_id: req.doc_id,
                 edition_id: req.edition_id,
+                section_id: req.section_id,
                 changes: req.changes,
                 from: req.from,
                 differs: req.differs,
@@ -1512,6 +1531,17 @@ mod tests {
         assert_eq!(post(german, r#"{"shelves":["Short"]}"#).0, 400);
         assert_eq!(post(german, r#"{"why_here":null}"#).0, 400);
 
+        // A section has authors of its own, and nothing else.
+        let of_section = r#""public-domain-1845","section_id":"theses""#;
+        let (_, work) = post(of_section, r#"{"authors":["F. Engels"]}"#);
+        assert_eq!(work["outline"][0]["authors"], serde_json::json!(["F. Engels"]));
+        assert_eq!(work["authors"][0], "K. Marx");
+        assert_eq!(post(of_section, r#"{"authors":[" "]}"#).0, 400);
+        assert_eq!(post(of_section, r#"{"title":"Eleven"}"#).0, 400);
+        assert_eq!(post(r#"null,"section_id":"theses""#, r#"{"authors":["X"]}"#).0, 400);
+        let nowhere = r#""public-domain-1845","section_id":"nowhere""#;
+        assert_eq!(post(nowhere, r#"{"authors":["X"]}"#).0, 404);
+
         // The work's page tells what was corrected from what was imported.
         let about = describe_work(&lib, "marx-theses-on-feuerbach").unwrap();
         let detail = |field| about.details.iter().find(|d| d.field == field).unwrap();
@@ -1528,6 +1558,9 @@ mod tests {
         // The language was taken from an item, which is then the work until the reader says so.
         let text = |text: &str| Some(DetailValue::Text(text.to_owned()));
         assert_eq!((&item.shown.value, &item.imported), (&text("wd:Q623153"), &None));
+        let section = &about.versions[0].sections[0].authors;
+        assert_eq!(section.shown.value, names("F. Engels"));
+        assert_eq!(section.imported.as_ref().unwrap().value, Some(DetailValue::Names(vec![])));
         assert_eq!(about.versions[0].needed_by, ["original-1845"]);
         assert!(about.versions[0].words > 0 && about.versions[1].needed_by.is_empty());
 

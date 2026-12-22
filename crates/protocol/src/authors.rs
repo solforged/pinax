@@ -78,8 +78,9 @@ impl People {
         };
         let doc = &work.version_or_base(&anchor.edition_id).doc;
         let section = doc.block_by_id(&anchor.block_id).and_then(|block| doc.section(block));
-        let mut authors = match section {
-            Some(section) if !section.authors.is_empty() => section.authors.clone(),
+        let named = section.map(|section| corrections.section_authors(&doc.manifest, section));
+        let mut authors = match named {
+            Some(names) if !names.is_empty() => names.to_vec(),
             _ => corrections.work(&work.record).authors,
         };
         // An ebook that names no author is imported as by "Unknown".

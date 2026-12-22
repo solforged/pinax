@@ -24,10 +24,19 @@ pub struct AboutWork {
 pub struct AboutVersion {
     pub edition_id: String,
     pub details: Vec<Detail>,
+    pub sections: Vec<AboutSection>,
     pub chapters: usize,
     pub words: usize,
     /// Versions lined up with this one, which cannot stay without it.
     pub needed_by: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AboutSection {
+    pub section_id: String,
+    pub title: String,
+    /// None named means that it is by the authors of the work.
+    pub authors: Detail,
 }
 
 /// Describes a work. Reads the whole text of every version, to count its words.
@@ -40,9 +49,15 @@ pub fn describe_work(library: &LibraryState, work_id: &str) -> Option<AboutWork>
             .map(|version| {
                 let doc = &version.doc;
                 let edition_id = &doc.manifest.edition_id;
+                let sections = doc.manifest.outline.iter().map(|section| AboutSection {
+                    section_id: section.id.clone(),
+                    title: section.title.clone(),
+                    authors: corrections.describe_section(&doc.manifest, section),
+                });
                 AboutVersion {
                     edition_id: edition_id.clone(),
                     details: corrections.describe_version(&doc.manifest),
+                    sections: sections.collect(),
                     chapters: count_chapters(doc),
                     words: doc.blocks.iter().map(|b| b.text.split_whitespace().count()).sum(),
                     needed_by: versions_needing(record, manifests, edition_id),

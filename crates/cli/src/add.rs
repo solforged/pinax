@@ -251,6 +251,7 @@ pub fn add_book(
             host: host.to_owned(),
             doc_id: work_id.clone(),
             edition_id,
+            section_id: None,
             changes,
             from: None,
             differs: None,

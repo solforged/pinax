@@ -12,6 +12,8 @@ import { joinNames, languageName } from "./versions";
 /** Changes to the work, or to the version named. */
 export interface DetailEdit {
   editionId: string | null;
+  /** The section of that version whose authors they change. */
+  sectionId?: string | null;
   changes: DetailChanges;
   /** Where the values are from, such as `wd:Q8275`, when the reader did not type them. */
   from?: string;
