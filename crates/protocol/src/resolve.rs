@@ -1,11 +1,13 @@
 use crate::authors::{Author, date_order, is_met, list_authors};
 use crate::details::{Corrections, Differences};
+use crate::entries::RemovedEntry;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
 use crate::model::{
-    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, EntryText,
-    HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
-    NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan,
+    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, EntryChange,
+    EntryNames, EntryText, HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove,
+    NameAnswer, Node, NodeId, NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance,
+    ReviewStatus, SourceRef, TimeSpan,
     UnreadEvent, UserEvent,
 };
 use crate::names::WikiPages;
@@ -69,6 +71,9 @@ pub struct FoldedEvents {
     pub highlights: Vec<HighlightState>,
     pub crystallized: Vec<CrystallizedNote>,
     pub entry_checks: BTreeMap<NodeId, EntryChecks>,
+    /// What the reader calls entries.
+    pub entry_names: BTreeMap<NodeId, EntryNames>,
+    pub removed_entries: BTreeSet<NodeId>,
     /// Standing answers by work, then node.
     pub name_answers: BTreeMap<String, BTreeMap<NodeId, NameAnswer>>,
     pub promoted_wiki: BTreeMap<NodeId, String>,
@@ -103,6 +108,20 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
                     tags: tags.clone(),
                 });
             }
+            UserEvent::EditEntry { node_id, change, .. } => match change {
+                EntryChange::Named { names: Some(names) } => {
+                    state.entry_names.insert(node_id.clone(), names.clone());
+                }
+                EntryChange::Named { names: None } => {
+                    state.entry_names.remove(node_id);
+                }
+                EntryChange::Removed => {
+                    state.removed_entries.insert(node_id.clone());
+                }
+                EntryChange::Restored => {
+                    state.removed_entries.remove(node_id);
+                }
+            },
             UserEvent::EntryCheck { node_id, at, text, answer, .. } => {
                 let checks = state.entry_checks.entry(node_id.clone()).or_default();
                 checks.add(at, text, answer);
@@ -999,6 +1018,8 @@ pub struct LibraryOverview {
     /// Everyone they are by, in order of name.
     pub authors: Vec<Author>,
     pub overlays: Vec<OverlaySummary>,
+    /// Entries the reader has removed, which can be put back.
+    pub removed_entries: Vec<RemovedEntry>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
     pub sheet_problems: Vec<SheetProblem>,
@@ -1221,6 +1242,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
         sheet_problems: library.sheet_problems.clone(),
+        removed_entries: library.removed_entries.clone(),
         unread_events: library.unread_events.clone(),
         unread_changes: library.unread_changes.clone(),
     }

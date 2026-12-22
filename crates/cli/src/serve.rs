@@ -3,13 +3,14 @@ use crate::lookup::{Question, WorkToFind, look_up};
 use crate::replace::{ReplaceReq, put_back, replace_text};
 use chrono::Utc;
 use pinax_protocol::{
-    AnswerError, CheckedText, DetailChanges, Differences, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor,
-    LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange,
-    NoteError, OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError,
-    UserEvent, check_answers, check_changes, check_differences, check_note_change,
+    AnswerError, CheckedText, DetailChanges, Differences, DualKeyAnchor, EntryChange,
+    EntryChangeError, FindQuery, HistoricalDate, HorizonCursor, LibraryState, LibraryStore,
+    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError, OpenError,
+    OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
+    check_answers, check_changes, check_differences, check_note_change,
     check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
     link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
-    resolve_codex,
+    read_entry_change, resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, review_entry, search_work, validate_library,
@@ -144,6 +145,12 @@ struct QuoteCheckReq {
 struct EntryCheckReq {
     node_id: NodeId,
     answers: Vec<CheckedText>,
+}
+
+#[derive(Deserialize)]
+struct EditEntryReq {
+    node_id: NodeId,
+    change: EntryChange,
 }
 
 #[derive(Deserialize)]
@@ -963,6 +970,36 @@ pub fn dispatch_api(
                 library.events.push(event);
             }
             ApiResponse::json(201, &review_entry(library, &req.node_id, &[]))
+        }
+        ("POST", "/api/v1/events/edit-entry") => {
+            let req: EditEntryReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let change = match read_entry_change(library, &req.node_id, req.change) {
+                Ok(change) => change,
+                Err(err) => {
+                    let status = match err {
+                        EntryChangeError::Unknown => 404,
+                        EntryChangeError::Nameless => 400,
+                        EntryChangeError::InWiki(_) | EntryChangeError::HasPerspective(_) => 409,
+                    };
+                    return ApiResponse::error(status, err.to_string());
+                }
+            };
+            let event = UserEvent::EditEntry {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                node_id: req.node_id,
+                change,
+            };
+            // Sheets, authors and links all go by names, so everything is read again.
+            match store.append_event(&event).and_then(|_| store.load_placed()) {
+                Ok(fresh) => *library = fresh,
+                Err(err) => return ApiResponse::error(500, format!("failed to change it: {err}")),
+            }
+            ApiResponse::json(201, &serde_json::json!({ "ok": true }))
         }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {

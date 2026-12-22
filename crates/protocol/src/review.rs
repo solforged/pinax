@@ -4,7 +4,7 @@
 use crate::across::read_limit;
 use crate::links::{LinkParseError, extract_links};
 use crate::model::{
-    EntryText, HorizonFacet, LibraryState, Node, NodeId, NodeKind, Provenance, RevealPoint,
+    EntryNames, EntryText, HorizonFacet, LibraryState, Node, NodeId, NodeKind, Provenance, RevealPoint,
     ReviewStatus, SourceRef, TextAnswer, TimeSpan, UserEvent,
 };
 use crate::names::WikiPages;
@@ -220,6 +220,10 @@ pub struct EntryReview {
     pub kind: NodeKind,
     pub label: String,
     pub aliases: Vec<String>,
+    /// What the codex calls it, when the reader calls it something else.
+    pub names_in_codex: Option<EntryNames>,
+    /// The page of the wiki that names it instead.
+    pub wiki_path: Option<String>,
     pub time_span: Option<TimeSpan>,
     pub texts: Vec<ReviewedText>,
     /// Texts further on.
@@ -259,6 +263,8 @@ pub fn review_entry(
     Some(EntryReview {
         texts: texts.collect(),
         later: ahead.len(),
+        names_in_codex: library.names_in_codex.get(node_id).cloned(),
+        wiki_path: card.wiki_path,
         node_id: card.node_id,
         kind: card.kind,
         label: card.label,

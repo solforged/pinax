@@ -13,9 +13,9 @@ export function hrefOfEntry(nodeId: string): string {
   return `#codex/${encodeURIComponent(nodeId)}`;
 }
 
-/** The page to check or edit what an entry says. */
+/** The page to check or edit what an entry says, or without one to choose it. */
 export function hrefOfReview(nodeId: string): string {
-  return `#review/${encodeURIComponent(nodeId)}`;
+  return nodeId ? `#review/${encodeURIComponent(nodeId)}` : "#review";
 }
 
 export function hrefOfWork(workId: string): string {

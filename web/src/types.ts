@@ -190,6 +190,7 @@ export interface LibraryOverview {
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
   sheet_problems: SheetProblem[];
+  removed_entries: RemovedEntry[];
   unread_events: UnreadEvent[];
   /** Why files changed since the library was loaded are not shown yet. */
   unread_changes: string | null;
@@ -425,6 +426,24 @@ export type TextAnswer =
   /** Takes back an earlier answer. */
   | { kind: "unsure" };
 
+export interface EntryNames {
+  label: string;
+  aliases: string[];
+}
+
+export type EntryChange =
+  /** Without names, it goes by those of the codex again. */
+  | { kind: "named"; names: EntryNames | null }
+  | { kind: "removed" }
+  | { kind: "restored" };
+
+/** An entry the reader has removed, for them to put back. */
+export interface RemovedEntry {
+  node_id: string;
+  kind: NodeKind;
+  label: string;
+}
+
 /** An answer to one text of an entry, with what the codex said there. */
 export interface CheckedText {
   /** None for the entry's own summary. */
@@ -458,6 +477,10 @@ export interface EntryReview {
   kind: NodeKind;
   label: string;
   aliases: string[];
+  /** What the codex calls it, when the reader calls it something else. */
+  names_in_codex: EntryNames | null;
+  /** The page of the wiki that names it instead. */
+  wiki_path: string | null;
   time_span: TimeSpan | null;
   texts: ReviewedText[];
   /** Texts further on. */

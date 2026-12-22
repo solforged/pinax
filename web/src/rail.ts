@@ -54,6 +54,10 @@ export function wireProtocolLinks(
     const scheme = btn.dataset.scheme;
     if (scheme === "node" && btn.dataset.nodeId) {
       const nodeId = btn.dataset.nodeId;
+      if (tooltips.isRemoved(nodeId)) {
+        btn.replaceWith(...btn.childNodes);
+        return;
+      }
       btn.addEventListener("mouseenter", () => tooltips.scheduleOpenNode(nodeId, btn, 0));
       btn.addEventListener("mouseleave", () => tooltips.scheduleClose());
       btn.addEventListener("click", (ev) => {

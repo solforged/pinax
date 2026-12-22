@@ -1876,6 +1876,43 @@ body {
   field-sizing: content;
 }
 
+.review-names {
+  max-width: 34rem;
+}
+
+.removed-entries {
+  margin-top: 1.1rem;
+  color: var(--ink-muted);
+}
+
+.removed-entries summary {
+  cursor: pointer;
+}
+
+.removed-entries ul {
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.removed-entries li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.4rem 0;
+}
+
+.removed-entries span {
+  font-family: var(--serif);
+  font-size: 1.04rem;
+}
+
+.removed-entries .link-btn {
+  flex: none;
+  margin: 0;
+}
+
 .review-sources .passage-link {
   margin-top: -0.45rem;
 }

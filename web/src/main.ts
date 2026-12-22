@@ -23,6 +23,7 @@ import {
   draftAfter,
   draftsShown,
   isDraft,
+  type EntryEdit,
   isToCheck,
   renderReview,
   worksToQuoteWhole,
@@ -55,6 +56,7 @@ import type {
   NoteView,
   QuoteAnswer,
   RailView,
+  RemovedEntry,
   ReplacedText,
   ResolvedCard,
   SearchResults,
@@ -223,7 +225,11 @@ const tooltips = new TooltipStack(tooltipLayer, {
     void jumpToPassage(workId, locator);
   },
   onLibraryMutated: () => refreshCurrentDoc(),
+  isRemoved: (nodeId) => removedEntries.has(nodeId),
 });
+
+/** Entries the reader has removed, as of the last page shown. */
+let removedEntries = new Set<string>();
 
 let noticeTimer: number | undefined;
 let railDebounce: number | null = null;
@@ -1307,6 +1313,7 @@ async function showCodex(library: LibraryOverview, isLookingAgain = false): Prom
       tooltips,
       onOpenPassage: openPassage,
       onAnswerName: answerNameFromList,
+      onPutBack: (entry) => void putBackEntry(entry),
     });
   });
 }
@@ -1381,46 +1388,80 @@ async function showReview(library: LibraryOverview, named: string | null): Promi
         location.hash = hrefOfReview(draftAfter(list, from)!);
       },
       onQuoteWhole: () => void route().then(focusReview),
-      onAnswer: (entry, answers, said) => {
-        const { node_id } = entry;
+      onEdit: (entry, edit, said) => {
+        const { node_id, names_in_codex, label, aliases } = entry;
         const next = isToCheck(list, node_id) ? draftAfter(list, node_id) : node_id;
-        const before = answers.map(({ at, text }): CheckedText => {
+        const answers = edit.answers.map(({ at, text }): CheckedText => {
           const point = JSON.stringify(at);
           const answer = entry.texts.find((shown) => JSON.stringify(shown.at) === point)!.answer;
           return { at, text, answer: answer ?? { kind: "unsure" } };
         });
-        void answerEntry(entry, answers, next, said, () => {
-          void answerEntry(entry, before, node_id, "Undone");
+        const names = names_in_codex ? { label, aliases } : null;
+        const before: EntryEdit = edit.names === undefined ? { answers } : { answers, names };
+        void editEntry(node_id, edit, next, said, () => {
+          void editEntry(node_id, before, node_id, "Undone");
         });
+      },
+      onRemove: (entry) => {
+        const { node_id } = entry;
+        const next = isToCheck(list, node_id) ? draftAfter(list, node_id) : null;
+        const leads = next ? hrefOfReview(next) : isToCheck(list, node_id) ? "#review" : "#codex";
+        void removeEntry(entry, leads);
       },
     });
   });
 }
 
 /** Saves what the reader made of an entry, and goes on to `next` unless it still needs them. */
-async function answerEntry(
-  { node_id }: EntryReview,
-  answers: CheckedText[],
+async function editEntry(
+  nodeId: string,
+  { names, answers }: EntryEdit,
   next: string | null,
   said: string,
   undo?: () => void,
 ): Promise<void> {
   let review;
   try {
-    review = await api.checkEntry(node_id, answers);
+    if (names !== undefined) await api.editEntry(nodeId, { kind: "named", names });
+    if (answers.length > 0) await api.checkEntry(nodeId, answers);
+    review = await api.getReview(nodeId, []);
   } catch (err) {
     showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  if (state.doc) state.docIsStale = true;
-  if (root.dataset.view === "review") {
-    const to = review.texts.some(isDraft) ? node_id : next;
-    const hash = to ? hrefOfReview(to) : "#review";
-    if (hash !== location.hash) history.pushState(null, "", hash);
-    await route();
-    focusReview();
-  }
+  await leaveEntry(hrefOfReview(review.texts.some(isDraft) ? nodeId : (next ?? "")));
   showNotice(said, undo);
+}
+
+async function removeEntry(entry: RemovedEntry, leads: string): Promise<void> {
+  try {
+    await api.editEntry(entry.node_id, { kind: "removed" });
+  } catch (err) {
+    showNotice(`Could not remove it: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  await leaveEntry(leads);
+  showNotice(`Removed ${entry.label}`, () => void putBackEntry(entry));
+}
+
+async function putBackEntry({ node_id, label }: RemovedEntry): Promise<void> {
+  try {
+    await api.editEntry(node_id, { kind: "restored" });
+  } catch (err) {
+    showNotice(`Could not put it back: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  await leaveEntry(root.dataset.view === "codex" ? hrefOfEntry(node_id) : hrefOfReview(node_id));
+  showNotice(`Put back ${label}`);
+}
+
+/** Goes on from an entry that was changed, if the reader is still where they changed it. */
+async function leaveEntry(leads: string): Promise<void> {
+  if (state.doc) state.docIsStale = true;
+  if (root.dataset.view !== "review" && root.dataset.view !== "codex") return;
+  if (leads !== location.hash) history.pushState(null, "", leads);
+  await route();
+  if (root.dataset.view === "review") focusReview();
 }
 
 function focusReview(): void {
@@ -1438,6 +1479,7 @@ async function route(): Promise<void> {
   const asked = location.hash;
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
+  removedEntries = new Set(library.removed_entries.map(({ node_id }) => node_id));
 
   const { page, named } = pageOf(asked) ?? { page: "", named: null };
   if (page === "about" && named && library.docs.some((doc) => doc.work_id === named)) {

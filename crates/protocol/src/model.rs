@@ -840,6 +840,28 @@ pub enum TextAnswer {
     Unsure,
 }
 
+/// What an entry is called.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryNames {
+    pub label: String,
+    #[serde(default)]
+    pub aliases: Vec<String>,
+}
+
+/// What the reader did to an entry as a whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EntryChange {
+    /// Called it something else, or again what the codex does when no names are given.
+    Named {
+        #[serde(default)]
+        names: Option<EntryNames>,
+    },
+    Removed,
+    /// Took back a removal.
+    Restored,
+}
+
 /// What the reader did to a highlight or question saved earlier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -901,6 +923,14 @@ pub enum UserEvent {
         /// What the codex said, since an approval is of those words only.
         text: EntryText,
         answer: TextAnswer,
+    },
+    /// The reader renamed or removed a codex entry.
+    EditEntry {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        node_id: NodeId,
+        change: EntryChange,
     },
     Crystallize {
         schema: u32,
@@ -985,6 +1015,7 @@ impl UserEvent {
             | Self::SetDetails { ts, .. }
             | Self::Highlight { ts, .. }
             | Self::EntryCheck { ts, .. }
+            | Self::EditEntry { ts, .. }
             | Self::Crystallize { ts, .. }
             | Self::EditNote { ts, .. }
             | Self::NameMatch { ts, .. }
@@ -1000,6 +1031,7 @@ impl UserEvent {
             | Self::SetDetails { host, .. }
             | Self::Highlight { host, .. }
             | Self::EntryCheck { host, .. }
+            | Self::EditEntry { host, .. }
             | Self::Crystallize { host, .. }
             | Self::EditNote { host, .. }
             | Self::NameMatch { host, .. }
@@ -1015,6 +1047,7 @@ impl UserEvent {
             | Self::SetDetails { schema, .. }
             | Self::Highlight { schema, .. }
             | Self::EntryCheck { schema, .. }
+            | Self::EditEntry { schema, .. }
             | Self::Crystallize { schema, .. }
             | Self::EditNote { schema, .. }
             | Self::NameMatch { schema, .. }
@@ -1050,6 +1083,10 @@ pub struct LibraryState {
     pub set_aside: Vec<UserEvent>,
     /// What does not show of the sheets in overlays.
     pub sheet_problems: Vec<crate::sheets::SheetProblem>,
+    /// What the overlays call the entries that the reader has renamed.
+    pub names_in_codex: BTreeMap<NodeId, EntryNames>,
+    /// Entries of the overlays that the reader has removed.
+    pub removed_entries: Vec<crate::entries::RemovedEntry>,
     /// The files all this was read from.
     pub files: crate::store::FileStamps,
     /// Why files changed since then could not be read.
