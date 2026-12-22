@@ -151,7 +151,7 @@ fn arrange(work: &Work, mut doc: CanonicalDoc, language: &str) -> Result<Vec<Tex
     let is_base = doc.manifest.edition_id == work.record.base;
     doc.manifest.places = None;
     if !is_base || !work.record.levels.is_empty() {
-        let places = match line_up(work, &doc, language) {
+        let places = match line_up(work, &mut doc, language) {
             Ok((info, places)) => {
                 doc.manifest.places = Some(info);
                 places

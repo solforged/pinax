@@ -5,7 +5,7 @@ use crate::router::ApiResponse;
 use chrono::Utc;
 use pinax_ingest::{
     EpubIngestOptions, IngestError, IngestResult, LeftOutReason, align, ingest_epub,
-    sanitize_slug, shared_text, write_ingested,
+    place_by_numbers, sanitize_slug, shared_text, write_ingested,
 };
 use pinax_protocol::{
     CanonicalDoc, Contributor, ContributorRole, DetailChanges, DetailField, DetailValue,
@@ -222,7 +222,7 @@ pub fn add_book(
     let apart_because = match &req.work {
         WorkChoice::New { .. } => None,
         WorkChoice::Existing { .. } => match library.works.get(&work_id) {
-            Some(work) => match line_up(work, &book.doc, &req.language) {
+            Some(work) => match line_up(work, &mut book.doc, &req.language) {
                 Ok((info, places)) => {
                     book.doc.manifest.places = Some(info);
                     book.places = places;
@@ -277,9 +277,16 @@ pub fn add_book(
 /// Works out where a new text matches the others, or says why it cannot be told.
 pub fn line_up(
     work: &Work,
-    doc: &CanonicalDoc,
+    doc: &mut CanonicalDoc,
     language: &str,
 ) -> Result<(PlacesInfo, Vec<PlaceRow>), String> {
+    // Every version prints numbers of one level, such as those of aphorisms, and needs no other to
+    // be compared with.
+    if work.record.levels.len() == 1 {
+        let found = place_by_numbers(doc, &BTreeMap::new(), Some(work));
+        let found = found.map_err(|err| err.to_string())?;
+        return Ok((PlacesInfo::Native, found.places));
+    }
     let is_numbered = !work.record.levels.is_empty();
     let via = work
         .versions()
@@ -570,6 +577,64 @@ pub mod tests {
         assert_eq!(add(&mut library, &file, request(gone, none.clone())), Err(404));
         assert_eq!(add(&mut library, b"not a book", request(voyage, none)), Err(400));
         assert!(check_book(&library, b"not a book", None).is_err());
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn a_numbered_work_lines_up_versions_in_any_language() {
+        let temp = std::env::temp_dir().join(format!("pinax-numbered-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        // Some print a number on a line of its own.
+        let book = |word: &str, gap: &str, count: usize| {
+            let sections: String =
+                (1..=count).map(|n| format!("<p>{n}.{gap}{word} {n}</p>")).collect();
+            epub("Aphorisms", "", &[("Preface", "<p>Before.</p>"), ("Sayings", &sections)])
+        };
+        let opts = EpubIngestOptions {
+            work_id: "aphorisms".into(),
+            edition_id: "first".into(),
+            include_boilerplate: false,
+            headings: Vec::new(),
+        };
+        let file = book("Wort", "</p><p>", 10);
+        let mut first = ingest_epub(&file, &opts, &BTreeSet::new()).unwrap();
+        let named = BTreeMap::from([("preface".to_owned(), "Preface".to_owned())]);
+        first.work.levels = vec!["Section".into()];
+        first.doc.manifest.places = Some(PlacesInfo::Native);
+        first.places = place_by_numbers(&mut first.doc, &named, None).unwrap().places;
+        write_ingested(&store, &first).unwrap();
+        let mut library = store.load_placed().unwrap();
+
+        let add = |library: &mut LibraryState, file: &[u8]| {
+            let work = serde_json::json!({ "kind": "existing", "work_id": "aphorisms" });
+            let req = request(work, serde_json::json!({ "language": "fr" }));
+            let added = add_book(library, &store, "test-host", file, req).ok().unwrap();
+            (added.id.edition_id, added.apart_because)
+        };
+        let (edition, apart) = add(&mut library, &book("Mot", " ", 9));
+        assert_eq!(apart, None);
+        let text_at = |library: &LibraryState, edition: &str, address: &str| {
+            let passage =
+                pinax_protocol::resolve_passage(library, "aphorisms", Some(edition), address, 0);
+            passage.unwrap().blocks[0].text.clone()
+        };
+        assert_eq!(text_at(&library, "first", "7"), "Wort 7");
+        assert_eq!(text_at(&library, &edition, "7"), "7. Mot 7");
+        // A list of a few items is not the numbering.
+        let (_, apart) = add(&mut library, &book("Point", " ", 3));
+        let why = "it prints only 3 of the 10 numbers that the work goes by";
+        assert_eq!(apart.as_deref(), Some(why));
+
+        // Another text for the first version keeps the address that its preface was given.
+        let replacement = serde_json::json!({
+            "work_id": "aphorisms", "edition_id": "first", "leave_out": [], "accept_lost": false,
+        });
+        let replacement = serde_json::from_value(replacement).unwrap();
+        let file = book("Neues Wort", " ", 11);
+        assert!(crate::replace::replace_text(&mut library, &store, &file, &replacement).is_ok());
+        assert_eq!(text_at(&library, "first", "11"), "11. Neues Wort 11");
+        assert_eq!(text_at(&library, "first", "Preface"), "Before.");
         let _ = fs::remove_dir_all(&temp);
     }
 
