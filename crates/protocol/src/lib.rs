@@ -29,7 +29,7 @@ pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
-pub use authors::{Author, Person};
+pub use authors::{Author, KnownPerson, Person, list_people};
 pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
     Sourced, check_changes, check_differences, check_section_changes,

@@ -3,13 +3,14 @@
 use crate::details::Corrections;
 use crate::model::{
     Block, CanonicalDoc, DualKeyAnchor, HistoricalDate, LibraryState, NodeId, OutlineEntry,
+    TimeSpan,
 };
-use crate::names::Names;
-use crate::resolve::{WorkSummary, resolve_node_at_marks};
+use crate::names::{Names, is_of_people};
+use crate::resolve::{ResolvedCard, WorkSummary, resolve_node_at_marks};
 use crate::search::fold_text;
 use crate::works::WorkRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A name that works in the library are under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +38,19 @@ pub struct Person {
     pub name: String,
     /// Their codex entry, if the reader has met it.
     pub entry: Option<NodeId>,
+}
+
+/// Someone the library knows of, with what sets them in time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownPerson {
+    #[serde(flatten)]
+    pub person: Person,
+    /// What to call them where there is little room: "Hegel" for "Georg Wilhelm Friedrich Hegel".
+    /// The whole name when two would share one.
+    pub short_name: String,
+    pub lifetime: Option<TimeSpan>,
+    /// Ids of the works they are an author of, oldest first.
+    pub wrote: Vec<String>,
 }
 
 /// Who wrote what in a library.
@@ -106,18 +120,90 @@ impl<'a> Writers<'a> {
     /// Someone by their codex entry, or by the name on a title page when they have none that the
     /// reader has met. None for an entry still ahead that is no author here either.
     pub(crate) fn person(&self, who: Who) -> Option<Person> {
-        let id = match who {
-            Who::Named(name) => return Some(Person { name: name.to_owned(), entry: None }),
-            Who::Entry(id) => id,
-        };
-        let card = resolve_node_at_marks(self.library, id).filter(|card| !card.spoiler_gated);
-        if let Some(card) = card {
+        if let Who::Named(name) = who {
+            return Some(Person { name: name.to_owned(), entry: None });
+        }
+        if let Some(card) = self.card(who) {
             return Some(Person { name: card.label, entry: Some(card.node_id) });
         }
         let mut printed = self.records.iter().flat_map(|record| &record.authors);
         let name = printed.find(|name| self.called(name) == who)?;
         Some(Person { name: name.clone(), entry: None })
     }
+
+    /// The codex entry of someone, if they have one that the reader has met.
+    fn card(&self, who: Who) -> Option<ResolvedCard> {
+        let Who::Entry(id) = who else { return None };
+        resolve_node_at_marks(self.library, id).filter(|card| !card.spoiler_gated)
+    }
+}
+
+/// How old someone is taken to be when they wrote the first work of theirs that has a date, to put
+/// them among others when nothing says when they were born.
+const AGE_AT_FIRST_WORK: i32 = 40;
+
+/// Lists the people of the codex that the reader has met and the authors of the library, by when
+/// they were born. Those that nothing dates come last. The characters of a book are left out.
+pub fn list_people(library: &LibraryState) -> Vec<KnownPerson> {
+    let names = Names::of(library);
+    let writers = Writers::of(library, &names);
+    let nodes = library.overlays.values().flat_map(|overlay| &overlay.nodes);
+    let in_codex = nodes.filter(|node| is_of_people(&node.id, node.kind));
+    let mut wrote: BTreeMap<Who, Vec<&WorkRecord>> =
+        in_codex.map(|node| (Who::Entry(&node.id), Vec::new())).collect();
+    for record in writers.records() {
+        for who in writers.of_work(record).collect::<BTreeSet<_>>() {
+            wrote.entry(who).or_default().push(record);
+        }
+    }
+
+    let mut people: Vec<_> = wrote
+        .into_iter()
+        .filter_map(|(who, works)| {
+            let (person, aliases, lifetime) = match writers.card(who) {
+                Some(card) => {
+                    let person = Person { name: card.label, entry: Some(card.node_id) };
+                    (person, card.aliases, card.time_span)
+                }
+                None => (writers.person(who)?, Vec::new(), None),
+            };
+            let first_work = works.iter().find_map(|record| {
+                HistoricalDate::first_in(record.written.as_deref()?).map(|date| date.year)
+            });
+            let born = lifetime.as_ref().map(|span| span.start.year);
+            let born = born.or(first_work.map(|year| year - AGE_AT_FIRST_WORK));
+            let known = KnownPerson {
+                short_name: shorten(&person.name, &aliases).to_owned(),
+                person,
+                lifetime,
+                wrote: works.into_iter().map(|record| record.work_id.clone()).collect(),
+            };
+            Some((born, known))
+        })
+        .collect();
+    people.sort_by(|(a, x), (b, y)| {
+        (a.is_none(), a, &x.person.name).cmp(&(b.is_none(), b, &y.person.name))
+    });
+    let mut people: Vec<KnownPerson> = people.into_iter().map(|(_, known)| known).collect();
+
+    let mut uses: HashMap<String, usize> = HashMap::new();
+    for known in &people {
+        *uses.entry(known.short_name.clone()).or_default() += 1;
+    }
+    for known in people.iter_mut().filter(|known| uses[&known.short_name] > 1) {
+        known.short_name.clone_from(&known.person.name);
+    }
+    people
+}
+
+/// The shortest of someone's other names that their full one begins or ends with.
+fn shorten<'a>(name: &'a str, aliases: &'a [String]) -> &'a str {
+    let is_part = |alias: &&str| {
+        let is_first = name.strip_prefix(*alias).is_some_and(|rest| rest.starts_with(' '));
+        is_first || name.strip_suffix(*alias).is_some_and(|rest| rest.ends_with(' '))
+    };
+    let parts = aliases.iter().map(String::as_str).filter(|alias| !alias.is_empty());
+    parts.filter(is_part).min_by_key(|alias| alias.len()).unwrap_or(name)
 }
 
 /// Who wrote the words at an anchor, when `holder` is none of them: the authors of the section, or

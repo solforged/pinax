@@ -2,8 +2,8 @@
 
 use pinax_protocol::{
     Around, HorizonFacet, LibraryState, LibraryStore, NameAnswer, NodeId, Provenance, Quotation,
-    Relation, UserEvent, Words, describe_entry, link_confirmed_names, look_around_author,
-    read_words,
+    Relation, UserEvent, Words, describe_entry, link_confirmed_names, list_people,
+    look_around_author, read_words,
 };
 use std::path::Path;
 
@@ -211,4 +211,42 @@ fn the_words_on_someone_come_in_order_and_stop_at_the_mark() {
     assert_eq!(novel(&[]), row("Fyodor Dostoyevsky", "garnett-fixture", 0, 1));
     assert_eq!(novel(&[NOVEL]), row("Fyodor Dostoyevsky", "garnett-fixture", 1, 0));
     assert_eq!(read_words(&library, &id("work:brothers-karamazov/zosima"), &[], &[]), None);
+}
+
+#[test]
+fn everyone_stands_where_they_were_born() {
+    let mut library = load();
+    date_the_novel(&mut library);
+    let live = |library: &mut LibraryState, entry: &str, start: &str, end: Option<&str>| {
+        let nodes = library.overlays.values_mut().flat_map(|overlay| &mut overlay.nodes);
+        let span = serde_json::json!({
+            "start": start, "end": end, "precision": "year", "display": start,
+        });
+        for node in nodes.filter(|node| node.id == id(entry)) {
+            node.time_span = Some(serde_json::from_value(span.clone()).unwrap());
+        }
+    };
+    live(&mut library, HEGEL, "1770", Some("1831"));
+    live(&mut library, BELINSKY, "1811", Some("1848"));
+    live(&mut library, FEUERBACH, "-0804", None);
+    let list = |library: &LibraryState| -> Vec<(String, usize)> {
+        let people = list_people(library).into_iter();
+        people.map(|known| (known.short_name, known.wrote.len())).collect()
+    };
+    let row = |name: &str, works| (name.to_owned(), works);
+
+    // Marx and Dostoevsky go by their first works, and Kołakowski by nothing at all. Neither the
+    // characters of the novel nor what is not a person are here.
+    let after_marx = [row("Belinsky", 0), row("Fyodor Dostoyevsky", 1), row("Leszek Kołakowski", 1)];
+    let mut expected = vec![row("Feuerbach", 0), row("Hegel", 0), row("Marx", 1)];
+    expected.extend(after_marx.clone());
+    assert_eq!(list(&library), expected);
+
+    // Two who share a short name both go by their full ones.
+    let codex = library.overlays.get_mut("kolakowski-v1-codex").unwrap();
+    let hegel = codex.nodes.iter_mut().find(|node| node.id == id(HEGEL)).unwrap();
+    (hegel.label, hegel.aliases) = ("Jenny Marx".into(), vec!["Marx".into()]);
+    let mut expected = vec![row("Feuerbach", 0), row("Jenny Marx", 0), row("Karl Marx", 1)];
+    expected.extend(after_marx);
+    assert_eq!(list(&library), expected);
 }
