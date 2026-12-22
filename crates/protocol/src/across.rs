@@ -1,0 +1,342 @@
+//! Looking across every book at once. No one book is open here, so each shows only what the
+//! reader's mark in it allows, and the rest is counted.
+
+use crate::matches::{NameMatch, works_to_check};
+use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
+use crate::resolve::{
+    ResolvedCard, SearchHitBlock, node_kind_rank, quote_block, resolve_node_at_marks,
+    resolve_reading_position, search_text,
+};
+use crate::works::{Version, Work};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+/// The most codex entries that a search lists.
+const MAX_ENTRIES_FOUND: usize = 12;
+
+/// A codex entry as lists show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntrySummary {
+    pub node_id: NodeId,
+    pub kind: NodeKind,
+    pub label: String,
+    pub aliases: Vec<String>,
+    pub summary: String,
+    /// Works that mention it, or whose codex describes it.
+    pub works: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryList {
+    pub entries: Vec<EntrySummary>,
+    /// Entries the reader has not met yet, counted but never named.
+    pub not_met: usize,
+}
+
+/// Lists the codex of the whole library, leaving out the notes that belong to one edition.
+pub fn list_entries(library: &LibraryState) -> EntryList {
+    let mut works_by_entry: BTreeMap<&NodeId, BTreeSet<&str>> = BTreeMap::new();
+    let mut notes: HashSet<&NodeId> = HashSet::new();
+    for overlay in library.overlays.values() {
+        for node in &overlay.nodes {
+            if node.kind == NodeKind::Passage {
+                notes.insert(&node.id);
+            }
+            let works = overlay.manifest.target_works.iter().map(String::as_str);
+            works_by_entry.entry(&node.id).or_default().extend(works);
+        }
+        for span in &overlay.anchors {
+            works_by_entry
+                .entry(&span.target)
+                .or_default()
+                .insert(&span.anchor.doc_id);
+        }
+    }
+
+    let mut list = EntryList {
+        entries: Vec::new(),
+        not_met: 0,
+    };
+    for (id, works) in works_by_entry {
+        if notes.contains(id) {
+            continue;
+        }
+        let Some(card) = resolve_node_at_marks(library, id) else {
+            continue;
+        };
+        if card.spoiler_gated {
+            list.not_met += 1;
+            continue;
+        }
+        list.entries.push(EntrySummary {
+            node_id: card.node_id,
+            kind: card.kind,
+            label: card.label,
+            aliases: card.aliases,
+            summary: card.summary,
+            works: works
+                .into_iter()
+                .filter(|work| library.works.contains(work))
+                .map(str::to_owned)
+                .collect(),
+        });
+    }
+    list.entries.sort_by_cached_key(|e| e.label.to_lowercase());
+    list
+}
+
+/// Where a codex entry is mentioned.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mention {
+    pub edition_id: String,
+    #[serde(flatten)]
+    pub at: SearchHitBlock,
+    /// What the text calls it.
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MentionsInWork {
+    pub work_id: String,
+    /// The first mention in each paragraph, as far as the reader's mark.
+    pub mentions: Vec<Mention>,
+    /// Paragraphs after that.
+    pub later: usize,
+}
+
+/// Another entry this one is tied to.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Connection {
+    pub label: String,
+    pub node_id: NodeId,
+    pub kind: EdgeKind,
+    /// Whether the tie runs from this entry to the other one.
+    pub is_outward: bool,
+}
+
+/// Everything the library has on a codex entry. One the reader has not met has only its card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryView {
+    pub card: ResolvedCard,
+    pub works: Vec<MentionsInWork>,
+    pub connections: Vec<Connection>,
+    /// Books that use its name, where the reader has not said whether they mean it.
+    pub names_to_check: Vec<NameMatch>,
+}
+
+/// Describes an entry. Looks for its name in the text of every book not tied to it.
+pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryView> {
+    let card = resolve_node_at_marks(library, node_id)?;
+    if card.spoiler_gated {
+        return Some(EntryView {
+            card,
+            works: Vec::new(),
+            connections: Vec::new(),
+            names_to_check: Vec::new(),
+        });
+    }
+    Some(EntryView {
+        card,
+        works: find_mentions(library, node_id),
+        connections: find_connections(library, node_id),
+        names_to_check: works_to_check(library, node_id),
+    })
+}
+
+fn find_mentions(library: &LibraryState, node_id: &NodeId) -> Vec<MentionsInWork> {
+    let mut by_work: BTreeMap<&str, Vec<_>> = BTreeMap::new();
+    let spans = library.overlays.values().flat_map(|ov| &ov.anchors);
+    for span in spans.filter(|span| &span.target == node_id) {
+        by_work
+            .entry(&span.anchor.doc_id)
+            .or_default()
+            .push(&span.anchor);
+    }
+
+    let mut found = Vec::new();
+    for (work_id, mut anchors) in by_work {
+        let Some(work) = library.works.get(work_id) else {
+            continue;
+        };
+        let limit = read_limit(library, work_id);
+        // The first in each paragraph stands for the others.
+        anchors.sort_by_key(|anchor| (&anchor.edition_id, &anchor.block_id, anchor.start));
+        anchors.dedup_by_key(|anchor| (&anchor.edition_id, &anchor.block_id));
+
+        let mut mentions = Vec::new();
+        let mut later = 0;
+        for anchor in anchors {
+            let version = work.version_or_base(&anchor.edition_id);
+            let Some(block) = version.block(&anchor.block_id) else {
+                continue;
+            };
+            let reached = work.base().reached_from(version, block.ord);
+            if reached.is_none_or(|ord| ord > limit) {
+                later += 1;
+                continue;
+            }
+            let len = anchor.end - anchor.start;
+            let mention = Mention {
+                edition_id: version.doc.manifest.edition_id.clone(),
+                at: quote_block(&version.doc, block, anchor.start, len),
+                name: anchor.quote.exact.clone(),
+            };
+            mentions.push((reached, mention));
+        }
+        mentions.sort_by_key(|(reached, _)| *reached);
+        found.push(MentionsInWork {
+            work_id: work_id.to_owned(),
+            mentions: mentions.into_iter().map(|(_, mention)| mention).collect(),
+            later,
+        });
+    }
+    found
+}
+
+/// The entries tied to this one that the reader has met.
+fn find_connections(library: &LibraryState, node_id: &NodeId) -> Vec<Connection> {
+    let edges = library.overlays.values().flat_map(|ov| &ov.edges);
+    let connections: BTreeSet<Connection> = edges
+        .filter_map(|edge| {
+            let (other, is_outward) = match (&edge.from, &edge.to) {
+                (from, to) if from == node_id => (to, true),
+                (from, to) if to == node_id => (from, false),
+                _ => return None,
+            };
+            let card = resolve_node_at_marks(library, other).filter(|c| !c.spoiler_gated)?;
+            Some(Connection {
+                label: card.label,
+                node_id: card.node_id,
+                kind: edge.kind,
+                is_outward,
+            })
+        })
+        .collect();
+    connections.into_iter().collect()
+}
+
+/// What to look for, and where.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FindQuery<'a> {
+    pub text: &'a str,
+    /// The one work to search; every work when not given.
+    pub work_id: Option<&'a str>,
+    /// Works and the versions to quote them in, best first. The base and then the others follow.
+    pub prefer: &'a [(&'a str, &'a str)],
+    /// Works to search to their end, however far the reader has got.
+    pub whole: &'a [&'a str],
+    /// The most passages to quote from each work.
+    pub limit: usize,
+}
+
+/// Passages found in one work, quoted from one of its versions.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FoundInWork {
+    pub work_id: String,
+    pub edition_id: String,
+    pub blocks: Vec<SearchHitBlock>,
+    /// Passages the reader may see, whether or not they are all in `blocks`.
+    pub seen: usize,
+    /// Passages after that, counted but never quoted.
+    pub later: usize,
+    /// Other versions that have the text too.
+    pub also_in: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FindResults {
+    pub query: String,
+    pub entries: Vec<EntrySummary>,
+    pub works: Vec<FoundInWork>,
+}
+
+/// Searches the codex and the text of every version of every work.
+pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults {
+    let text = query.text.trim();
+    let needle = text.to_lowercase();
+    let mut results = FindResults {
+        query: text.to_owned(),
+        entries: Vec::new(),
+        works: Vec::new(),
+    };
+    if needle.is_empty() {
+        return results;
+    }
+
+    results.entries = find_entries(library, &needle, query.work_id);
+    results.works = library
+        .works
+        .details()
+        .map(|(record, _)| record.work_id.as_str())
+        .filter(|id| query.work_id.is_none_or(|only| only == *id))
+        .filter_map(|id| {
+            let work = library.works.get(id)?;
+            let limit = (!query.whole.contains(&id)).then(|| read_limit(library, id));
+            find_in_work(work, &needle, limit, query)
+        })
+        .collect();
+    results
+}
+
+/// Finds entries by name. Many summaries mention a place like Saint Petersburg without being about
+/// it, so they are not searched.
+fn find_entries(library: &LibraryState, needle: &str, work_id: Option<&str>) -> Vec<EntrySummary> {
+    let has = |text: &String| text.to_lowercase().contains(needle);
+    let mut found = list_entries(library).entries;
+    found.retain(|entry| {
+        work_id.is_none_or(|id| entry.works.iter().any(|work| work == id))
+            && (has(&entry.label) || entry.aliases.iter().any(has))
+    });
+    found.sort_by_key(|entry| (!has(&entry.label), node_kind_rank(entry.kind)));
+    found.truncate(MAX_ENTRIES_FOUND);
+    found
+}
+
+/// Quotes the first version, in order of preference, with a match the reader may see. `limit` is a
+/// block of the base version, or none to search to the end.
+fn find_in_work(
+    work: &Work,
+    needle: &str,
+    limit: Option<u32>,
+    query: FindQuery,
+) -> Option<FoundInWork> {
+    let work_id = work.record.work_id.as_str();
+    let edition = |version: &Version| version.doc.manifest.edition_id.clone();
+    let mut versions: Vec<&Version> = work.versions().collect();
+    versions.sort_by_key(|version| {
+        let id = (work_id, version.doc.manifest.edition_id.as_str());
+        let wanted = query.prefer.iter().position(|preferred| *preferred == id);
+        wanted.unwrap_or(usize::MAX)
+    });
+
+    let mut found: Vec<_> = versions
+        .into_iter()
+        .map(|version| {
+            let last_visible = match limit {
+                Some(ord) => version.reached_from(work.base(), ord),
+                None => Some(u32::MAX),
+            };
+            let matches = search_text(&version.doc, needle, last_visible, query.limit);
+            (version, matches)
+        })
+        .filter(|(_, matches)| matches.seen + matches.later > 0)
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let shown = found.iter().position(|(_, matches)| matches.seen > 0);
+    let (version, matches) = found.remove(shown.unwrap_or(0));
+    Some(FoundInWork {
+        work_id: work_id.to_owned(),
+        edition_id: edition(version),
+        blocks: matches.blocks,
+        seen: matches.seen,
+        later: matches.later,
+        also_in: found.iter().map(|(version, _)| edition(version)).collect(),
+    })
+}
+
+/// The last block of the base version that may show with no book open.
+fn read_limit(library: &LibraryState, work_id: &str) -> u32 {
+    resolve_reading_position(library, work_id, None, None).map_or(0, |position| position.limit)
+}

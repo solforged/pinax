@@ -331,6 +331,13 @@ Each of these takes an optional `edition_id`, the version being read; without on
 
 Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
 
+These look across the whole library, where no one book is open. Each book then shows only what its own `limit` allows (§7.1), and the rest is counted. A version that does not line up with the others has no known limit, so all of it counts as later.
+
+- `find_in_library(text, …)` → `FindResults`: codex entries by name or alias, and for each work the passages in one of its versions, with the other versions that match. A reader can ask for a work to be searched to its end.
+- `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. A `passage` node belongs to its edition's notes and is left out.
+- `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2).
+- `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
+
 ### 8.1 What each request may read
 
 A library is meant to grow to thousands of works, so the files are laid out to let each request read little:

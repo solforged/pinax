@@ -1,3 +1,4 @@
+pub mod across;
 pub mod details;
 pub mod interop;
 pub mod links;
@@ -12,6 +13,10 @@ pub mod validate;
 pub mod wikidata;
 pub mod works;
 
+pub use across::{
+    Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundInWork, Mention,
+    MentionsInWork, describe_entry, find_in_library, list_entries,
+};
 pub use details::{
     Corrections, DetailChanges, DetailError, DetailField, DetailValue, check_changes,
 };
@@ -36,8 +41,8 @@ pub use resolve::{
     RailNote, RailPassage, RailView, ReadMark, ReadingPosition, ResolvedCard, RowView,
     SearchHitBlock, SearchResults, SharedEntries, TextView, VersionLink, VersionSummary, WorkLinks,
     WorkSummary, fold_events, open_work, resolve_codex, resolve_hover, resolve_library_overview,
-    resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
-    search_work,
+    resolve_node, resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
+    resolve_work_links, search_work,
 };
 pub use shelf::Works;
 pub use store::{LibraryStore, StoreError};
