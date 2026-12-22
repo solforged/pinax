@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 pub struct AboutWork {
     pub work_id: String,
     pub details: Vec<Detail>,
-    /// What the reader keeps about the work: its shelves, and why it is here.
+    /// What the reader keeps about the work: its shelves, why it is here, and its Wikidata item.
     pub yours: Vec<Detail>,
     /// The base first.
     pub versions: Vec<AboutVersion>,
@@ -51,7 +51,7 @@ pub fn describe_work(library: &LibraryState, work_id: &str) -> Option<AboutWork>
     Some(AboutWork {
         work_id: work_id.to_owned(),
         details: corrections.describe_work(record),
-        yours: corrections.describe_readers_own(work_id),
+        yours: corrections.describe_readers_own(record),
         versions,
     })
 }

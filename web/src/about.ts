@@ -1,3 +1,4 @@
+import { hrefOfItem } from "./links";
 import { escapeHtml } from "./markdown";
 import { matchShelf, shelvesOf, sortShelves } from "./shelves";
 import type {
@@ -29,6 +30,10 @@ export interface DetailEdit {
   changes: DetailChanges;
   /** Where the values are from, such as `wd:Q8275`, when the reader did not type them. */
   from?: string;
+}
+
+export interface WorkEdit extends DetailEdit {
+  workId: string;
 }
 
 interface Row {
@@ -156,9 +161,8 @@ export function undoOf(
 }
 
 function renderSource(from: string | null): string {
-  const item = from === null ? null : /^wd:(Q\d+)$/.exec(from)?.[1];
-  if (item) {
-    return `<a href="https://www.wikidata.org/wiki/${item}" target="_blank" rel="noreferrer">Wikidata</a>`;
+  if (from?.startsWith("wd:")) {
+    return `<a href="${hrefOfItem(from)}" target="_blank" rel="noreferrer">Wikidata</a>`;
   }
   if (from === "reader") return `<b>You</b>`;
   return from === null ? "File" : escapeHtml(from[0]!.toUpperCase() + from.slice(1));
@@ -180,6 +184,20 @@ function renderRow(row: Row): string {
       <dd class="fact-value${shown ? "" : " is-absent"}">${escapeHtml(shown || "Not given")}</dd>
       <dd class="fact-from">${source}</dd>
       <dd><button type="button" class="link-btn" data-change aria-label="${shown ? "Change" : "Add"}: ${label}">${shown ? "Change" : "Add"}</button></dd>
+    </div>`;
+}
+
+/** The item the work is, which is found by looking it up and not typed. */
+function renderItem({ wikidata }: WorkSummary): string {
+  const item = wikidata
+    ? `<a href="${hrefOfItem(wikidata)}" target="_blank" rel="noreferrer">${escapeHtml(wikidata.slice("wd:".length))}</a>`
+    : "Not linked";
+  return `
+    <div class="fact">
+      <dt>Wikidata</dt>
+      <dd class="fact-value${wikidata ? "" : " is-absent"}">${item}</dd>
+      <dd class="fact-from"></dd>
+      <dd><button type="button" class="link-btn" data-look-up aria-label="Look up on Wikidata">Look up</button></dd>
     </div>`;
 }
 
@@ -324,8 +342,7 @@ export function renderAbout(
     <p>${escapeHtml([work.authors.join(", "), work.written].filter(Boolean).join(", "))}</p>
     <section>
       <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
-      <dl>${ofWork(false)}</dl>
-      <button type="button" class="link-btn" data-look-up>Look up on Wikidata</button>
+      <dl>${ofWork(false)}${renderItem(work)}</dl>
     </section>
     ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
     <section>

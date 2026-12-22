@@ -4,11 +4,14 @@ use pinax_protocol::WikidataItem;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use std::collections::{BTreeMap, BTreeSet};
+use std::thread;
 use std::time::Duration;
 
 const API: &str = "https://www.wikidata.org/w/api.php";
 /// The most IDs the API accepts in one request.
 const BATCH: usize = 50;
+/// How many seconds to wait for one answer in all, when Wikidata has been asked too much.
+const PATIENCE: u64 = 120;
 /// English first, then the label Wikidata uses for names spelled alike in many languages.
 const LANGUAGES: [&str; 2] = ["en", "mul"];
 
@@ -191,22 +194,33 @@ impl Client {
         Self(agent.into())
     }
 
+    /// Asks until there is an answer: Wikidata turns away a program that asks too often, and says
+    /// for how long.
     fn get<T: DeserializeOwned>(&self, params: &[(&str, &str)]) -> Result<T, String> {
-        let response = self
-            .0
-            .get(API)
-            .query("format", "json")
-            .query_pairs(params.iter().copied())
-            .call()
-            .map_err(|err| format!("Wikidata can’t be reached: {err}"))?;
-        let status = response.status();
-        if status == 429 {
+        let mut waited = 0;
+        let response = loop {
+            let response = self
+                .0
+                .get(API)
+                .query("format", "json")
+                .query_pairs(params.iter().copied())
+                .call()
+                .map_err(|err| format!("Wikidata can’t be reached: {err}"))?;
+            if response.status() != 429 {
+                break response;
+            }
             let wait = response.headers().get("Retry-After");
-            let wait = wait.and_then(|wait| wait.to_str().ok()).unwrap_or("60");
-            return Err(format!(
-                "Wikidata answers only so many questions a minute; try again in {wait} seconds"
-            ));
-        }
+            let wait = wait.and_then(|wait| wait.to_str().ok()?.parse().ok()).unwrap_or(60);
+            let wait = u64::max(wait, 1);
+            if waited + wait > PATIENCE {
+                return Err(format!(
+                    "Wikidata answers only so many questions a minute; try again in {wait} seconds"
+                ));
+            }
+            thread::sleep(Duration::from_secs(wait));
+            waited += wait;
+        };
+        let status = response.status();
         if !status.is_success() {
             return Err(format!("Wikidata answered with status {status}"));
         }
@@ -230,7 +244,7 @@ impl Client {
         hits.iter().map(|hit| parse_qid(&hit.title)).collect()
     }
 
-    /// Fetches parts of items, in the order of `ids`, with texts in some languages or in all.
+    /// Fetches parts of items with texts in some languages or in all.
     /// Leaves out the items Wikidata does not have.
     pub fn entities(
         &self,
@@ -240,20 +254,27 @@ impl Client {
     ) -> Result<Vec<Entity>, String> {
         let mut entities = Vec::new();
         for batch in ids.chunks(BATCH) {
-            let ids = join_ids(batch.iter().copied());
-            let mut params = vec![("action", "wbgetentities"), ("props", parts), ("ids", &ids)];
-            params.extend(languages.map(|languages| ("languages", languages)));
-            let mut reply: Reply = self.get(&params)?;
-            match reply.error {
-                // It names the ID when it has never been given to anything.
-                Some(error) if error.id.is_some() => continue,
-                Some(error) => return Err(error.info),
-                None => {}
+            let mut batch = batch.to_vec();
+            while !batch.is_empty() {
+                let ids = join_ids(batch.iter().copied());
+                let mut params =
+                    vec![("action", "wbgetentities"), ("props", parts), ("ids", &ids)];
+                params.extend(languages.map(|languages| ("languages", languages)));
+                let mut reply: Reply = self.get(&params)?;
+                if let Some(error) = reply.error {
+                    // It names an ID that was never given to anything, and answers for no other.
+                    let unknown = error.id.as_deref().and_then(|id| parse_qid(id).ok());
+                    let Some(at) = batch.iter().position(|id| Some(*id) == unknown) else {
+                        return Err(error.info);
+                    };
+                    batch.remove(at);
+                    continue;
+                }
+                entities.extend(batch.drain(..).filter_map(|id| {
+                    let entity = reply.entities.remove(&format!("Q{id}"))?;
+                    entity.missing.is_none().then_some(Entity { asked: id, ..entity })
+                }));
             }
-            entities.extend(batch.iter().filter_map(|&id| {
-                let entity = reply.entities.remove(&format!("Q{id}"))?;
-                entity.missing.is_none().then_some(Entity { asked: id, ..entity })
-            }));
         }
         Ok(entities)
     }

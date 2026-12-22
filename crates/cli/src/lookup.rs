@@ -1,6 +1,6 @@
-//! Looks a work up on Wikidata, for the reader to choose what to take from there. Wikidata answers
-//! only ten requests a minute from a program that does not say whose it is, so a lookup makes do
-//! with two or three.
+//! Looks works up on Wikidata, for the reader to choose what to take from there. Wikidata answers
+//! only ten requests a minute from a program that does not say whose it is, so works looked up
+//! together share all requests but the searches.
 
 use crate::wikidata::{Claim, Client, Entity, Value, parse_qid};
 use pinax_protocol::{
@@ -40,7 +40,7 @@ const LANGUAGES: [(u64, &str); 57] = [
 ];
 
 #[derive(Deserialize)]
-pub struct LookUpReq {
+pub struct WorkToFind {
     pub work_id: String,
     /// Words, or the number of an item, to look for in place of the work's own title.
     pub search: Option<String>,
@@ -91,28 +91,38 @@ pub struct Choice {
 
 impl Question {
     /// None when the library has no such work.
-    pub fn new(library: &LibraryState, req: &LookUpReq) -> Option<Self> {
+    pub fn new(library: &LibraryState, asked: &WorkToFind) -> Option<Self> {
         let mut works = library.works.details();
-        let (record, _) = works.find(|(record, _)| record.work_id == req.work_id)?;
-        let record = Corrections::new(&library.events).work(record);
-        let known = || {
-            record.details_from.values().find_map(|from| match from.parse() {
-                Ok(NodeId::Wikidata(id)) => Some(id),
-                _ => None,
-            })
-        };
-        let typed = req.search.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        let (record, _) = works.find(|(record, _)| record.work_id == asked.work_id)?;
+        let corrections = Corrections::new(&library.events);
+        let record = corrections.work(record);
+        let typed = asked.search.as_deref().map(str::trim).filter(|text| !text.is_empty());
         let wanted = match typed {
             Some(text) => match item_in(text) {
                 Some(id) => Wanted::Item(id),
                 None => Wanted::Words(vec![plain_words(text)]),
             },
-            None => match known() {
-                Some(id) => Wanted::Item(id),
-                None => Wanted::Words(searches(&record)),
+            None => match corrections.wikidata(&record) {
+                Some(NodeId::Wikidata(id)) => Wanted::Item(id),
+                _ => Wanted::Words(searches(&record)),
             },
         };
         Some(Self { record, wanted })
+    }
+
+    /// The items that may be the work, the best match first.
+    fn find(&self, wikidata: &Client) -> Result<Vec<u64>, String> {
+        let searches = match &self.wanted {
+            Wanted::Item(id) => return Ok(vec![*id]),
+            Wanted::Words(searches) => searches,
+        };
+        for words in searches {
+            let found = wikidata.search(&format!("{words} {ONLY_WORKS}"), MAX_CANDIDATES)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
+        Ok(Vec::new())
     }
 }
 
@@ -140,24 +150,16 @@ fn searches(record: &WorkRecord) -> Vec<String> {
     searches
 }
 
-/// Finds the items that may be the work, the likeliest first.
-pub fn look_up(question: &Question) -> Result<Vec<Candidate>, String> {
+/// Finds the items that each work may be, the likeliest first.
+pub fn look_up(questions: &[Question]) -> Result<Vec<Vec<Candidate>>, String> {
     let wikidata = Client::new();
-    let ids = match &question.wanted {
-        Wanted::Item(id) => vec![*id],
-        Wanted::Words(searches) => {
-            let mut found = Vec::new();
-            for words in searches {
-                found = wikidata.search(&format!("{words} {ONLY_WORKS}"), MAX_CANDIDATES)?;
-                if !found.is_empty() {
-                    break;
-                }
-            }
-            found
-        }
-    };
+    let found = questions
+        .iter()
+        .map(|question| question.find(&wikidata))
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: BTreeSet<u64> = found.iter().flatten().copied().collect();
     // The label in the work's own language is its original title, so all of them are wanted.
-    let works = wikidata.entities(&ids, "labels|descriptions|claims", None)?;
+    let works = wikidata.entities(&Vec::from_iter(ids), "labels|descriptions|claims", None)?;
     let authors: BTreeSet<u64> = works.iter().flat_map(|work| items(work, AUTHOR)).collect();
     let names = wikidata
         .entities(&Vec::from_iter(authors), "labels|aliases", ENGLISH)?
@@ -165,10 +167,15 @@ pub fn look_up(question: &Question) -> Result<Vec<Candidate>, String> {
         .map(|person| (person.asked, person.names()))
         .collect();
 
-    let mut candidates: Vec<Candidate> =
-        works.iter().map(|work| compare(question, work, &names)).collect();
-    candidates.sort_by_key(|candidate| Reverse(candidate.fits));
-    Ok(candidates)
+    let works: BTreeMap<u64, &Entity> = works.iter().map(|work| (work.asked, work)).collect();
+    let candidates_for = |(question, ids): (&Question, &Vec<u64>)| {
+        let found = ids.iter().filter_map(|id| works.get(id));
+        let mut candidates: Vec<Candidate> =
+            found.map(|work| compare(question, work, &names)).collect();
+        candidates.sort_by_key(|candidate| Reverse(candidate.fits));
+        candidates
+    };
+    Ok(questions.iter().zip(&found).map(candidates_for).collect())
 }
 
 fn language_of(work: &Entity) -> Option<&str> {

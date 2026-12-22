@@ -1,4 +1,4 @@
-import { hrefOfWork } from "./links";
+import { hrefOfItem, hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
@@ -105,7 +105,7 @@ type Layout = "progress" | "details";
 
 const columns: Record<Layout, string[]> = {
   progress: ["Author", "Work", "Original", "Translations", "Read to"],
-  details: ["Work", "Author", "Written", "Translator", "Published", "Shelf"],
+  details: ["Work", "Author", "Written", "Translator", "Published", "Shelf", "Wikidata"],
 };
 
 /** What comes before a shelf's name where it stands beside kinds of progress. */
@@ -278,6 +278,9 @@ function renderDetailRow(work: WorkSummary): string {
   // Several translations have a date each, and an original beside one is not what it is of.
   const dated = translations.length > 0 ? translations : work.versions;
   const published = dated.length === 1 ? cell("Published", dated[0]!.published) : "";
+  const link = work.wikidata
+    ? `<a class="det-linked" href="${hrefOfItem(work.wikidata)}" target="_blank" rel="noreferrer" aria-label="Linked: ${title} on Wikidata">Linked</a>`
+    : `<button type="button" class="gap" data-look-up aria-label="Link: ${title}, to Wikidata">Link</button>`;
   const cells = [
     ["tick", `<label class="row-tick"><input type="checkbox" aria-label="Select ${title}" /></label>`],
     ["title", `<a class="cat-title" href="${about}">${title}</a>`],
@@ -286,6 +289,7 @@ function renderDetailRow(work: WorkSummary): string {
     ["translator", translator],
     ["published", published],
     ["shelf", escapeHtml(work.shelves.join(", "))],
+    ["wikidata", link],
   ];
   // Nothing goes between the cells, since the narrow layout runs some together with commas.
   const row = cells.map(([name, html]) => `<td role="cell" class="det-${name}">${html}</td>`);
@@ -568,6 +572,8 @@ export interface CatalogueCallbacks {
   onAddBook: () => void;
   /** Saves the change and draws the page again. */
   onShelve: (shelving: Shelving) => Promise<void>;
+  /** Looks works up on Wikidata; `ticks` is for those that were ticked. */
+  onLookUp: (workIds: string[], ticks?: Pick<Shelving, "onDone" | "onUndone">) => void;
   /** Searches the book's whole text, so it waits until the reader asks. */
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
@@ -676,13 +682,27 @@ export function renderCatalogue(
     foot.querySelector("b")!.textContent = `${total} selected${total > shown ? others : ""}`;
   };
 
+  /** Lets go of the ticked works once something was done with them, until that is undone. */
+  const letGo = (): Pick<Shelving, "onDone" | "onUndone"> => {
+    const { ticked } = view;
+    return {
+      onDone: () => {
+        view.ticked = new Set();
+      },
+      onUndone: () => {
+        view.ticked = ticked;
+      },
+    };
+  };
+
   const drawActions = (isAdding: boolean): void => {
     const actions = find(".foot-actions");
     const focusOn = (selector: string): void => actions.querySelector<HTMLElement>(selector)?.focus();
     if (!isAdding) {
       actions.innerHTML = `
         <button type="button" class="ctrl-btn" data-clear>Clear</button>
-        <button type="button" class="ctrl-btn is-main" data-add-to-shelf>Add to shelf</button>`;
+        <button type="button" class="ctrl-btn" data-add-to-shelf>Add to shelf</button>
+        <button type="button" class="ctrl-btn is-main" data-look-up>Look up on Wikidata</button>`;
       actions.querySelector("[data-clear]")!.addEventListener("click", () => {
         view.ticked.clear();
         markTicked();
@@ -691,12 +711,17 @@ export function renderCatalogue(
         drawActions(true);
         focusOn("form > *");
       });
+      actions.querySelector("[data-look-up]")!.addEventListener("click", () => {
+        const ticked = works
+          .filter(isTicked)
+          .sort((a, b) => compareWorks(view.sorting, a, b));
+        cb.onLookUp(ticked.map((work) => work.work_id), letGo());
+      });
       return;
     }
     actions.innerHTML = renderAddToShelf(shelves);
     const form = actions.querySelector("form")!;
     const add = async (shelf: string): Promise<void> => {
-      const { ticked } = view;
       const changes = addToShelf(works.filter(isTicked), shelf);
       const [first] = changes;
       const title = works.find((work) => work.work_id === first?.workId)?.title;
@@ -704,12 +729,7 @@ export function renderCatalogue(
       await cb.onShelve({
         changes,
         said: first ? `Added ${what} to ${shelf}` : `Already on ${shelf}`,
-        onDone: () => {
-          view.ticked = new Set();
-        },
-        onUndone: () => {
-          view.ticked = ticked;
-        },
+        ...letGo(),
       });
       focusLost(".tick-all");
     };
@@ -858,6 +878,8 @@ export function renderCatalogue(
     markTicked();
   });
   body.addEventListener("click", (ev) => {
+    const gap = (ev.target as HTMLElement).closest("[data-look-up]");
+    if (gap) cb.onLookUp([gap.closest<HTMLElement>("[data-work]")!.dataset.work!]);
     const button = (ev.target as HTMLElement).closest(".row-select");
     if (!button) return;
     view.selected = button.closest<HTMLElement>("[data-work]")!.dataset.work!;

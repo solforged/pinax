@@ -856,7 +856,7 @@ body {
 }
 
 .is-details .catalogue th {
-  width: 15%;
+  width: 14%;
 }
 
 .is-details .catalogue th:first-child {
@@ -864,11 +864,11 @@ body {
 }
 
 .is-details .catalogue th:nth-child(2) {
-  width: 27%;
+  width: 25%;
 }
 
-.is-details .catalogue :is(th:nth-child(4), th:nth-child(6)) {
-  width: 11%;
+.is-details .catalogue :is(th:nth-child(4), th:nth-child(6), th:nth-child(8)) {
+  width: 10%;
 }
 
 .is-details .catalogue td {
@@ -900,8 +900,23 @@ body {
   padding: 0.05rem 0.55rem;
   border: 1px dashed var(--ink-muted);
   border-radius: 5px;
+  background: none;
+  font: inherit;
   color: var(--ink-muted);
   text-decoration: none;
+  cursor: pointer;
+}
+
+.det-linked {
+  position: relative;
+  z-index: 1;
+  color: inherit;
+  text-decoration: none;
+}
+
+.det-linked:hover {
+  color: var(--rubric);
+  text-decoration: underline;
 }
 
 .gap:hover {
@@ -1176,6 +1191,15 @@ body {
   text-decoration: none;
 }
 
+.fact-value a {
+  color: var(--lapis);
+  text-decoration: none;
+}
+
+:is(.fact-from, .fact-value) a:hover {
+  text-decoration: underline;
+}
+
 .fact.is-open {
   margin: 0 -0.9rem;
   padding: 0.8rem 0.9rem;
@@ -1258,15 +1282,19 @@ body {
 
 .lookup-options label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 0.7rem;
+  gap: 0.7rem;
   align-items: baseline;
   padding: 0.15rem 0;
   cursor: pointer;
 }
 
 .lookup-options input {
+  flex: none;
   accent-color: var(--lapis);
+}
+
+.lookup-options small {
+  margin-left: 0.4rem;
 }
 
 .lookup-options label:has(:checked) .fact-value {
@@ -1274,13 +1302,40 @@ body {
 }
 
 .lookup-search {
+  margin-top: 1rem;
+  color: var(--ink-muted);
+}
+
+.lookup-search summary {
+  cursor: pointer;
+}
+
+.lookup-search form {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 0.7rem;
   align-items: center;
-  margin-top: 1.2rem;
-  padding-top: 1rem;
+  margin-top: 0.6rem;
+}
+
+.lookup-work + .lookup-work {
+  margin-top: 1.4rem;
+  padding-top: 1.2rem;
   border-top: 1px solid var(--rule);
+}
+
+.lookup-work h3 {
+  margin: 0 0 0.6rem;
+  font-family: var(--serif);
+  font-size: 1.2rem;
+}
+
+.lookup-work h3 small {
+  margin-left: 0.4rem;
+  font-family: var(--ui);
+  font-size: 0.84rem;
+  font-weight: 400;
+  color: var(--ink-muted);
 }
 
 .lookup-search input {
@@ -3902,6 +3957,16 @@ b.rail-card-title {
   }
   .lookup-item > a {
     margin-left: 6rem;
+  }
+  .lookup-work h3 small {
+    display: block;
+    margin: 0.1rem 0 0;
+  }
+  .lookup-search summary {
+    padding: 0.8rem 0;
+  }
+  .lookup :is(select, .lookup-search .tt-input, .lookup-search .ctrl-btn) {
+    min-height: 44px;
   }
   .about .ctrl-btn {
     min-height: 44px;

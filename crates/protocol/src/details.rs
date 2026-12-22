@@ -28,6 +28,8 @@ pub enum DetailField {
     Shelves,
     /// Why the reader has the work.
     WhyHere,
+    /// The Wikidata item the work is, such as `wd:Q8275`.
+    Wikidata,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,8 +95,20 @@ fn is_readers_own(field: DetailField, value: &DetailValue) -> bool {
             names.iter().all(|name| !name.trim().is_empty())
         }
         (DetailField::WhyHere, DetailValue::Text(_)) => true,
+        (DetailField::Wikidata, DetailValue::Text(text)) => {
+            text.is_empty() || wikidata_item(text).is_some()
+        }
         _ => false,
     }
+}
+
+fn wikidata_item(text: &str) -> Option<NodeId> {
+    text.parse().ok().filter(|id| matches!(id, NodeId::Wikidata(_)))
+}
+
+/// The item that a detail of the work was taken from.
+fn item_drawn_on(record: &WorkRecord) -> Option<NodeId> {
+    record.details_from.values().find_map(|from| wikidata_item(from))
 }
 
 fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &DetailValue) -> bool {
@@ -191,6 +205,7 @@ pub fn check_changes(
                     | DetailField::Written
                     | DetailField::Shelves
                     | DetailField::WhyHere
+                    | DetailField::Wikidata
             ),
             None => !matches!(
                 field,
@@ -284,22 +299,39 @@ impl<'a> Corrections<'a> {
         }
     }
 
+    /// The Wikidata item a work is: the one the reader linked it to, or else one that a detail in
+    /// `record`, the work as corrected, was taken from.
+    pub fn wikidata(&self, record: &WorkRecord) -> Option<NodeId> {
+        match self.readers_own(&record.work_id, DetailField::Wikidata) {
+            Some(DetailValue::Text(text)) => wikidata_item(text),
+            _ => item_drawn_on(record),
+        }
+    }
+
     fn readers_own(&self, work_id: &str, field: DetailField) -> Option<&'a DetailValue> {
         Some(self.0.get(&(work_id, None))?.get(&field)?.value)
     }
 
-    /// What the reader keeps about a work. No file has it, so nothing was imported.
-    pub fn describe_readers_own(&self, work_id: &str) -> Vec<Detail> {
+    /// What the reader keeps about a work. No file has a field for it, though the item may show in
+    /// where its details came from.
+    pub fn describe_readers_own(&self, record: &WorkRecord) -> Vec<Detail> {
+        let work_id = &record.work_id;
+        let text = |text: Option<String>| text.map(DetailValue::Text);
         let shelves = Some(self.shelves(work_id)).filter(|names| !names.is_empty());
+        let item = |record| text(self.wikidata(record).map(|id| id.to_string()));
+        let is_linked = self.corrects(work_id, None, DetailField::Wikidata);
+        let drawn_on = text(item_drawn_on(record).map(|id| id.to_string()));
+        let shelves = shelves.map(DetailValue::Names);
+        let why_here = text(self.why_here(work_id));
         [
-            (DetailField::Shelves, shelves.map(DetailValue::Names)),
-            (DetailField::WhyHere, self.why_here(work_id).map(DetailValue::Text)),
+            (DetailField::Shelves, shelves.is_some(), shelves, None),
+            (DetailField::WhyHere, why_here.is_some(), why_here, None),
+            (DetailField::Wikidata, is_linked, item(&self.work(record)), drawn_on),
         ]
-        .map(|(field, value)| {
-            describe(field, value.is_some(), |is_shown| {
-                let value = value.clone().filter(|_| is_shown);
-                let from = value.is_some().then(|| READER.to_owned());
-                (value, from)
+        .map(|(field, is_set, value, imported)| {
+            describe(field, is_set, |is_shown| {
+                let from = (is_shown && is_set).then(|| READER.to_owned());
+                (if is_shown { value.clone() } else { imported.clone() }, from)
             })
         })
         .into()
@@ -389,6 +421,7 @@ fn name(field: DetailField) -> String {
         DetailField::Credits => "credits",
         DetailField::Shelves => "shelves",
         DetailField::WhyHere => "why_here",
+        DetailField::Wikidata => "wikidata",
     }
     .to_owned()
 }

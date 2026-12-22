@@ -233,12 +233,13 @@ export const api = {
     return fetchJson(`/api/v1/works/${encodeURIComponent(workId)}`);
   },
 
-  /** Finds the Wikidata items a work may be, the likeliest first. Blank `search` goes by its title. */
-  lookUp(work_id: string, search: string): Promise<WikidataItem[]> {
+  /** Finds the Wikidata items each work may be, the likeliest first. Blank `search` goes by its
+   * link or title. */
+  lookUp(works: { work_id: string; search: string }[]): Promise<WikidataItem[][]> {
     return fetchJson("/api/v1/wikidata", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ work_id, search }),
+      body: JSON.stringify(works),
     });
   },
 

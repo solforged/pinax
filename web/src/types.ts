@@ -85,6 +85,8 @@ export interface WorkSummary {
   /** Shelves the reader has put it on, and why they have it. */
   shelves: string[];
   why_here: string | null;
+  /** The Wikidata item it is, as `wd:Q8275`. */
+  wikidata: string | null;
   /** Every version, the base first. */
   versions: VersionSummary[];
   block_count: number;
@@ -449,7 +451,8 @@ export type DetailField =
   | "license"
   | "credits"
   | "shelves"
-  | "why_here";
+  | "why_here"
+  | "wikidata";
 
 export type DetailValue = string | string[] | Contributor[];
 
@@ -480,7 +483,7 @@ export interface AboutVersion {
 export interface AboutWork {
   work_id: string;
   details: Detail[];
-  /** What the reader keeps about the work: its shelves, and why it is here. */
+  /** What the reader keeps about the work: its shelves, why it is here, and its Wikidata item. */
   yours: Detail[];
   /** The base first. */
   versions: AboutVersion[];

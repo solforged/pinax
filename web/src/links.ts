@@ -17,6 +17,11 @@ export function hrefOfWork(workId: string): string {
   return `#about/${encodeURIComponent(workId)}`;
 }
 
+/** The page of a Wikidata item, given as `Q8275` or `wd:Q8275`. */
+export function hrefOfItem(id: string): string {
+  return `https://www.wikidata.org/wiki/${encodeURIComponent(id.replace(/^wd:/, ""))}`;
+}
+
 /** For an `<a>`, which on its own opens the right chapter, for example in another tab. */
 export function passageLinkAttributes(link: PassageLink): string {
   const { workId, editionId, sectionId, blockId } = link;
