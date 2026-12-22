@@ -58,7 +58,9 @@ pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
     UnplacedAnchor, place_anchors, reanchor_anchor, reanchor_overlay,
 };
-pub use relations::{Around, Relation, Words, WordsInWork, look_around_author, read_words};
+pub use relations::{
+    Around, Relation, Tie, Words, WordsInWork, list_ties, look_around_author, read_words,
+};
 pub use resolve::{
     BesideView, BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView,
     LibraryOverview, OpenError, OpenWork, OverlaySummary, PassageView, PieceView, RailEvent,

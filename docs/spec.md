@@ -512,6 +512,7 @@ These look across the whole library, where no one book is open. Each book then s
   For a person it also gives who is `around` them (§8.2).
 - `look_around_author(name)` → `Around`: the same for an author without an entry.
 - `list_people()` → `KnownPerson[]`: the people of the codex that the reader has met, without the characters of books, and every author, with or without an entry. Each has the works they `wrote`, a `short_name`, which is the whole name when two would share one, and the `time_span` of their entry as their `lifetime`. They are in the order they were born. For someone without a lifetime, that is taken to be 40 years before their first dated work, and those that nothing dates come last.
+- `list_ties()` → `Tie[]`: who writes about whom in the whole library (§8.2), once for each `writer` and `subject`, with the number of `paragraphs` and `quotes`, and the paragraphs `to_check` where only a name that §7.2 still asks about says so. It comes to the same as `Around` for one person after another, and reads each text once.
 - `read_words(node_id, …)` → `Words`: what everyone writes about an entry (§8.2), by date, for each writer and work. It quotes the paragraphs from one version, which a reader can choose, and counts those `later`. A reader can ask for a work to be quoted to its end.
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
 - `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.
@@ -533,7 +534,7 @@ A library is meant to grow to thousands of works, so the files are laid out to l
 
 - **What counts:** a paragraph that uses a name of the entry or has an anchor to it, in a work that an overlay ties to the entry (§7.2), and a paragraph with a quotation of something they wrote. A quotation counts only once it is checked (§7.3). Headings do not count, nor does what people write of themselves. Each work counts by the first of its versions that has any.
 - **Who wrote it:** the `authors` of the section (§3.2), or else of the work. When a work has several authors and names those of some sections but not of this one, it is nobody's. A section by someone who is not an author of the work, such as a letter reprinted in a later book, is left out too: the date of the book is not when they wrote it.
-- **What is asked:** a name that §7.2 still asks about is never listed as a relation. `names_to_check` counts the people it may mean, and `books_to_check` the other books that may mean an entry.
+- **What is asked:** a name that §7.2 still asks about is never listed as a relation. `names_to_check` counts the people it may mean, `books_to_check` the other books that may mean an entry, and `Tie.to_check` the paragraphs. A client that shows these must tell them from what is known.
 
 An entry the reader has not met is left out of all of these.
 

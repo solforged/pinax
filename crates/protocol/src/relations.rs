@@ -8,7 +8,7 @@ use crate::authors::{Person, Who, Writers, is_met};
 use crate::matches::{
     find_mentions, nodes_tied_to, spellings_of, works_tied_to, works_to_check,
 };
-use crate::model::{BlockKind, DualKeyAnchor, LibraryState, NodeId};
+use crate::model::{BlockKind, DualKeyAnchor, LibraryState, NameAnswer, NodeId, SpanAnchor};
 use crate::names::{Names, is_of_people};
 use crate::quotes::{quotations_of, works_quoted_in};
 use crate::resolve::fold_events;
@@ -43,6 +43,18 @@ pub struct Around {
     pub names_to_check: usize,
 }
 
+/// How much one person writes about another, over all the works in the library.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tie {
+    pub writer: Person,
+    pub subject: Person,
+    /// Paragraphs that name the subject or quote them.
+    pub paragraphs: usize,
+    pub quotes: usize,
+    /// Paragraphs that may name the subject too, once the reader has said so.
+    pub to_check: usize,
+}
+
 /// What one writer says of an entry in one work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WordsInWork {
@@ -74,11 +86,47 @@ type Spellings<'a> = BTreeMap<&'a NodeId, BTreeSet<&'a str>>;
 /// Paragraphs by their place in a version, each with where it names someone.
 type Paragraphs = BTreeMap<u32, Vec<Range<usize>>>;
 
+/// What tells that a paragraph is about someone besides a name in it, by the work it is in. Going
+/// through the codex for every work again would take seconds.
+#[derive(Default)]
+struct Pointers<'a> {
+    /// Links to an entry, which may be on other words than a name, as "the Stagirite" is for
+    /// Aristotle.
+    links: BTreeMap<&'a str, Vec<&'a SpanAnchor>>,
+    quotes: BTreeMap<&'a str, Vec<Quote<'a>>>,
+}
+
 /// A checked quotation.
 struct Quote<'a> {
     anchor: &'a DualKeyAnchor,
     /// Who wrote the words it quotes.
     of: Vec<Who<'a>>,
+}
+
+impl<'a> Pointers<'a> {
+    /// Gathers the links to the entries in `names` and the quotations of the works in `quoted`.
+    fn to(
+        library: &'a LibraryState,
+        writers: &'a Writers<'a>,
+        names: &Spellings<'a>,
+        quoted: impl Iterator<Item = &'a WorkRecord>,
+    ) -> Self {
+        let mut links: BTreeMap<&str, Vec<&SpanAnchor>> = BTreeMap::new();
+        for span in library.overlays.values().flat_map(|overlay| &overlay.anchors) {
+            if names.contains_key(&span.target) {
+                links.entry(&span.anchor.doc_id).or_default().push(span);
+            }
+        }
+        let mut quotes: BTreeMap<&str, Vec<Quote>> = BTreeMap::new();
+        for quote in quotes_of(library, writers, quoted) {
+            quotes.entry(&quote.anchor.doc_id).or_default().push(quote);
+        }
+        Self { links, quotes }
+    }
+
+    fn quotes_in(&self, work_id: &str) -> &[Quote<'a>] {
+        self.quotes.get(work_id).map_or(&[], Vec::as_slice)
+    }
 }
 
 /// Finds whom an author without a codex entry writes about, and who quotes them.
@@ -99,42 +147,112 @@ fn find_subjects(library: &LibraryState, writers: &Writers, who: Who) -> (Vec<Re
     if works.is_empty() {
         return (Vec::new(), 0);
     }
-    let mut people = spellings_of(library, |node| is_of_people(&node.id, node.kind));
-    if let Who::Entry(id) = who {
-        people.remove(id);
-    }
-    let tied = nodes_tied_to(library, &works);
-    let answers = fold_events(&library.events).name_answers;
-    let quoted = works_quoted_in(library, &works);
-    let is_quoted = |record: &&WorkRecord| quoted.contains(record.work_id.as_str());
-    let quotes = quotes_of(library, writers, writers.records().iter().filter(is_quoted));
-
+    let everyone = Everyone::in_works(library, writers, &works);
     let mut found = Vec::new();
     let mut to_check: BTreeSet<Who> = BTreeSet::new();
     for record in writers.works_by(who) {
-        let Some(work) = library.works.get(&record.work_id) else {
-            continue;
-        };
-        let tied = tied.get(record.work_id.as_str());
-        let (known, mut asked): (Spellings, Spellings) = people
-            .iter()
-            .map(|(id, names)| (*id, names.clone()))
-            .partition(|(id, _)| tied.is_some_and(|tied| tied.contains(id)));
-        if let Some(answered) = answers.get(&record.work_id) {
-            asked.retain(|id, _| !answered.contains_key(id));
-        }
-        for ((writer, subject), count) in count_in_work(library, writers, record, &known, &quotes) {
+        let (known, asked) = everyone.read(library, writers, record);
+        for ((writer, subject), count) in known {
             if writer == who {
                 add(&mut found, subject, record, count);
             }
         }
-        let named = read_version(library, writers, record, work, work.base(), &asked, &[]);
-        let by_them = named.into_keys().filter(|(writer, _)| *writer == who);
+        let by_them = asked.into_keys().filter(|(writer, _)| *writer == who);
         to_check.extend(by_them.map(|(_, subject)| subject));
     }
     found.sort_by_key(|tally| (Reverse(tally.works.len()), Reverse(tally.count.paragraphs)));
-    let is_known = |who: &Who| matches!(who, Who::Entry(id) if is_met(library, id));
-    (list_relations(writers, found), to_check.iter().filter(|who| is_known(who)).count())
+    (list_relations(writers, found), to_check.iter().filter(|who| can_ask(library, **who)).count())
+}
+
+/// Finds who writes about whom in the whole library. Reads every text once.
+pub fn list_ties(library: &LibraryState) -> Vec<Tie> {
+    let names = Names::of(library);
+    let writers = Writers::of(library, &names);
+    let has_author = |record: &&WorkRecord| writers.of_work(record).next().is_some();
+    let records: Vec<&WorkRecord> = writers.records().iter().filter(has_author).collect();
+    let works = records.iter().map(|record| record.work_id.as_str()).collect();
+    let everyone = Everyone::in_works(library, &writers, &works);
+
+    let mut found: BTreeMap<Pair, (Count, usize)> = BTreeMap::new();
+    for record in records {
+        let (known, asked) = everyone.read(library, &writers, record);
+        for (pair, count) in known {
+            found.entry(pair).or_default().0.add(count);
+        }
+        for (pair, paragraphs) in asked {
+            if can_ask(library, pair.1) {
+                found.entry(pair).or_default().1 += paragraphs.len();
+            }
+        }
+    }
+    let ties = found.into_iter().filter_map(|((writer, subject), (count, to_check))| {
+        Some(Tie {
+            writer: writers.person(writer)?,
+            subject: writers.person(subject)?,
+            paragraphs: count.paragraphs,
+            quotes: count.quotes,
+            to_check,
+        })
+    });
+    ties.collect()
+}
+
+/// Whether the reader may be asked about the name of someone: not while their entry is ahead.
+fn can_ask(library: &LibraryState, who: Who) -> bool {
+    matches!(who, Who::Entry(id) if is_met(library, id))
+}
+
+/// Everyone who may be written about in some works, with what points to them there.
+struct Everyone<'a> {
+    people: Spellings<'a>,
+    /// Entries that an overlay ties to each work.
+    tied: BTreeMap<&'a str, BTreeSet<&'a NodeId>>,
+    answers: BTreeMap<String, BTreeMap<NodeId, NameAnswer>>,
+    pointers: Pointers<'a>,
+}
+
+impl<'a> Everyone<'a> {
+    fn in_works(
+        library: &'a LibraryState,
+        writers: &'a Writers<'a>,
+        works: &BTreeSet<&'a str>,
+    ) -> Self {
+        let people = spellings_of(library, |node| is_of_people(&node.id, node.kind));
+        let quoted = works_quoted_in(library, works);
+        let is_quoted = |record: &&WorkRecord| quoted.contains(record.work_id.as_str());
+        let quoted = writers.records().iter().filter(is_quoted);
+        Self {
+            pointers: Pointers::to(library, writers, &people, quoted),
+            people,
+            tied: nodes_tied_to(library, works),
+            answers: fold_events(&library.events).name_answers,
+        }
+    }
+
+    /// Counts who writes about whom in a work, and finds the paragraphs where only a name says so
+    /// that the reader has not answered for.
+    fn read(
+        &self,
+        library: &'a LibraryState,
+        writers: &'a Writers<'a>,
+        record: &'a WorkRecord,
+    ) -> (BTreeMap<Pair<'a>, Count>, BTreeMap<Pair<'a>, Paragraphs>) {
+        let Some(work) = library.works.get(&record.work_id) else {
+            return Default::default();
+        };
+        let tied = self.tied.get(record.work_id.as_str());
+        let (known, mut asked): (Spellings, Spellings) = self
+            .people
+            .iter()
+            .map(|(id, names)| (*id, names.clone()))
+            .partition(|(id, _)| tied.is_some_and(|tied| tied.contains(id)));
+        if let Some(answered) = self.answers.get(&record.work_id) {
+            asked.retain(|id, _| !answered.contains_key(id));
+        }
+        let counts = count_in_work(writers, record, work, &known, &self.pointers);
+        let nothing = Pointers::default();
+        (counts, read_version(writers, record, work, work.base(), &asked, &nothing))
+    }
 }
 
 /// Finds the people who write about someone.
@@ -142,7 +260,10 @@ fn find_writers(library: &LibraryState, writers: &Writers, subject: Who) -> Vec<
     let sources = Sources::on(library, writers, subject);
     let mut found = Vec::new();
     for record in sources.records(writers) {
-        let counts = count_in_work(library, writers, record, &sources.names, &sources.quotes);
+        let Some(work) = library.works.get(&record.work_id) else {
+            continue;
+        };
+        let counts = count_in_work(writers, record, work, &sources.names, &sources.pointers);
         for ((writer, about), count) in counts {
             if about == subject {
                 add(&mut found, writer, record, count);
@@ -181,7 +302,7 @@ pub fn read_words(
                 version.reached_from(work.base(), limit)
             };
             let found =
-                read_version(library, &writers, record, work, version, &sources.names, &sources.quotes);
+                read_version(&writers, record, work, version, &sources.names, &sources.pointers);
             for ((writer, about), paragraphs) in found {
                 let seen = last.map_or(0, |last| paragraphs.range(..=last).count());
                 let is_better = by_writer.get(&writer).is_none_or(|(.., had)| *had == 0 && seen > 0);
@@ -190,7 +311,7 @@ pub fn read_words(
                 }
             }
         }
-        let quoting = who_quotes(&writers, record, work, &sources.quotes);
+        let quoting = who_quotes(&writers, record, work, &sources.pointers);
         let mut by_writer: Vec<_> = by_writer.into_iter().collect();
         by_writer.sort_by_key(|(_, (_, paragraphs, _))| paragraphs.keys().next().copied());
         for (writer, (version, paragraphs, seen)) in by_writer {
@@ -222,8 +343,7 @@ pub fn read_words(
 struct Sources<'a> {
     works: BTreeSet<&'a str>,
     names: Spellings<'a>,
-    /// Quotations of their works.
-    quotes: Vec<Quote<'a>>,
+    pointers: Pointers<'a>,
     subject: Who<'a>,
 }
 
@@ -235,9 +355,9 @@ impl<'a> Sources<'a> {
             }
             Who::Named(_) => (BTreeSet::new(), BTreeMap::new()),
         };
-        let quotes = quotes_of(library, writers, writers.works_by(subject));
-        works.extend(quotes.iter().map(|quote| quote.anchor.doc_id.as_str()));
-        Self { works, names, quotes, subject }
+        let pointers = Pointers::to(library, writers, &names, writers.works_by(subject));
+        works.extend(pointers.quotes.keys());
+        Self { works, names, pointers, subject }
     }
 
     /// The works to read, oldest first. What only the person wrote is not one of them.
@@ -258,6 +378,13 @@ struct Count {
     quotes: usize,
 }
 
+impl Count {
+    fn add(&mut self, other: Self) {
+        self.paragraphs += other.paragraphs;
+        self.quotes += other.quotes;
+    }
+}
+
 /// What has been found of one person, over several works.
 struct Tally<'a> {
     who: Who<'a>,
@@ -272,8 +399,7 @@ fn add<'a>(found: &mut Vec<Tally<'a>>, who: Who<'a>, record: &'a WorkRecord, cou
     });
     let tally = &mut found[at];
     tally.works.push(&record.work_id);
-    tally.count.paragraphs += count.paragraphs;
-    tally.count.quotes += count.quotes;
+    tally.count.add(count);
 }
 
 /// Names those found, leaving out an entry the reader has not met.
@@ -316,10 +442,10 @@ fn who_quotes<'a>(
     writers: &'a Writers<'a>,
     record: &'a WorkRecord,
     work: &'a Work,
-    quotes: &[Quote<'a>],
+    pointers: &Pointers<'a>,
 ) -> Vec<Pair<'a>> {
     let mut pairs = Vec::new();
-    for quote in quotes.iter().filter(|quote| quote.anchor.doc_id == record.work_id) {
+    for quote in pointers.quotes_in(&record.work_id) {
         let version = work.version_or_base(&quote.anchor.edition_id);
         if let Some(block) = version.block(&quote.anchor.block_id) {
             for writer in writers.of_block(record, &version.doc, block) {
@@ -332,22 +458,19 @@ fn who_quotes<'a>(
 
 /// Counts the paragraphs in the first version that has any, and the quotations in all of them.
 fn count_in_work<'a>(
-    library: &'a LibraryState,
     writers: &'a Writers<'a>,
     record: &'a WorkRecord,
+    work: &'a Work,
     names: &Spellings<'a>,
-    quotes: &[Quote<'a>],
+    pointers: &Pointers<'a>,
 ) -> BTreeMap<Pair<'a>, Count> {
     let mut counts: BTreeMap<Pair, Count> = BTreeMap::new();
-    let Some(work) = library.works.get(&record.work_id) else {
-        return counts;
-    };
     for version in work.versions() {
-        for (pair, found) in read_version(library, writers, record, work, version, names, quotes) {
+        for (pair, found) in read_version(writers, record, work, version, names, pointers) {
             counts.entry(pair).or_insert(Count { paragraphs: found.len(), quotes: 0 });
         }
     }
-    for pair in who_quotes(writers, record, work, quotes) {
+    for pair in who_quotes(writers, record, work, pointers) {
         counts.entry(pair).and_modify(|count| count.quotes += 1);
     }
     counts
@@ -356,13 +479,12 @@ fn count_in_work<'a>(
 /// Goes through one version of a work for the paragraphs that name people or quote them. Headings
 /// are left out, and so is what people write of themselves.
 fn read_version<'a>(
-    library: &'a LibraryState,
     writers: &'a Writers<'a>,
     record: &'a WorkRecord,
     work: &'a Work,
     version: &'a Version,
     names: &Spellings<'a>,
-    quotes: &[Quote<'a>],
+    pointers: &Pointers<'a>,
 ) -> BTreeMap<Pair<'a>, Paragraphs> {
     let mut about: BTreeMap<Who, Paragraphs> = BTreeMap::new();
     for (id, mentions) in find_mentions(&version.doc, names) {
@@ -371,13 +493,11 @@ fn read_version<'a>(
             paragraphs.entry(mention.block.ord).or_default().push(mention.start..mention.end);
         }
     }
-    // A link may be on other words than a name, as "the Stagirite" is for Aristotle.
     let block_of = |anchor: &DualKeyAnchor| {
-        let is_here = anchor.doc_id == record.work_id
-            && std::ptr::eq(work.version_or_base(&anchor.edition_id), version);
+        let is_here = std::ptr::eq(work.version_or_base(&anchor.edition_id), version);
         is_here.then(|| version.block(&anchor.block_id)).flatten()
     };
-    for span in library.overlays.values().flat_map(|overlay| &overlay.anchors) {
+    for span in pointers.links.get(record.work_id.as_str()).into_iter().flatten() {
         if let Some(block) = block_of(&span.anchor)
             && let Some((id, _)) = names.get_key_value(&span.target)
         {
@@ -385,7 +505,7 @@ fn read_version<'a>(
             places.push(span.anchor.start..span.anchor.end);
         }
     }
-    for quote in quotes {
+    for quote in pointers.quotes_in(&record.work_id) {
         if let Some(block) = block_of(quote.anchor) {
             for who in &quote.of {
                 about.entry(*who).or_default().entry(block.ord).or_default();

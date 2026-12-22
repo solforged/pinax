@@ -58,6 +58,11 @@ fn key_char(c: char) -> Option<char> {
     }
 }
 
+fn is_in_word(c: char) -> bool {
+    // Texts have few other letters, and these need no looking up.
+    matches!(c, 'a'..='z' | 'А'..='я' | 'α'..='ω') || c.is_alphanumeric()
+}
+
 impl Name {
     fn new(raw: &str) -> Self {
         Self {
@@ -119,12 +124,17 @@ pub(crate) fn find_mentions<'n, 'd>(
     names: &BTreeMap<&'n NodeId, BTreeSet<&str>>,
 ) -> BTreeMap<&'n NodeId, Vec<Mention<'d>>> {
     let mut by_opening: HashMap<Opening, Vec<(&'n NodeId, Name)>> = HashMap::new();
-    let mut initials: BTreeSet<char> = BTreeSet::new();
+    // What a word can begin with to be one of the names: any of them if it has a capital, and only
+    // those without one if it does not.
+    let (mut after_capital, mut otherwise) = (BTreeSet::new(), BTreeSet::new());
     for (&id, spellings) in names {
         for name in spellings.iter().map(|raw| Name::new(raw)) {
             let (letters, len) = opening(name.key.iter().copied());
             if len > 0 {
-                initials.insert(letters[0]);
+                after_capital.insert(letters[0]);
+                if !name.capitalized {
+                    otherwise.insert(letters[0]);
+                }
                 by_opening.entry(letters).or_default().push((id, name));
             }
         }
@@ -137,10 +147,12 @@ pub(crate) fn find_mentions<'n, 'd>(
     for block in &doc.blocks {
         let mut in_word = false;
         for (start, c) in block.text.char_indices() {
-            let starts_word = c.is_alphanumeric() && !in_word;
-            in_word = c.is_alphanumeric();
-            // Most words begin like none of the names, when few are looked for.
-            if !starts_word || !key_char(c).is_some_and(|c| initials.contains(&c)) {
+            let was_in_word = std::mem::replace(&mut in_word, is_in_word(c));
+            if was_in_word || !in_word {
+                continue;
+            }
+            let initials = if c.is_uppercase() { &after_capital } else { &otherwise };
+            if !key_char(c).is_some_and(|c| initials.contains(&c)) {
                 continue;
             }
             // A name shorter than an opening is under all its letters, so longer ones come first.

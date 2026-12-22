@@ -2,7 +2,7 @@
 
 use pinax_protocol::{
     Around, HorizonFacet, LibraryState, LibraryStore, NameAnswer, NodeId, Provenance, Quotation,
-    Relation, UserEvent, Words, describe_entry, link_confirmed_names, list_people,
+    Relation, UserEvent, Words, describe_entry, link_confirmed_names, list_people, list_ties,
     look_around_author, read_words,
 };
 use std::path::Path;
@@ -110,6 +110,59 @@ fn people_are_related_by_the_names_that_are_known_to_mean_them() {
         let marx = around(library, MARX);
         assert_eq!((names(&marx.writes_about), marx.names_to_check), (vec![], 0));
     }
+}
+
+/// Everyone at once has to come to the same as one person after another.
+#[test]
+fn all_ties_are_those_around_each_person() {
+    let mut library = load();
+    date_the_novel(&mut library);
+    let codex = library.overlays.get_mut("kolakowski-v1-codex").unwrap();
+    codex.manifest.target_works.retain(|work| work != THESES);
+    let doc = library.base(NOVEL).unwrap();
+    let quote = Quotation {
+        anchor: doc.anchor_at(&doc.blocks[1], 0, 6),
+        work_id: THESES.into(),
+        address: "11".into(),
+        in_part: false,
+        matches: None,
+        provenance: Provenance::Grounded,
+    };
+    library.overlays.get_mut("bk-characters-codex").unwrap().quotes = vec![quote];
+
+    let ties = list_ties(&library);
+    let found = |writer: &str, subject: &str| {
+        let is_it = |tie: &&pinax_protocol::Tie| {
+            tie.writer.name == writer && tie.subject.name == subject
+        };
+        let tie = ties.iter().find(is_it).unwrap();
+        (tie.paragraphs, tie.quotes, tie.to_check)
+    };
+    let dostoevsky = "Fyodor Dostoyevsky";
+    assert_eq!(found(dostoevsky, "Karl Marx"), (1, 1, 0));
+    assert_eq!(found("Leszek Kołakowski", "Ludwig Feuerbach"), (1, 0, 0));
+    // Nothing ties his theses to the entry any more, so its name there is a question.
+    assert_eq!(found("Karl Marx", "Ludwig Feuerbach"), (0, 0, 2));
+
+    let mut people = 0;
+    for known in list_people(&library) {
+        let around = match &known.person.entry {
+            Some(entry) => around(&library, &entry.to_string()),
+            None => look_around_author(&library, &known.person.name),
+        };
+        let mut about: Vec<_> = around.writes_about.iter().map(|r| (&r.person, r.quotes)).collect();
+        let by_them = || ties.iter().filter(|tie| tie.writer == known.person);
+        let mut listed: Vec<_> = by_them()
+            .filter(|tie| tie.paragraphs > 0)
+            .map(|tie| (&tie.subject, tie.quotes))
+            .collect();
+        about.sort_by_key(|(person, _)| &person.name);
+        listed.sort_by_key(|(person, _)| &person.name);
+        assert_eq!(listed, about, "{}", known.person.name);
+        assert_eq!(by_them().filter(|tie| tie.to_check > 0).count(), around.names_to_check);
+        people += about.len();
+    }
+    assert!(people > 4);
 }
 
 #[test]
