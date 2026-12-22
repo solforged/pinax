@@ -9,13 +9,14 @@ use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{
     EpubIngestOptions, GlossaVersion, ImportReport, LeftOutReason, align, import_glossa,
-    ingest_epub_file, read_recipe, write_ingested,
+    ingest_epub_file, keep_ids, read_recipe, write_ingested,
 };
 use pinax_protocol::{
     Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard,
     MnemeCardKind, NodeId, PlaceRow, check_wikidata_names, reanchor_overlay, resolve_hover,
     resolve_node, resolve_passage, resolve_rail, validate_library, wikidata_ids,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -272,7 +273,7 @@ fn print_report(report: &ImportReport) {
     );
     for part in &report.left_out {
         match &part.reason {
-            LeftOutReason::SetAside { letters } => {
+            LeftOutReason::SetAside { letters } | LeftOutReason::Trimmed { letters } => {
                 println!("  left out on purpose: {} ({letters} letters)", part.file);
             }
             LeftOutReason::Lost { letters } => {
@@ -359,6 +360,18 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let is_known = store.library_root().join("docs").join(&work_id).exists();
+        let known = match is_known.then(|| store.load_work(&work_id)).transpose() {
+            Ok(known) => known,
+            Err(err) => {
+                eprintln!("pinax ingest: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let old = known.as_ref().and_then(|work| work.version(Some(&opts.edition_id)));
+        if let Some(old) = old {
+            keep_ids(&old.doc, &mut res);
+        }
         let manifest = &mut res.doc.manifest;
         manifest.published = published;
         if !translator.is_empty() {
@@ -372,18 +385,21 @@ fn main() -> ExitCode {
                     role: ContributorRole::Translator,
                 }));
         }
+        let mut section_authors: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (section, name) in section_author {
+            section_authors.entry(section).or_default().push(name);
+        }
+        for (section, authors) in section_authors {
             let Some(entry) = manifest.outline.iter_mut().find(|entry| entry.id == section) else {
                 let ids: Vec<&str> = manifest.outline.iter().map(|entry| entry.id.as_str()).collect();
                 eprintln!("pinax ingest: no section '{section}'; there are {}", ids.join(", "));
                 return ExitCode::FAILURE;
             };
-            entry.authors.push(name);
+            entry.authors = authors;
         }
         if let Some(via) = align_via {
-            let placed = store
-                .load_work(&work_id)
-                .map_err(|err| err.to_string())
+            let placed = known
+                .ok_or_else(|| format!("there is no '{work_id}' in the library yet"))
                 .and_then(|work| align(&work, &via, &res.doc).map_err(|err| err.to_string()));
             match placed {
                 Ok((info, places)) => {

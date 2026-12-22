@@ -9,6 +9,7 @@
 
 use crate::glossa::keep_increasing;
 use crate::paragraphs::match_paragraphs;
+use crate::sections::division_number;
 use pinax_protocol::{Block, BlockKind, CanonicalDoc, PlaceRow, Places, PlacesInfo, Version, Work};
 use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
@@ -181,62 +182,6 @@ fn divisions<'a>(doc: &'a CanonicalDoc, level: &str) -> BTreeMap<String, Vec<&'a
         }
     }
     found
-}
-
-/// Reads "BOOK XII.", "Book 12" or "Book Twelve" as 12, with whatever title follows on.
-fn division_number(heading: &str, level: &str) -> Option<u32> {
-    let mut words = heading
-        .split(|c: char| c.is_whitespace() || matches!(c, ':' | '.' | '—' | '–'))
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase);
-    if words.next()? != level.to_lowercase() {
-        return None;
-    }
-    let number = words.next()?;
-    number
-        .parse()
-        .ok()
-        .or_else(|| roman(&number))
-        .or_else(|| spelled(&number))
-}
-
-fn roman(text: &str) -> Option<u32> {
-    let values: Vec<u32> = text
-        .chars()
-        .map(|c| match c {
-            'i' => Some(1),
-            'v' => Some(5),
-            'x' => Some(10),
-            'l' => Some(50),
-            'c' => Some(100),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
-    let mut total = 0;
-    for (i, &value) in values.iter().enumerate() {
-        if values.get(i + 1).is_some_and(|&next| next > value) {
-            total -= i64::from(value);
-        } else {
-            total += i64::from(value);
-        }
-    }
-    u32::try_from(total).ok().filter(|n| *n > 0)
-}
-
-fn spelled(text: &str) -> Option<u32> {
-    const ONES: [&str; 19] = [
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-        "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
-        "nineteen",
-    ];
-    const TENS: [&str; 4] = ["twenty", "thirty", "forty", "fifty"];
-    let small = |word: &str| ONES.iter().position(|w| *w == word).map(|i| i as u32 + 1);
-    let (first, rest) = text.split_once('-').unwrap_or((text, ""));
-    match TENS.iter().position(|w| *w == first) {
-        Some(tens) if rest.is_empty() => Some(20 + 10 * tens as u32),
-        Some(tens) => Some(20 + 10 * tens as u32 + small(rest)?),
-        None => small(text),
-    }
 }
 
 /// A passage of the text being placed: its block, where it starts there, and its text.
@@ -570,18 +515,6 @@ fn best_path(score: &[Vec<f32>], known: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_division_headings_however_they_are_numbered() {
-        let number = |heading| division_number(heading, "Book");
-        assert_eq!(number("BOOK XIX."), Some(19));
-        assert_eq!(number("Book 24: The Ransom of Hector"), Some(24));
-        assert_eq!(number("BOOK TWENTY-FOUR"), Some(24));
-        assert_eq!(number("Book Nine"), Some(9));
-        assert_eq!(number("BOOK THE FIRST"), None);
-        assert_eq!(number("Bookish habits"), None);
-        assert_eq!(number("THE ILIAD."), None);
-    }
 
     fn block(ord: u32, text: &str) -> Block {
         Block {

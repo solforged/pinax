@@ -4,6 +4,7 @@ pub mod epub;
 pub mod glossa;
 pub mod quotes;
 pub mod replace;
+mod sections;
 
 pub use align::{AlignError, align};
 pub use epub::{

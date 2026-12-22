@@ -279,7 +279,7 @@ mod tests {
         assert_eq!((replaced.lost_notes, replaced.lost_links), (1, 0));
         assert!(replaced.apart.is_empty());
         assert_eq!(id_of(&library, "great sail"), sail);
-        assert_eq!(id_of(&library, "by the editor").1, "ch1-n1.n002", "its heading comes first");
+        assert_eq!(id_of(&library, "by the editor").1, "preface.n002", "its heading comes first");
         let jones = library.works.get("voyage").unwrap().version(Some("jones")).unwrap();
         assert!(!jones.places.is_empty(), "it goes by the paragraphs of the new text");
         let removed = store.removed(&library).unwrap();
