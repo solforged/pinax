@@ -320,8 +320,8 @@ fn validate_markdown_links(
                 }
             }
             InlineLink::Passage { work_id, locator } => {
-                if let Some(doc) = library.base(&work_id) {
-                    if doc.resolve_locator(&locator).is_none() {
+                if let Some(work) = library.works.get(&work_id) {
+                    if !work.versions().any(|v| work.locate(v, &locator).is_some()) {
                         report.error(
                             scope,
                             format!(
@@ -393,20 +393,19 @@ fn validate_node_horizons(
                 );
                 continue;
             }
-            let Some(doc) = library.base(work_id) else {
+            let Some(work) = library.works.get(work_id) else {
                 report.warn(
                     &f_scope,
                     format!("reading_order horizon targets unloaded work '{work_id}'"),
                 );
                 continue;
             };
-            let Some((reveal_start, reveal_end)) = doc.marker_ord_bounds(reveal_at) else {
+            let base = work.base();
+            let Some((reveal_start, reveal_end)) = work.locate(base, reveal_at) else {
                 report.error(
                     &f_scope,
                     format!(
-                        "reveal_at marker '{}' not found in work '{}'",
-                        reveal_at,
-                        doc.work_id()
+                        "reveal_at marker '{reveal_at}' not found in the base version of work '{work_id}'"
                     ),
                 );
                 continue;
@@ -426,8 +425,8 @@ fn validate_node_horizons(
             // Spoiler leak check: facet citations must not point past the horizon's upper bound.
             for src in sources {
                 if let SourceRef::Passage { doc_id, block_id } = src
-                    && doc_id == doc.work_id()
-                    && let Some(blk) = doc.block_by_id(block_id)
+                    && doc_id == work_id
+                    && let Some(blk) = base.block(block_id)
                     && blk.ord > reveal_end
                 {
                     report.error(

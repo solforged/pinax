@@ -221,7 +221,7 @@ pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
     if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
         names.retain(|id, _| !answered.contains_key(id));
     }
-    let limit = resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit);
+    let limit = resolve_reading_position(library, work_id, None, None).map_or(0, |p| p.limit);
 
     let mut matches = Vec::new();
     for (id, mentions) in find_mentions(doc, &names) {

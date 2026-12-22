@@ -116,6 +116,9 @@ enum Commands {
     Hover {
         #[arg(long)]
         doc: String,
+        /// Version of the work; its base when not given.
+        #[arg(long)]
+        edition: Option<String>,
         #[arg(long)]
         block: String,
         #[arg(long)]
@@ -139,6 +142,9 @@ enum Commands {
     Rail {
         #[arg(long)]
         doc: String,
+        /// Version of the work; its base when not given.
+        #[arg(long)]
+        edition: Option<String>,
         #[arg(long)]
         start: u32,
         #[arg(long)]
@@ -148,10 +154,14 @@ enum Commands {
         #[arg(long)]
         horizon_era: Option<HistoricalDate>,
     },
-    /// Transclude a canonical passage (by block_id, cite, or section_id) with context window.
+    /// Transclude a canonical passage with context window.
     Passage {
         #[arg(long)]
         work: String,
+        /// Version of the work; its base when not given.
+        #[arg(long)]
+        edition: Option<String>,
+        /// Address such as 6.466, or a block_id, cite, or section_id of the base version.
         #[arg(long)]
         locator: String,
         #[arg(long, default_value_t = 0)]
@@ -430,13 +440,15 @@ fn main() -> ExitCode {
         }
         Commands::Hover {
             doc,
+            edition,
             block,
             offset,
             horizon_ord,
             horizon_era,
         } => {
             let horizon = build_horizon(Some(&doc), horizon_ord, horizon_era);
-            let cards = resolve_hover(&library, &doc, &block, offset, &horizon);
+            let cards =
+                resolve_hover(&library, &doc, edition.as_deref(), &block, offset, &horizon);
             println!("{}", serde_json::to_string_pretty(&cards).unwrap());
             ExitCode::SUCCESS
         }
@@ -460,13 +472,14 @@ fn main() -> ExitCode {
         }
         Commands::Rail {
             doc,
+            edition,
             start,
             end,
             horizon_ord,
             horizon_era,
         } => {
             let horizon = build_horizon(Some(&doc), horizon_ord, horizon_era);
-            match resolve_rail(&library, &doc, start, end, &horizon) {
+            match resolve_rail(&library, &doc, edition.as_deref(), start, end, &horizon) {
                 Some(rail) => {
                     println!("{}", serde_json::to_string_pretty(&rail).unwrap());
                     ExitCode::SUCCESS
@@ -479,9 +492,10 @@ fn main() -> ExitCode {
         }
         Commands::Passage {
             work,
+            edition,
             locator,
             window,
-        } => match resolve_passage(&library, &work, &locator, window) {
+        } => match resolve_passage(&library, &work, edition.as_deref(), &locator, window) {
             Some(pv) => {
                 println!("{}", serde_json::to_string_pretty(&pv).unwrap());
                 ExitCode::SUCCESS

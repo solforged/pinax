@@ -1,10 +1,11 @@
 //! A work and its versions. Checked when loaded, so the rest of the code can rely on a base
 //! version, on block ordinals that count from zero, and on places that fit their text.
 
-use crate::model::{Block, CanonicalDoc, is_valid_id};
-use crate::places::{AddressKey, PlaceError, PlaceRow, Places, PlacesInfo};
+use crate::model::{Block, CanonicalDoc, DualKeyAnchor, is_valid_id};
+use crate::places::{AddressKey, PlaceError, PlaceRow, Places, PlacesInfo, Position};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use thiserror::Error;
 
 /// What is true of a work in every version (`work.json`).
@@ -79,6 +80,80 @@ pub struct Version {
     pub doc: CanonicalDoc,
     /// Empty when nothing says how this version lines up with the others.
     pub places: Places,
+    ords: HashMap<String, u32>,
+}
+
+impl Version {
+    pub fn block(&self, block_id: &str) -> Option<&Block> {
+        self.doc.blocks.get(*self.ords.get(block_id)? as usize)
+    }
+
+    fn last_block(&self) -> u32 {
+        self.doc.blocks.len().saturating_sub(1) as u32
+    }
+
+    /// The block here that a reader of `other` has reached at the end of its block `ord`. None
+    /// when the two do not line up there.
+    pub fn reached_from(&self, other: &Version, ord: u32) -> Option<u32> {
+        if std::ptr::eq(self, other) {
+            return Some(ord.min(self.last_block()));
+        }
+        self.places
+            .block_reached(&self.doc.blocks, &other.places, ord)
+    }
+
+    /// The first of the blocks `shown` that `anchor`, made in version `from`, covers: with its
+    /// very words in its own version, and with the matching passage in another.
+    pub fn first_block_under(
+        &self,
+        from: &Version,
+        anchor: &DualKeyAnchor,
+        shown: &Range<u32>,
+    ) -> Option<&Block> {
+        let block = from.block(&anchor.block_id)?;
+        let (start, end) = ((block.ord, anchor.start), (block.ord, anchor.end));
+        let ord = if std::ptr::eq(self, from) {
+            shown.contains(&block.ord).then_some(block.ord)
+        } else {
+            self.places
+                .matching(&from.places, start, end)
+                .into_iter()
+                .find_map(|(first, end)| {
+                    let (first, last) = self.blocks_in(first, end);
+                    (first < shown.end && last >= shown.start).then_some(first.max(shown.start))
+                })
+        };
+        self.doc.blocks.get(ord? as usize)
+    }
+
+    /// First and last blocks here with the text of blocks `first..=last` of `other`.
+    pub fn blocks_beside(&self, other: &Version, first: u32, last: u32) -> Option<(u32, u32)> {
+        if std::ptr::eq(self, other) {
+            return Some((first, last));
+        }
+        let (first, last) = other.places.in_blocks(first, last)?;
+        self.blocks_at(&first.key, &last.key)
+    }
+
+    fn blocks_at(&self, first: &AddressKey, last: &AddressKey) -> Option<(u32, u32)> {
+        let (low, high) = if first <= last {
+            (first, last)
+        } else {
+            (last, first)
+        };
+        let &(start, end) = self.places.passage(low, high).first()?;
+        Some(self.blocks_in(start, end))
+    }
+
+    /// First and last blocks with text from `start` up to `end`, or to the end of the version.
+    fn blocks_in(&self, start: Position, end: Option<Position>) -> (u32, u32) {
+        let last = match end {
+            Some((ord, 0)) => ord - 1,
+            Some((ord, _)) => ord,
+            None => self.last_block(),
+        };
+        (start.0, last)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -164,7 +239,8 @@ impl Work {
                     }
                 })?,
             };
-            versions.insert(edition, Version { doc, places });
+            let ords = doc.blocks.iter().map(|b| (b.id.clone(), b.ord)).collect();
+            versions.insert(edition, Version { doc, places, ords });
         }
         Ok(Self { record, versions })
     }
@@ -195,16 +271,34 @@ impl Work {
         )
     }
 
-    /// The base version's block for the end of a block in any version, by address.
+    fn address(&self, raw: &str) -> Option<AddressKey> {
+        if self.record.levels.is_empty() {
+            return self.base().block(raw).map(|b| AddressKey::of_block(b.ord));
+        }
+        AddressKey::parse(raw, self.record.levels.len())
+            .filter(|key| self.versions.values().any(|v| v.places.has(key)))
+    }
+
+    /// First and last blocks of `version` that a locator names. It is a block id, `cite`, or
+    /// section id of the base version, or an address of the work.
+    pub fn locate(&self, version: &Version, locator: &str) -> Option<(u32, u32)> {
+        let base = self.base();
+        match base.doc.marker_ord_bounds(locator) {
+            Some((first, last)) => version.blocks_beside(base, first, last),
+            None => {
+                let key = self.address(locator)?;
+                version.blocks_at(&key, &key)
+            }
+        }
+    }
+
+    /// The base version's block that a reader has reached at the end of a block in any version.
     pub fn base_block(&self, edition_id: Option<&str>, block_id: &str) -> Option<&Block> {
         let version = self.version(edition_id)?;
-        let block = version.doc.block_by_id(block_id)?;
+        let ord = version.block(block_id)?.ord;
         let base = self.base();
-        if std::ptr::eq(version, base) {
-            return Some(block);
-        }
-        let key = &version.places.at((block.ord, usize::MAX))?.key;
-        let ((ord, _), _) = *base.places.passage(key, key).first()?;
-        base.doc.blocks.get(ord as usize)
+        base.doc
+            .blocks
+            .get(base.reached_from(version, ord)? as usize)
     }
 }

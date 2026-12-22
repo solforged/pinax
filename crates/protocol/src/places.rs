@@ -321,6 +321,66 @@ impl Places {
         spans
     }
 
+    /// Whether a place here has exactly this address.
+    pub fn has(&self, key: &AddressKey) -> bool {
+        self.by_key
+            .binary_search_by(|&i| self.points[i].key.cmp(key))
+            .is_ok()
+    }
+
+    /// The first and last places in blocks `first..=last`, or the one they carry on.
+    pub fn in_blocks(&self, first: u32, last: u32) -> Option<(&Place, &Place)> {
+        let from = self.points.partition_point(|p| p.at < (first, 0));
+        let to = self.points.partition_point(|p| p.at < (last + 1, 0));
+        let from = if from == to { from.checked_sub(1)? } else { from };
+        Some((&self.points[from], &self.points[to - 1]))
+    }
+
+    /// The first of the headings that introduce block `ord`: those just before it without a place.
+    fn introduced_from(&self, blocks: &[Block], mut ord: u32) -> u32 {
+        while ord > 0
+            && blocks[ord as usize - 1].kind == BlockKind::Heading
+            && !self.has_place_in(ord - 1)
+        {
+            ord -= 1;
+        }
+        ord
+    }
+
+    fn has_place_in(&self, ord: u32) -> bool {
+        let i = self.points.partition_point(|p| p.at < (ord, 0));
+        self.points.get(i).is_some_and(|p| p.at.0 == ord)
+    }
+
+    /// The last of `blocks`, whose places these are, that a reader has reached at the end of block
+    /// `ord` in the version `from` belongs to. None before any text the two share.
+    pub fn block_reached(&self, blocks: &[Block], from: &Places, ord: u32) -> Option<u32> {
+        let next = from.points.partition_point(|p| p.at < (ord + 1, 0));
+        if next == 0 || self.points.is_empty() {
+            return None;
+        }
+        let last_block = (blocks.len() as u32).checked_sub(1);
+        let Some(next) = from.points.get(next) else {
+            return last_block;
+        };
+        let after = self
+            .by_key
+            .partition_point(|&i| self.points[i].key <= next.key);
+        let i = self.by_key[after.checked_sub(1)?];
+        // An address that is not cut off here is part of the text before it.
+        let unread = if self.points[i].key == next.key {
+            &self.points[i]
+        } else if let Some(following) = self.points.get(i + 1) {
+            following
+        } else {
+            return last_block;
+        };
+        match unread.at {
+            (ord, 0) => self.introduced_from(blocks, ord).checked_sub(1),
+            (ord, _) => Some(ord),
+        }
+    }
+
     /// Text here that matches `start..end` in the version `from` belongs to: the same addresses,
     /// widened by as much as the places of either version may be off.
     pub fn matching(
@@ -363,10 +423,6 @@ struct Breaks<'a> {
 
 impl<'a> Breaks<'a> {
     fn new(blocks: &[Block], places: &'a Places) -> Self {
-        let has_place = |ord: u32| {
-            let i = places.points.partition_point(|p| p.at < (ord, 0));
-            places.points.get(i).is_some_and(|p| p.at.0 == ord)
-        };
         let by_key = places
             .by_key
             .iter()
@@ -379,13 +435,7 @@ impl<'a> Breaks<'a> {
                         return None;
                     }
                 } else {
-                    // Headings without an address go with the text they introduce.
-                    while ord > 0
-                        && blocks[ord as usize - 1].kind == BlockKind::Heading
-                        && !has_place(ord - 1)
-                    {
-                        ord -= 1;
-                    }
+                    ord = places.introduced_from(blocks, ord);
                 }
                 Some(Break {
                     key: place.key.clone(),
@@ -730,6 +780,20 @@ mod tests {
                 ["He spoke.", "l5\nl6 l7\nl8\nl9"],
             ]
         );
+    }
+
+    #[test]
+    fn the_end_of_a_book_is_reached_before_the_heading_of_the_next() {
+        let (greek, prose) = verse_and_prose();
+        let greek_at = |ord| greek.1.block_reached(&greek.0, &prose.1, ord);
+        let prose_at = |ord| prose.1.block_reached(&prose.0, &greek.1, ord);
+        assert_eq!(greek_at(0), None, "the preface is not in the poem");
+        assert_eq!(greek_at(2), Some(1), "part of the verse block is read");
+        assert_eq!(greek_at(3), Some(2));
+        assert_eq!(greek_at(4), Some(4));
+        assert_eq!(prose_at(1), Some(3), "1.7 is inside a paragraph that is not cut there");
+        assert_eq!(prose_at(2), Some(3));
+        assert_eq!(prose_at(4), Some(4));
     }
 
     #[test]

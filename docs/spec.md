@@ -56,7 +56,9 @@ A **work** is what its versions share: the *Iliad*. A **version** is one text of
 | `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
 | `details_from` | `map` | No | Where a field came from, by field name (e.g. `{"written": "wd:Q8275"}`); a field not listed came with the text |
 
-A codex marker (`reveal_at`), a `passage:` locator, and an event without an `edition_id` refer to the base version.
+A codex marker (`reveal_at`) and a `passage:` locator name a block id, `cite`, or section id of the base version, or an address of the work (§3.4). Write an address where the work has `levels`: it still holds when the base version is replaced. An event says which version it was made in; one without an `edition_id` refers to the base version.
+
+A block ordinal in a request or a reply counts blocks of the version shown. The reading horizon is the one exception: it always counts blocks of the base version (§7.1).
 
 ### 3.2 `doc.json` (`DocManifest`)
 
@@ -125,7 +127,9 @@ Where a place may be off, a reader shows a longer passage: it widens the passage
 
 ### 3.5 Reading versions together
 
-`resolve_parallel(work_id, editions, section)` returns the rows of one section of the first version in `editions`, for reading side by side. Each cell holds whole blocks, or whole lines of a verse block. A row ends where every version starts a block or a line at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
+`open_work(work_id, { edition_id, beside, section_id })` shows a section of one version, the leading one. With `beside`, it also returns the matching text of other versions and the `rows` that line them up. Each cell lists pieces, `{ block_id, start_utf16, end_utf16 }`: whole blocks, or whole lines of a verse block. A row ends where every version starts a block or a line at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
+
+The view also lists every version, each with its `section_id` for the text the open section starts with, so that changing versions keeps the reader's place. A version without places can be read alone but not beside another.
 
 ### 3.6 Details
 
@@ -235,7 +239,7 @@ When resolving at a historical cursor date `D`:
 Card summaries and Markdown bodies use standard CommonMark links `[surface](uri)` with three Pinax schemes:
 
 - `node:<NodeId>` — Recursive nested hover card (Pillars of Eternity II style).
-- `passage:<work_id>#<locator>` — Inline passage peek / cross-work transclusion (`locator` may be a `block_id`, `cite`, or `section_id`).
+- `passage:<work_id>#<locator>` — Inline passage peek / cross-work transclusion (`locator` as in §3.1).
 - `wiki:<relative_path>` — Direct link to a curated OKF page in `~/wiki`.
 
 ### 5.6 `edges.jsonl` and `anchors.jsonl`
@@ -289,13 +293,13 @@ Folding all logs in `(ts, host, line_order)` order yields deterministic state ac
 
 ### 7.1 Read-to mark
 
-Each work has one mark: the last block read, whichever version it was read in. Marks made in different versions are compared by the position of their addresses in the base version. It is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
+Each work has one mark: the last block read, whichever version it was read in. Marks made in different versions are compared by the position of their addresses in the base version. The end of a chapter reaches everything before the next address, so a book finished in a translation is finished in the original. A section that comes before all addresses, such as a translator's preface, or one in a version without places, cannot be marked. The mark is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
 - `advance` (default): a chapter was finished. The mark moves only forward, so a log from another device cannot pull it back.
 - `set`: the reader placed the mark, forward or back. The start of the book is its first block.
 
 Positions come from `block_id` in the loaded document; `ord` records where it was at the time. Events whose block no longer exists are skipped.
 
-`resolve_reading_position(work_id, open_section)` gives the mark, when it was last moved, and `limit`, the reading cursor for §5.4:
+`resolve_reading_position(work_id, edition_id, open_section)` gives the mark as a block of that version, when it was last moved, whether the open chapter is ahead of the reader, and `limit`, the reading cursor for §5.4. `limit` counts blocks of the base version. A client passes it back as it is; it never works one out from what is on screen.
 - With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
 - Otherwise `limit` is the mark, so skipping ahead reveals nothing.
 - Front matter before the first chapter always counts as read. A section holding only headings is a part divider, not a chapter.
@@ -313,14 +317,16 @@ Outside any one open book, a node shows only if every work whose `reading_order`
 
 ## 8. Query protocol (3 lenses)
 
+Each of these takes an optional `edition_id`, the version being read; without one, the base version is meant.
+
 - `resolve_hover(doc_id, block_id, offset, horizon)` / `resolve_node(node_id, horizon)` → `ResolvedCard` (active summary, body, provenance, status, `time_span`, parsed inline `links`, matched `wiki_path`, and source citations).
 - `resolve_rail(doc_id, start_ord, end_ord, horizon)` → `RailView`:
   - `events`: deduplicated dated `event` nodes anchored to or linked from blocks in `[start_ord, end_ord]`, sorted chronologically by `time_span.start`.
   - `passages`: cross-work `passage:` targets and `cites` edges anchored in the visible range, resolved with excerpt previews from target docs in the library.
   - `notes`: user highlights, crystallized Q&As, and matched `~/wiki` notes anchored to the visible range.
+  - Whatever was anchored in another version appears at the matching passage (§4).
 - `resolve_passage(work_id, locator, window)` → `PassageView` returning the target block plus `window` surrounding blocks before and after.
-
-- `resolve_parallel(work_id, editions, section)` → rows of matching passages (§3.5).
+- `open_work(work_id, …)` → `DocView`: a section to read, alone or beside other versions (§3.5).
 
 Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
 
@@ -340,7 +346,7 @@ An overlay fails validation if any of the following hold:
 1. Duplicate `NodeId` within the same overlay or duplicate `Block.id` / non-monotonic `ord` in a document.
 2. Any `SpanAnchor` references a missing `doc_id` or `block_id` (when the target doc is loaded), has out-of-bounds or non-char-boundary byte offsets, or `block.text[start..end] != quote.exact`.
 3. Any inline `node:` link in a node's summary, body, or horizon facet points to a nonexistent `NodeId` across loaded overlays/wiki.
-4. Any inline `passage:` link points to a loaded work with a nonexistent locator (`block_id`, `cite`, or `section_id`).
+4. Any inline `passage:` link points to a loaded work with a nonexistent locator (§3.1).
 5. Any `Edge` references a missing `from` or `to` `NodeId`.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).

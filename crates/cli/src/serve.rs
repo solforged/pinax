@@ -1,9 +1,9 @@
 use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore,
-    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, SCHEMA_VERSION, UserEvent,
-    check_changes, link_confirmed_names,
-    resolve_codex, resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
+    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OpenError, OpenWork, SCHEMA_VERSION,
+    UserEvent, check_changes, link_confirmed_names, open_work,
+    resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
     resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
     validate_library,
 };
@@ -50,6 +50,8 @@ impl ApiResponse {
 #[derive(Deserialize)]
 struct HighlightReq {
     doc_id: String,
+    /// Version the text was selected in; the base when not given.
+    edition_id: Option<String>,
     block_id: String,
     start_byte: usize,
     end_byte: usize,
@@ -61,6 +63,7 @@ struct HighlightReq {
 #[derive(Deserialize)]
 struct CrystallizeReq {
     doc_id: String,
+    edition_id: Option<String>,
     block_id: String,
     start_byte: usize,
     end_byte: usize,
@@ -73,6 +76,8 @@ struct CrystallizeReq {
 #[derive(Deserialize)]
 struct ProgressReq {
     doc_id: String,
+    /// Version being read, which the sections below belong to; the base when not given.
+    edition_id: Option<String>,
     /// Chapter read to its end; `null` with `mark: "set"` puts the mark back at the start.
     section_id: Option<String>,
     mark: MarkMove,
@@ -258,6 +263,7 @@ pub fn dispatch_api(
         None => (target, ""),
     };
     let query = parse_query(raw_query);
+    let edition = query.get("edition").map(String::as_str);
 
     match (method, raw_path) {
         ("GET", "/api/v1/health") => ApiResponse::json(
@@ -286,10 +292,19 @@ pub fn dispatch_api(
         },
         ("GET", p) if p.starts_with("/api/v1/docs/") => {
             let work_id = percent_decode(&p["/api/v1/docs/".len()..]);
-            let section = query.get("section").map(String::as_str);
-            match resolve_doc_view_section(library, &work_id, section, true) {
-                Some(view) => ApiResponse::json(200, &view),
-                None => ApiResponse::error(404, format!("work '{work_id}' not found")),
+            let beside: Vec<&str> = query
+                .get("beside")
+                .map(|ids| ids.split(',').filter(|id| !id.is_empty()).collect())
+                .unwrap_or_default();
+            let open = OpenWork {
+                edition_id: edition,
+                beside: &beside,
+                section_id: query.get("section").map(String::as_str),
+            };
+            match open_work(library, &work_id, open) {
+                Ok(view) => ApiResponse::json(200, &view),
+                Err(err @ OpenError::NotLinedUp(_)) => ApiResponse::error(400, err.to_string()),
+                Err(err) => ApiResponse::error(404, err.to_string()),
             }
         }
         ("GET", "/api/v1/codex") => {
@@ -317,9 +332,9 @@ pub fn dispatch_api(
                 Ok(h) => h,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            match search_work(library, doc, q, &horizon, limit) {
+            match search_work(library, doc, edition, q, &horizon, limit) {
                 Some(results) => ApiResponse::json(200, &results),
-                None => ApiResponse::error(404, format!("work '{doc}' not found")),
+                None => ApiResponse::error(404, format!("no such work or version of '{doc}'")),
             }
         }
         ("GET", "/api/v1/hover") => {
@@ -336,7 +351,7 @@ pub fn dispatch_api(
                 Ok(h) => h,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            let cards = resolve_hover(library, doc, block, offset, &horizon);
+            let cards = resolve_hover(library, doc, edition, block, offset, &horizon);
             ApiResponse::json(200, &cards)
         }
         ("GET", p) if p.starts_with("/api/v1/nodes/") => {
@@ -368,9 +383,9 @@ pub fn dispatch_api(
                 Ok(h) => h,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            match resolve_rail(library, doc, start, end, &horizon) {
+            match resolve_rail(library, doc, edition, start, end, &horizon) {
                 Some(rail) => ApiResponse::json(200, &rail),
-                None => ApiResponse::error(404, format!("work '{doc}' not found")),
+                None => ApiResponse::error(404, format!("no such work or version of '{doc}'")),
             }
         }
         ("GET", "/api/v1/passage") => {
@@ -384,7 +399,7 @@ pub fn dispatch_api(
                 .get("window")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(0);
-            match resolve_passage(library, work, locator, window) {
+            match resolve_passage(library, work, edition, locator, window) {
                 Some(pv) => ApiResponse::json(200, &pv),
                 None => ApiResponse::error(404, format!("passage '{work}#{locator}' not found")),
             }
@@ -404,6 +419,7 @@ pub fn dispatch_api(
             let anchor = match build_verified_anchor(
                 library,
                 &req.doc_id,
+                req.edition_id.as_deref(),
                 &req.block_id,
                 req.start_byte,
                 req.end_byte,
@@ -436,6 +452,7 @@ pub fn dispatch_api(
             let anchor = match build_verified_anchor(
                 library,
                 &req.doc_id,
+                req.edition_id.as_deref(),
                 &req.block_id,
                 req.start_byte,
                 req.end_byte,
@@ -467,24 +484,36 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let Some(doc) = library.base(&req.doc_id) else {
-                return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
+            let edition = req.edition_id.as_deref();
+            let work = library.works.get(&req.doc_id);
+            let Some((work, shown)) = work.and_then(|w| Some((w, w.version(edition)?))) else {
+                return ApiResponse::error(404, "no such work or version");
             };
-            let read_to = match (&req.section_id, req.mark) {
-                (Some(id), _) => doc.blocks.iter().rfind(|b| &b.section_id == id),
-                (None, MarkMove::Set) => doc.blocks.first(),
-                (None, MarkMove::Advance) => None,
+            // The start is the work's, not that of a preface to the version being read.
+            let (version, read_to) = match (&req.section_id, req.mark) {
+                (Some(id), _) => (
+                    shown,
+                    shown.doc.blocks.iter().rfind(|b| &b.section_id == id),
+                ),
+                (None, MarkMove::Set) => (work.base(), work.base().doc.blocks.first()),
+                (None, MarkMove::Advance) => (shown, None),
             };
             let Some(block) = read_to else {
-                return ApiResponse::error(400, "'section_id' must name a section of the work");
+                return ApiResponse::error(400, "'section_id' must name a section of the version");
             };
-            let open = req.open_section.as_deref();
-            let marked = resolve_reading_position(library, &req.doc_id, open)
+            let version_id = &version.doc.manifest.edition_id;
+            let Some(reached) = work.base_block(Some(version_id), &block.id) else {
+                return ApiResponse::error(
+                    400,
+                    "this section does not line up with the work, so it cannot be marked as read",
+                );
+            };
+            let marked = resolve_reading_position(library, &req.doc_id, None, None)
                 .and_then(|position| position.read_to)
                 .map(|mark| mark.ord);
             let moves = match req.mark {
-                MarkMove::Advance => marked.is_none_or(|ord| block.ord > ord),
-                MarkMove::Set => marked != Some(block.ord),
+                MarkMove::Advance => marked.is_none_or(|ord| reached.ord > ord),
+                MarkMove::Set => marked != Some(reached.ord),
             };
             if moves {
                 let event = UserEvent::Progress {
@@ -492,7 +521,7 @@ pub fn dispatch_api(
                     ts: Utc::now(),
                     host: host.to_owned(),
                     doc_id: req.doc_id.clone(),
-                    edition_id: None,
+                    edition_id: Some(version_id.clone()),
                     block_id: block.id.clone(),
                     ord: block.ord,
                     mark: req.mark,
@@ -502,7 +531,11 @@ pub fn dispatch_api(
                 }
                 library.events.push(event);
             }
-            ApiResponse::json(200, &resolve_reading_position(library, &req.doc_id, open))
+            let open = req.open_section.as_deref();
+            ApiResponse::json(
+                200,
+                &resolve_reading_position(library, &req.doc_id, edition, open),
+            )
         }
         ("POST", "/api/v1/events/details") => {
             let req: DetailsReq = match serde_json::from_slice(body) {
@@ -625,15 +658,18 @@ pub fn dispatch_api(
 fn build_verified_anchor(
     library: &LibraryState,
     doc_id: &str,
+    edition_id: Option<&str>,
     block_id: &str,
     start: usize,
     end: usize,
 ) -> Result<DualKeyAnchor, String> {
-    let doc = library
-        .base(doc_id)
-        .ok_or_else(|| format!("doc '{doc_id}' not found"))?;
-    let block = doc
-        .block_by_id(block_id)
+    let version = library
+        .works
+        .get(doc_id)
+        .and_then(|work| work.version(edition_id))
+        .ok_or_else(|| format!("no such work or version of '{doc_id}'"))?;
+    let block = version
+        .block(block_id)
         .ok_or_else(|| format!("block '{block_id}' not found in '{doc_id}'"))?;
     if start >= end
         || end > block.text.len()
@@ -644,7 +680,7 @@ fn build_verified_anchor(
             "invalid UTF-8 byte range [{start}..{end}] for block '{block_id}'"
         ));
     }
-    Ok(doc.anchor_at(block, start, end))
+    Ok(version.doc.anchor_at(block, start, end))
 }
 
 fn parse_horizon(

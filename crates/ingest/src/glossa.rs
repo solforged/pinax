@@ -662,7 +662,8 @@ mod tests {
         let work = Work::new(recipe.work, docs).unwrap();
         let base_of = |block: &str| work.base_block(Some("latin"), block).map(|b| b.text.as_str());
         assert_eq!(base_of("chapter-8.p002"), Some("b."));
-        assert_eq!(base_of("chapter-9.p001"), Some("c."));
+        // At the end of the Latin a reader has finished the work.
+        assert_eq!(base_of("chapter-9.p001"), Some("e."));
         let latin = work.version(Some("latin")).unwrap();
         let shown = |ord: u32| {
             let base = work.base();
