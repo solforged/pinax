@@ -12,7 +12,7 @@ use crate::reanchor::UnplacedAnchor;
 use crate::works::{Contributor, Version, Work, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
 use thiserror::Error;
 
@@ -82,9 +82,9 @@ pub(crate) fn in_log_order<'a>(events: impl Iterator<Item = &'a UserEvent>) -> V
 
 /// Deterministic fold over append-only per-host `UserEvent` logs. Reading progress needs the
 /// documents too, so `resolve_reading_position` folds that.
-pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
+pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> FoldedEvents {
     let mut state = FoldedEvents::default();
-    for ev in in_log_order(events.iter()) {
+    for ev in in_log_order(events.into_iter()) {
         match ev {
             UserEvent::Highlight {
                 id,
@@ -524,7 +524,14 @@ pub fn resolve_node(
     node_id: &NodeId,
     horizon: &HorizonCursor,
 ) -> Option<ResolvedCard> {
-    let folded = fold_events(&library.events);
+    // A page resolves many nodes, so each looks only at what the reader did to it.
+    let folded = fold_events(library.events.iter().filter(|event| {
+        matches!(
+            event,
+            UserEvent::NodeOverride { node_id: id, .. } | UserEvent::PromoteWiki { node_id: id, .. }
+                if id == node_id
+        )
+    }));
 
     let layers = node_layers(library, node_id);
     let primary = layers.first().copied();
@@ -585,13 +592,9 @@ pub fn resolve_node(
     if let ReadingGate::Revealed { facet, .. } = gate {
         sources.extend_from_slice(facet.sources());
     } else {
-        for (n, _) in &layers {
-            for s in &n.sources {
-                if !sources.contains(s) {
-                    sources.push(s.clone());
-                }
-            }
-        }
+        let mut seen = HashSet::new();
+        let all = layers.iter().flat_map(|(n, _)| &n.sources);
+        sources.extend(all.filter(|s| seen.insert(*s)).cloned());
     }
 
     let wiki_path = wiki
