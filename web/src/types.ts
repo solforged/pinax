@@ -33,19 +33,59 @@ export interface ReadingPosition {
 
 export type MarkMove = "advance" | "set";
 
-export interface WorkSummary {
+export interface Contributor {
+  name: string;
+  role: "translator" | "editor";
+}
+
+/** What is true of a work in every version. */
+export interface WorkRecord {
   work_id: string;
+  title: string;
+  original_title?: string;
+  authors: string[];
+  language?: string;
+  written?: string;
+  /** Names of the address levels, such as Book and Line; none for a work without numbering. */
+  levels?: string[];
+  base: string;
+}
+
+export interface VersionSummary {
   edition_id: string;
   title: string;
-  authors: string[];
+  contributors: Contributor[];
   language: string;
+  published: string | null;
+  license: string | null;
+  credits: string | null;
+  /** How this version lines up with the others; null when it does not. */
+  places: PlacesInfo | null;
+}
+
+export type PlacesInfo =
+  | { source: "native" }
+  | { source: "aligned"; via: string; within: number };
+
+export interface WorkSummary {
+  work_id: string;
+  title: string;
+  original_title: string | null;
+  authors: string[];
+  language: string | null;
+  written: string | null;
+  /** Every version, the base first. */
+  versions: VersionSummary[];
   block_count: number;
   outline: OutlineEntry[];
   read_to: ReadMark | null;
   codex_count: number;
+}
+
+/** What one work has in common with the rest of the library. */
+export interface WorkLinks {
   shares_with: SharedEntries[];
-  has_historical_eras: boolean;
-  era_dates: string[];
+  names_to_check: NameMatch[];
 }
 
 export interface SharedEntries {
@@ -91,7 +131,6 @@ export interface LibraryOverview {
   overlays: OverlaySummary[];
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
-  names_to_check: NameMatch[];
 }
 
 export interface InlineMark {
@@ -117,11 +156,15 @@ export interface DocManifest {
   work_id: string;
   edition_id: string;
   title: string;
-  authors: string[];
+  contributors?: Contributor[];
   language: string;
+  published?: string;
+  license?: string;
+  credits?: string;
   source_format: string;
   source_sha256: string;
-  canonical_cite_scheme?: string | null;
+  block_count: number;
+  places?: PlacesInfo;
   outline: OutlineEntry[];
 }
 
@@ -158,6 +201,7 @@ export interface InlineMarkView {
 }
 
 export interface DocView {
+  work: WorkRecord;
   manifest: DocManifest;
   blocks: Block[];
   spans_by_block: Record<string, BlockSpanView[]>;

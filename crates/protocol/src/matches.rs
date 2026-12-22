@@ -167,7 +167,7 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
 
     let mut anchors = Vec::new();
     for (work_id, answers) in &fold_events(&library.events).name_answers {
-        let Some(doc) = library.docs.get(work_id) else {
+        let Some(doc) = library.base(work_id) else {
             continue;
         };
         let mut names = names_from_elsewhere(library, work_id);
@@ -211,46 +211,43 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
     );
 }
 
-/// Lists the names still to be answered, by book, most mentioned first. An entry its own book has
-/// not introduced yet is left out until it has.
-pub fn names_to_check(library: &LibraryState) -> Vec<NameMatch> {
-    let answers = fold_events(&library.events).name_answers;
-    let mut matches = Vec::new();
-    for doc in library.docs.values() {
-        let work_id = doc.work_id();
-        let mut names = names_from_elsewhere(library, work_id);
-        if let Some(answered) = answers.get(work_id) {
-            names.retain(|id, _| !answered.contains_key(id));
-        }
-        let limit = resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit);
-
-        let mut in_book = Vec::new();
-        for (id, mentions) in find_mentions(doc, &names) {
-            let Some(card) = resolve_node_at_marks(library, id).filter(|c| !c.spoiler_gated) else {
-                continue;
-            };
-            let mut spellings: Vec<String> = Vec::new();
-            for mention in &mentions {
-                if !spellings.iter().any(|s| s == mention.text()) {
-                    spellings.push(mention.text().to_owned());
-                }
-            }
-            in_book.push(NameMatch {
-                doc_id: work_id.to_owned(),
-                node_id: id.clone(),
-                label: card.label,
-                known_from: works_describing(library, id),
-                spellings,
-                mentions: mentions.len(),
-                quote: mentions
-                    .first()
-                    .filter(|m| m.block.ord <= limit)
-                    .map(|m| build_snippet(&m.block.text, m.start, m.end - m.start)),
-            });
-        }
-        in_book.sort_by_key(|m| std::cmp::Reverse(m.mentions));
-        matches.append(&mut in_book);
+/// Lists the names in a work still to be answered, most mentioned first. An entry its own book has
+/// not introduced yet is left out until it has. Searches the whole text.
+pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
+    let Some(doc) = library.base(work_id) else {
+        return Vec::new();
+    };
+    let mut names = names_from_elsewhere(library, work_id);
+    if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
+        names.retain(|id, _| !answered.contains_key(id));
     }
+    let limit = resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit);
+
+    let mut matches = Vec::new();
+    for (id, mentions) in find_mentions(doc, &names) {
+        let Some(card) = resolve_node_at_marks(library, id).filter(|c| !c.spoiler_gated) else {
+            continue;
+        };
+        let mut spellings: Vec<String> = Vec::new();
+        for mention in &mentions {
+            if !spellings.iter().any(|s| s == mention.text()) {
+                spellings.push(mention.text().to_owned());
+            }
+        }
+        matches.push(NameMatch {
+            doc_id: work_id.to_owned(),
+            node_id: id.clone(),
+            label: card.label,
+            known_from: works_describing(library, id),
+            spellings,
+            mentions: mentions.len(),
+            quote: mentions
+                .first()
+                .filter(|m| m.block.ord <= limit)
+                .map(|m| build_snippet(&m.block.text, m.start, m.end - m.start)),
+        });
+    }
+    matches.sort_by_key(|m| std::cmp::Reverse(m.mentions));
     matches
 }
 

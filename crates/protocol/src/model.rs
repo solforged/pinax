@@ -1,3 +1,5 @@
+use crate::places::PlacesInfo;
+use crate::works::{Contributor, Work};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -225,6 +227,8 @@ pub enum SourceFormat {
     Markdown,
     Tei,
     Plain,
+    /// A text built by Glossa.
+    Glossa,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,15 +245,29 @@ pub struct DocManifest {
     pub schema: u32,
     pub work_id: String,
     pub edition_id: String,
+    /// Title this version carries.
     pub title: String,
-    pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contributors: Vec<Contributor>,
     pub language: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
+    /// Credit line the source asks for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credits: Option<String>,
     pub source_format: SourceFormat,
     pub source_sha256: String,
+    /// Lets a library be listed without reading its texts.
+    pub block_count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub canonical_cite_scheme: Option<String>,
+    pub places: Option<PlacesInfo>,
     #[serde(default)]
     pub outline: Vec<OutlineEntry>,
+    /// Where a field came from, when not from the text itself.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub details_from: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +357,11 @@ impl CanonicalDoc {
             },
             cite_hint: Some(block.section_id.clone()),
         }
+    }
+
+    /// Whether `anchor` was made in this version of the work.
+    pub fn holds(&self, anchor: &DualKeyAnchor) -> bool {
+        anchor.doc_id == self.manifest.work_id && anchor.edition_id == self.manifest.edition_id
     }
 
     /// Resolves a block ID, canonical citation (`cite`), or section ID (first block in that section).
@@ -654,6 +677,9 @@ pub enum UserEvent {
         ts: DateTime<Utc>,
         host: String,
         doc_id: String,
+        /// Version `block_id` and `ord` are in; the base when not given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edition_id: Option<String>,
         block_id: String,
         ord: u32,
         #[serde(default)]
@@ -664,6 +690,8 @@ pub enum UserEvent {
         ts: DateTime<Utc>,
         host: String,
         doc_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edition_id: Option<String>,
         block_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
@@ -772,12 +800,19 @@ impl UserEvent {
 /// Complete in-memory view of a library plus optional curated OKF wiki pages.
 #[derive(Clone, Debug, Default)]
 pub struct LibraryState {
-    pub docs: BTreeMap<String, CanonicalDoc>,
+    pub works: BTreeMap<String, Work>,
     pub overlays: BTreeMap<String, OverlayBundle>,
     pub events: Vec<UserEvent>,
     pub wiki_pages: Vec<crate::interop::OkfPage>,
     /// Anchors set aside by `place_anchors` because the loaded edition has no unique match.
     pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,
+}
+
+impl LibraryState {
+    /// The base version of a work, whose blocks codex markers and reading positions refer to.
+    pub fn base(&self, work_id: &str) -> Option<&CanonicalDoc> {
+        self.works.get(work_id).map(|work| &work.base().doc)
+    }
 }
 
 #[cfg(test)]

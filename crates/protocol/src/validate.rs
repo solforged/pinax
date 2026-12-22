@@ -66,8 +66,12 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
     let mut report = ValidationReport::default();
 
     // 1. Validate canonical documents.
-    for (key, doc) in &library.docs {
-        let scope = format!("doc:{key}");
+    for doc in library
+        .works
+        .values()
+        .flat_map(|work| work.versions().map(|v| &v.doc))
+    {
+        let scope = format!("doc:{}/{}", doc.work_id(), doc.manifest.edition_id);
         if doc.manifest.schema != SCHEMA_VERSION {
             report.error(
                 &scope,
@@ -77,18 +81,8 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
                 ),
             );
         }
-        if !is_valid_id(&doc.manifest.work_id) {
-            report.error(&scope, format!("invalid work_id '{}'", doc.manifest.work_id));
-        }
-        if !is_valid_id(&doc.manifest.edition_id) {
-            report.error(
-                &scope,
-                format!("invalid edition_id '{}'", doc.manifest.edition_id),
-            );
-        }
 
         let mut seen_blocks = BTreeSet::new();
-        let mut expected_ord: Option<u32> = None;
         for block in &doc.blocks {
             if !is_valid_id(&block.id) {
                 report.error(&scope, format!("invalid block id '{}'", block.id));
@@ -96,19 +90,6 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             if !seen_blocks.insert(block.id.as_str()) {
                 report.error(&scope, format!("duplicate block id '{}'", block.id));
             }
-            if let Some(prev) = expected_ord
-                && block.ord <= prev
-            {
-                report.error(
-                    &scope,
-                    format!(
-                        "non-monotonic block ord {} after {} at block '{}'",
-                        block.ord, prev, block.id
-                    ),
-                );
-            }
-            expected_ord = Some(block.ord);
-
             for mark in &block.inline_marks {
                 if safe_slice(&block.text, mark.start, mark.end).is_none() {
                     report.error(
@@ -269,13 +250,14 @@ fn validate_anchor(
     library: &LibraryState,
     report: &mut ValidationReport,
 ) {
-    let Some(doc) = library.docs.get(&anchor.doc_id) else {
+    let Some(work) = library.works.get(&anchor.doc_id) else {
         report.warn(
             scope,
             format!("target doc '{}' is not loaded in library", anchor.doc_id),
         );
         return;
     };
+    let doc = &work.version_or_base(&anchor.edition_id).doc;
     let Some(block) = doc.block_by_id(&anchor.block_id) else {
         report.error(
             scope,
@@ -338,7 +320,7 @@ fn validate_markdown_links(
                 }
             }
             InlineLink::Passage { work_id, locator } => {
-                if let Some(doc) = library.docs.get(&work_id) {
+                if let Some(doc) = library.base(&work_id) {
                     if doc.resolve_locator(&locator).is_none() {
                         report.error(
                             scope,
@@ -411,7 +393,7 @@ fn validate_node_horizons(
                 );
                 continue;
             }
-            let Some(doc) = library.docs.get(work_id) else {
+            let Some(doc) = library.base(work_id) else {
                 report.warn(
                     &f_scope,
                     format!("reading_order horizon targets unloaded work '{work_id}'"),

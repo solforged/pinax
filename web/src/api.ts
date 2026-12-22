@@ -10,6 +10,7 @@ import type {
   ReadingPosition,
   ResolvedCard,
   SearchResults,
+  WorkLinks,
 } from "./types";
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -37,6 +38,11 @@ function appendHorizon(params: URLSearchParams, docId: string | null, horizon: H
 export const api = {
   getLibrary(): Promise<LibraryOverview> {
     return fetchJson("/api/v1/library");
+  },
+
+  /** Searches the book's whole text, so it is asked for one book at a time. */
+  getLinks(workId: string): Promise<WorkLinks> {
+    return fetchJson(`/api/v1/links?${new URLSearchParams({ doc_id: workId }).toString()}`);
   },
 
   getDoc(workId: string, section?: string): Promise<DocView> {
@@ -148,7 +154,7 @@ export const api = {
     doc_id: string;
     node_id: string;
     answer: NameAnswer;
-  }): Promise<LibraryOverview> {
+  }): Promise<WorkLinks> {
     return fetchJson("/api/v1/events/name-match", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

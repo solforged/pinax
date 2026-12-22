@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { describeReadTo, renderCatalogue, renderRuler } from "./catalogue";
+import { describeReadTo, renderCatalogue, renderLinks, renderRuler } from "./catalogue";
 import { escapeHtml } from "./markdown";
 import { type RailTab, renderRailPanel } from "./rail";
 import { renderDocument } from "./reader";
@@ -19,6 +19,8 @@ import type {
 } from "./types";
 
 interface AppState {
+  /** What the library page last showed. */
+  library: LibraryOverview | null;
   doc: DocView | null;
   horizon: HorizonParam;
   visibleRange: [number, number];
@@ -37,6 +39,7 @@ interface AppState {
 }
 
 const state: AppState = {
+  library: null,
   doc: null,
   horizon: { mode: "unrestricted" },
   visibleRange: [0, 0],
@@ -604,16 +607,22 @@ async function refreshCurrentDoc(): Promise<void> {
 }
 
 async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
-  let library;
+  let links;
   try {
-    library = await api.answerName({ doc_id: match.doc_id, node_id: match.node_id, answer });
+    links = await api.answerName({ doc_id: match.doc_id, node_id: match.node_id, answer });
   } catch (err) {
     showNotice(`Could not save your answer: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
   if (state.doc?.manifest.work_id === match.doc_id) state.docIsStale = true;
-  renderCatalogue(libraryEl, library, answerNameFromList);
-  libraryEl.querySelector<HTMLElement>(".name-answers button")?.focus({ preventScroll: true });
+  const picker = libraryEl.querySelector<HTMLSelectElement>(".name-checks select");
+  if (state.library && picker?.value === match.doc_id) {
+    const results = libraryEl.querySelector<HTMLElement>(".name-results")!;
+    renderLinks(results, state.library, links, answerNameFromList);
+    (results.querySelector<HTMLElement>(".name-answers button") ?? picker).focus({
+      preventScroll: true,
+    });
+  }
   if (answer === "unsure") return;
   showNotice(
     answer === "same" ? `Linked ${match.label}` : `Kept ${match.label} separate`,
@@ -625,13 +634,29 @@ function answerNameFromList(match: NameMatch, answer: NameAnswer): void {
   void answerName(match, answer);
 }
 
+async function findNames(workId: string, results: HTMLElement): Promise<void> {
+  results.textContent = "";
+  if (!workId || !state.library) return;
+  results.innerHTML = "<p>Searching…</p>";
+  const picker = libraryEl.querySelector<HTMLSelectElement>(".name-checks select");
+  try {
+    const links = await api.getLinks(workId);
+    if (picker?.value === workId) {
+      renderLinks(results, state.library, links, answerNameFromList);
+    }
+  } catch (err) {
+    results.innerHTML = `<p>Could not search: ${escapeHtml(String(err))}</p>`;
+  }
+}
+
 function showLibrary(library: LibraryOverview): void {
   rememberPlace();
   showSheet(null);
   tooltips.clearAll();
   hideNotice();
   selectionBar.hidden = true;
-  renderCatalogue(libraryEl, library, answerNameFromList);
+  state.library = library;
+  renderCatalogue(libraryEl, library, (workId, results) => void findNames(workId, results));
   root.dataset.view = "library";
   window.scrollTo({ top: 0 });
 }

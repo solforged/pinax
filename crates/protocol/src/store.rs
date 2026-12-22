@@ -7,8 +7,11 @@ use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayManifest,
     SCHEMA_VERSION, SpanAnchor, UserEvent,
 };
+use crate::places::PlaceRow;
 use crate::reanchor::place_anchors;
+use crate::works::{Work, WorkError, WorkRecord};
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -41,6 +44,18 @@ pub enum StoreError {
     Interop(#[from] InteropError),
     #[error("target file already exists: {0}")]
     AlreadyExists(PathBuf),
+    #[error("{dir}: {source}")]
+    Work {
+        dir: PathBuf,
+        #[source]
+        source: WorkError,
+    },
+    #[error("{0} holds a work or version under another name than its directory")]
+    WrongDirectory(PathBuf),
+    #[error(
+        "{0} already holds a text from a different source file; use another edition id, or remove that directory first to replace the text"
+    )]
+    DifferentSource(PathBuf),
 }
 
 /// Thin filesystem boundary over a Pinax library directory and optional OKF/Mneme wiki vault.
@@ -88,8 +103,8 @@ impl LibraryStore {
                 if !entry.is_dir() {
                     continue;
                 }
-                let doc = load_doc(&entry)?;
-                state.docs.insert(doc.manifest.work_id.clone(), doc);
+                let work = load_work(&entry)?;
+                state.works.insert(work.record.work_id.clone(), work);
             }
         }
 
@@ -119,9 +134,7 @@ impl LibraryStore {
         }
 
         // 4. Load optional curated OKF wiki pages from entities/ and concepts/
-        if let Some(ref wiki) = self.wiki_root {
-            state.wiki_pages = load_wiki_pages(wiki)?;
-        }
+        state.wiki_pages = self.load_wiki()?;
 
         Ok(state)
     }
@@ -129,6 +142,65 @@ impl LibraryStore {
     /// Loads a single document bundle directory directly (useful for re-anchoring against an alternate edition).
     pub fn load_doc_dir(dir: &Path) -> Result<CanonicalDoc, StoreError> {
         load_doc(dir)
+    }
+
+    /// Writes one version of a work, leaving its other versions alone. `record` is kept only for a
+    /// work that is new to the library. Refuses to replace a text that came from another source
+    /// file; writing the same one again is fine, since loading re-fits anchors when block
+    /// boundaries shift. Writes nothing if the version does not fit the work.
+    pub fn write_version(
+        &self,
+        record: &WorkRecord,
+        doc: &CanonicalDoc,
+        places: &[PlaceRow],
+    ) -> Result<PathBuf, StoreError> {
+        let work_dir = self.library_root.join("docs").join(&record.work_id);
+        let dir = work_dir.join(&doc.manifest.edition_id);
+        let manifest_path = dir.join("doc.json");
+        if manifest_path.exists() {
+            let existing: DocManifest = read_json(&manifest_path)?;
+            if existing.source_sha256 != doc.manifest.source_sha256 {
+                return Err(StoreError::DifferentSource(dir));
+            }
+        }
+        let record_path = work_dir.join("work.json");
+        let is_new = !record_path.exists();
+        let (record, mut docs) = if is_new {
+            (record.clone(), Vec::new())
+        } else {
+            read_work(&work_dir)?
+        };
+        docs.retain(|(other, _)| other.manifest.edition_id != doc.manifest.edition_id);
+        docs.push((doc.clone(), places.to_vec()));
+        let work = Work::new(record, docs).map_err(|source| StoreError::Work {
+            dir: dir.clone(),
+            source,
+        })?;
+
+        fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        write_jsonl(&dir.join("blocks.jsonl"), &doc.blocks)?;
+        let places_path = dir.join("places.jsonl");
+        if !places.is_empty() {
+            write_jsonl(&places_path, places)?;
+        } else if places_path.exists() {
+            fs::remove_file(&places_path).map_err(|source| StoreError::Io {
+                path: places_path,
+                source,
+            })?;
+        }
+        write_json(&manifest_path, &doc.manifest)?;
+        if is_new {
+            write_json(&record_path, &work.record)?;
+        }
+        Ok(dir)
+    }
+
+    /// Reads the wiki pages again, after one was added.
+    pub fn load_wiki(&self) -> Result<Vec<OkfPage>, StoreError> {
+        self.wiki_root.as_deref().map_or(Ok(Vec::new()), load_wiki_pages)
     }
 
     /// Appends one `UserEvent` to `events/<host>-YYYY-MM.jsonl`.
@@ -167,7 +239,7 @@ impl LibraryStore {
         node: &Node,
         body_text: Option<&str>,
         now: DateTime<Utc>,
-    ) -> Result<PathBuf, StoreError> {
+    ) -> Result<(PathBuf, UserEvent), StoreError> {
         let wiki = self.wiki_root.as_ref().ok_or_else(|| StoreError::Io {
             path: PathBuf::from("<wiki>"),
             source: std::io::Error::new(std::io::ErrorKind::NotFound, "wiki root not configured"),
@@ -187,14 +259,15 @@ impl LibraryStore {
             path: full.clone(),
             source,
         })?;
-        self.append_event(&UserEvent::PromoteWiki {
+        let event = UserEvent::PromoteWiki {
             schema: SCHEMA_VERSION,
             ts: now,
             host: self.host.clone(),
             node_id: node.id.clone(),
             rel_path,
-        })?;
-        Ok(full)
+        };
+        self.append_event(&event)?;
+        Ok((full, event))
     }
 
     /// Captures an opt-in study card directly into Mneme's `decks/<deck_id>.json`.
@@ -253,6 +326,65 @@ impl LibraryStore {
         })?;
         Ok(path)
     }
+}
+
+fn load_work(dir: &Path) -> Result<Work, StoreError> {
+    let (record, docs) = read_work(dir)?;
+    Work::new(record, docs).map_err(|source| StoreError::Work {
+        dir: dir.to_path_buf(),
+        source,
+    })
+}
+
+type WorkFiles = (WorkRecord, Vec<(CanonicalDoc, Vec<PlaceRow>)>);
+
+fn read_work(dir: &Path) -> Result<WorkFiles, StoreError> {
+    let is_named = |dir: &Path, id: &str| dir.file_name().is_some_and(|name| name == id);
+    let record: WorkRecord = read_json(&dir.join("work.json"))?;
+    if !is_named(dir, &record.work_id) {
+        return Err(StoreError::WrongDirectory(dir.to_path_buf()));
+    }
+    let mut docs = Vec::new();
+    for entry in sorted_dir_entries(dir)? {
+        if !entry.is_dir() {
+            continue;
+        }
+        let doc = load_doc(&entry)?;
+        if !is_named(&entry, &doc.manifest.edition_id) {
+            return Err(StoreError::WrongDirectory(entry));
+        }
+        docs.push((doc, read_jsonl_optional(&entry.join("places.jsonl"))?));
+    }
+    Ok((record, docs))
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
+    let mut out = serde_json::to_string_pretty(value).map_err(|source| StoreError::Json {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    out.push('\n');
+    fs::write(path, out).map_err(|source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn write_jsonl<T: Serialize>(path: &Path, rows: &[T]) -> Result<(), StoreError> {
+    let mut out = String::new();
+    for row in rows {
+        out.push_str(
+            &serde_json::to_string(row).map_err(|source| StoreError::Json {
+                path: path.to_path_buf(),
+                source,
+            })?,
+        );
+        out.push('\n');
+    }
+    fs::write(path, out).map_err(|source| StoreError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn load_doc(dir: &Path) -> Result<CanonicalDoc, StoreError> {
