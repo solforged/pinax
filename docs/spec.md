@@ -267,6 +267,10 @@ A quotation says that words in one text quote one address of another work: `{ an
 
 Since it names an address, a quotation holds in every version of the quoted work, whatever translation the quoting text uses.
 
+`pinax suggest-quotes WORK_ID [--in WORK_ID ...]` writes candidate quotations to `overlays/<WORK_ID>-suggested-quotes/`. It searches the base version of each other work if that version shares a language with an exactly addressed version of the quoted work, otherwise the first version that does. Repeat `--in` to search only selected works. For each candidate the command prints the quoting words and their match for review. The candidate names the most specific address the quoted version has, which may be much coarser than the words matched. The matcher can find different renderings in one language, but it cannot establish attribution: paraphrases and two authors quoting a third can look like quotations.
+
+Generated records do not appear in the reading view and never establish that an excerpt skips an address. Check each candidate's attribution, boundaries, and `in_part`, then change its `provenance` to `grounded` in `quotes.jsonl` to include it in the reading view. Rerunning the command replaces generated records for the selected works, but keeps checked records and does not suggest the same span again. An unchecked candidate that was deleted may be suggested again.
+
 What an excerpt skips is never stored. Two quotations in the order of the quoting text belong to one excerpt when the second quotes the same address or a later one, and they are in the same block, or in neighboring blocks with no words between them. The addresses between the two are skipped. This says only that the excerpt lacks them, not why, nor that the author passes over them elsewhere.
 
 ### 5.8 `perspectives.jsonl` (`Perspective`)

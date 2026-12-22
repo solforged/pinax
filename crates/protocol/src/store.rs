@@ -7,7 +7,7 @@ use crate::interop::{
 use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
-    OverlayManifest, SCHEMA_VERSION, SpanAnchor, UserEvent,
+    OverlayManifest, Quotation, SCHEMA_VERSION, SpanAnchor, UserEvent,
 };
 use crate::places::{PlaceRow, PlacesInfo};
 use crate::reanchor::place_anchors;
@@ -321,6 +321,22 @@ impl LibraryStore {
             .collect();
         move_all(&moves)?;
         Ok(id)
+    }
+
+    /// Writes an overlay that has only quotations, in place of what it had.
+    pub fn write_quotes(
+        &self,
+        manifest: &OverlayManifest,
+        quotes: &[Quotation],
+    ) -> Result<PathBuf, StoreError> {
+        let dir = self.library_root.join("overlays").join(&manifest.overlay_id);
+        fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
+            path: dir.clone(),
+            source,
+        })?;
+        write_json(&dir.join("overlay.json"), manifest)?;
+        write_jsonl(&dir.join("quotes.jsonl"), quotes)?;
+        Ok(dir)
     }
 
     /// Lists what was removed, the latest first.

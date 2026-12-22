@@ -820,7 +820,10 @@ fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
             provenance: Provenance::Grounded,
         }
     };
+    let mut suggestion = quotation(&library, "essay", "p1", "he says", "1.3");
+    suggestion.provenance = Provenance::Generated;
     let quotes = vec![
+        suggestion,
         quotation(&library, "essay", "p2", "Five.", "1.5"),
         quotation(&library, "essay", "p1", "Two", "1.2"),
         quotation(&library, "essay", "p1", "Fo", "1.4"),
@@ -882,7 +885,7 @@ fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
 
     assert_eq!(validate_library(&library).errors(), 0);
     let mut lost = library.clone();
-    lost.overlays.values_mut().next().unwrap().quotes[0].address = "1.9".into();
+    lost.overlays.values_mut().next().unwrap().quotes[1].address = "1.9".into();
     let report = validate_library(&lost);
     assert_eq!(report.errors(), 1);
     assert!(report.issues[0].message.contains("no address '1.9'"));

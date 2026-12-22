@@ -5,7 +5,7 @@
 //! stored.
 
 use crate::details::Corrections;
-use crate::model::{HistoricalDate, LibraryState, Quotation};
+use crate::model::{HistoricalDate, LibraryState, Provenance, Quotation};
 use crate::places::{Place, Position};
 use crate::resolve::{PieceView, utf8_byte_to_utf16};
 use crate::works::{Version, Work};
@@ -86,7 +86,8 @@ pub(crate) fn quoted_view(
     }
     let mut by_reader: BTreeMap<&str, Vec<&Quotation>> = BTreeMap::new();
     for quote in library.overlays.values().flat_map(|o| &o.quotes) {
-        if quote.work_id == work.record.work_id {
+        // Suggestions are for review. They cannot establish a quotation or an omission.
+        if quote.work_id == work.record.work_id && quote.provenance != Provenance::Generated {
             by_reader.entry(&quote.anchor.doc_id).or_default().push(quote);
         }
     }

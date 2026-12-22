@@ -1,0 +1,937 @@
+{
+  "preface": {
+    "manifest": {
+      "schema": 1,
+      "work_id": "marx-preface-1859",
+      "edition_id": "ryazanskaya-en",
+      "title": "Preface to A Contribution to the Critique of Political Economy",
+      "language": "en",
+      "source_format": "plain",
+      "source_sha256": "d2fc5c8a2d78a4cd0a7f40a3c310e0d9f6c785f33d05c463bd968ebc49520ceb",
+      "block_count": 15,
+      "outline": [],
+      "contributors": [
+        {
+          "name": "S. W. Ryazanskaya",
+          "role": "translator"
+        }
+      ],
+      "published": "1977 (Progress Publishers; written Jan 1859)",
+      "credits": "Marxists Internet Archive (after Progress Publishers)",
+      "places": {
+        "source": "native"
+      }
+    },
+    "blocks": [
+      {
+        "id": "pref.h",
+        "ord": 0,
+        "section_id": "excerpt",
+        "kind": "heading",
+        "text": "Preface"
+      },
+      {
+        "id": "pref.p01",
+        "ord": 1,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "I examine the system of bourgeois economy in the following order: capital, landed property, wage-labour; the State, foreign trade, world market."
+      },
+      {
+        "id": "pref.p02",
+        "ord": 2,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "The economic conditions of existence of the three great classes into which modern bourgeois society is divided are analysed under the first three headings; the interconnection of the other three headings is self-evident. The first part of the first book, dealing with Capital, comprises the following chapters: 1. The commodity, 2. Money or simple circulation; 3. Capital in general. The present part consists of the first two chapters. The entire material lies before me in the form of monographs, which were written not for publication but for self-clarification at widely separated periods; their remoulding into an integrated whole according to the plan I have indicated will depend upon circumstances."
+      },
+      {
+        "id": "pref.p03",
+        "ord": 3,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "A general introduction, which I had drafted, is omitted, since on further consideration it seems to me confusing to anticipate results which still have to be substantiated, and the reader who really wishes to follow me will have to decide to advance from the particular to the general. A few brief remarks regarding the course of my study of political economy are appropriate here."
+      },
+      {
+        "id": "pref.p04",
+        "ord": 4,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "Although I studied jurisprudence, I pursued it as a subject subordinated to philosophy and history. In the year 1842-43, as editor of the Rheinische Zeitung, I first found myself in the embarrassing position of having to discuss what is known as material interests. The deliberations of the Rhenish Landtag on forest thefts and the division of landed property; the official polemic started by Herr von Schaper, then Oberprasident of the Rhine Province, against the Rheinische Zeitung about the condition of the Moselle peasantry, and finally the debates on free trade and protective tariffs caused me in the first instance to turn my attention to economic questions. On the other hand, at that time when good intentions “to push forward” often took the place of factual knowledge, an echo of French socialism and communism, slightly tinged by philosophy, was noticeable in the Rheinische Zeitung. I objected to this dilettantism, but at the same time frankly admitted in a controversy with the Allgemeine Augsburger Zeitung that my previous studies did not allow me to express any opinion on the content of the French theories. When the publishers of the Rheinische Zeitung conceived the illusion that by a more compliant policy on the part of the paper it might be possible to secure the abrogation of the death sentence passed upon it, I eagerly grasped the opportunity to withdraw from the public stage to my study."
+      },
+      {
+        "id": "pref.p05",
+        "ord": 5,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "The first work which I undertook to dispel the doubts assailing me was a critical re-examination of the Hegelian philosophy of law; the introduction to this work being published in the Deutsch-Franzosische Jahrbucher issued in Paris in 1844. My inquiry led me to the conclusion that neither legal relations nor political forms could be comprehended whether by themselves or on the basis of a so-called general development of the human mind, but that on the contrary they originate in the material conditions of life, the totality of which Hegel, following the example of English and French thinkers of the eighteenth century, embraces within the term “civil society”; that the anatomy of this civil society, however, has to be sought in political economy. The study of this, which I began in Paris, I continued in Brussels, where I moved owing to an expulsion order issued by M. Guizot. The general conclusion at which I arrived and which, once reached, became the guiding principle of my studies can be summarised as follows."
+      },
+      {
+        "id": "pref.p06",
+        "ord": 6,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "In the social production of their existence, men inevitably enter into definite relations, which are independent of their will, namely relations of production appropriate to a given stage in the development of their material forces of production. The totality of these relations of production constitutes the economic structure of society, the real foundation, on which arises a legal and political superstructure and to which correspond definite forms of social consciousness. The mode of production of material life conditions the general process of social, political and intellectual life. It is not the consciousness of men that determines their existence, but their social existence that determines their consciousness. At a certain stage of development, the material productive forces of society come into conflict with the existing relations of production or – this merely expresses the same thing in legal terms – with the property relations within the framework of which they have operated hitherto. From forms of development of the productive forces these relations turn into their fetters. Then begins an era of social revolution. The changes in the economic foundation lead sooner or later to the transformation of the whole immense superstructure."
+      },
+      {
+        "id": "pref.p07",
+        "ord": 7,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "In studying such transformations it is always necessary to distinguish between the material transformation of the economic conditions of production, which can be determined with the precision of natural science, and the legal, political, religious, artistic or philosophic – in short, ideological forms in which men become conscious of this conflict and fight it out. Just as one does not judge an individual by what he thinks about himself, so one cannot judge such a period of transformation by its consciousness, but, on the contrary, this consciousness must be explained from the contradictions of material life, from the conflict existing between the social forces of production and the relations of production. No social order is ever destroyed before all the productive forces for which it is sufficient have been developed, and new superior relations of production never replace older ones before the material conditions for their existence have matured within the framework of the old society."
+      },
+      {
+        "id": "pref.p08",
+        "ord": 8,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "Mankind thus inevitably sets itself only such tasks as it is able to solve, since closer examination will always show that the problem itself arises only when the material conditions for its solution are already present or at least in the course of formation. In broad outline, the Asiatic, ancient,[A] feudal and modern bourgeois modes of production may be designated as epochs marking progress in the economic development of society. The bourgeois mode of production is the last antagonistic form of the social process of production – antagonistic not in the sense of individual antagonism but of an antagonism that emanates from the individuals' social conditions of existence – but the productive forces developing within bourgeois society create also the material conditions for a solution of this antagonism. The prehistory of human society accordingly closes with this social formation."
+      },
+      {
+        "id": "pref.p09",
+        "ord": 9,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "Frederick Engels, with whom I maintained a constant exchange of ideas by correspondence since the publication of his brilliant essay on the critique of economic categories (printed in the Deutsch-Französische Jahrbücher, arrived by another road (compare his Lage der arbeitenden Klasse in England) at the same result as I, and when in the spring of 1845 he too came to live in Brussels, we decided to set forth together our conception as opposed to the ideological one of German philosophy, in fact to settle accounts with our former philosophical conscience. The intention was carried out in the form of a critique of post-Hegelian philosophy. The manuscript [The German Ideology], two large octavo volumes, had long ago reached the publishers in Westphalia when we were informed that owing to changed circumstances it could not be printed. We abandoned the manuscript to the gnawing criticism of the mice all the more willingly since we had achieved our main purpose – self-clarification. Of the scattered works in which at that time we presented one or another aspect of our views to the public, I shall mention only the Manifesto of the Communist Party, jointly written by Engels and myself, and a Discours sur le libre echange, which I myself published. The salient points of our conception were first outlined in an academic, although polemical, form in my Misere de la philosophie..., this book which was aimed at Proudhon appeared in 1847. The publication of an essay on Wage-Labour [Wage-Labor and Capital] written in German in which I combined the lectures I had held on this subject at the German Workers' Association in Brussels, was interrupted by the February Revolution and my forcible removal from Belgium in consequence."
+      },
+      {
+        "id": "pref.p10",
+        "ord": 10,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "The publication of the Neue Rheinische Zeitung in 1848 and 1849 and subsequent events cut short my economic studies, which I could only resume in London in 1850. The enormous amount of material relating to the history of political economy assembled in the British Museum, the fact that London is a convenient vantage point for the observation of bourgeois society, and finally the new stage of development which this society seemed to have entered with the discovery of gold in California and Australia, induced me to start again from the very beginning and to work carefully through the new material. These studies led partly of their own accord to apparently quite remote subjects on which I had to spend a certain amount of time. But it was in particular the imperative necessity of earning my living which reduced the time at my disposal. My collaboration, continued now for eight years, with the New York Tribune, the leading Anglo-American newspaper, necessitated an excessive fragmentation of my studies, for I wrote only exceptionally newspaper correspondence in the strict sense. Since a considerable part of my contributions consisted of articles dealing with important economic events in Britain and on the continent, I was compelled to become conversant with practical detail which, strictly speaking, lie outside the sphere of political economy."
+      },
+      {
+        "id": "pref.p11",
+        "ord": 11,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "This sketch of the course of my studies in the domain of political economy is intended merely to show that my views – no matter how they may be judged and how little they conform to the interested prejudices of the ruling classes – are the outcome of conscientious research carried on over many years. At the entrance to science, as at the entrance to hell, the demand must be made:"
+      },
+      {
+        "id": "pref.p12",
+        "ord": 12,
+        "section_id": "excerpt",
+        "kind": "verse",
+        "text": "Qui si convien lasciare ogni sospetto Ogni vilta convien che qui sia morta."
+      },
+      {
+        "id": "pref.p13",
+        "ord": 13,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "[From Dante, Divina Commedia: Here must all distrust be left; All cowardice must here be dead.]"
+      },
+      {
+        "id": "pref.p14",
+        "ord": 14,
+        "section_id": "excerpt",
+        "kind": "paragraph",
+        "text": "Karl Marx London, January 1859"
+      }
+    ]
+  },
+  "places": [
+    {
+      "block": "pref.p01",
+      "at": [
+        [
+          0,
+          "1.1"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p02",
+      "at": [
+        [
+          0,
+          "1.2"
+        ],
+        [
+          221,
+          "1.3"
+        ],
+        [
+          384,
+          "1.4"
+        ],
+        [
+          437,
+          "1.5"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p03",
+      "at": [
+        [
+          0,
+          "2.1"
+        ],
+        [
+          286,
+          "2.2"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p04",
+      "at": [
+        [
+          0,
+          "3.1"
+        ],
+        [
+          100,
+          "3.2"
+        ],
+        [
+          266,
+          "3.3"
+        ],
+        [
+          667,
+          "3.4"
+        ],
+        [
+          901,
+          "3.5"
+        ],
+        [
+          1132,
+          "3.6"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p05",
+      "at": [
+        [
+          0,
+          "4.1"
+        ],
+        [
+          242,
+          "4.2"
+        ],
+        [
+          760,
+          "4.3"
+        ],
+        [
+          891,
+          "4.4"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p06",
+      "at": [
+        [
+          0,
+          "4.5"
+        ],
+        [
+          247,
+          "4.6"
+        ],
+        [
+          478,
+          "4.7"
+        ],
+        [
+          593,
+          "4.8"
+        ],
+        [
+          725,
+          "4.9"
+        ],
+        [
+          1013,
+          "4.10"
+        ],
+        [
+          1105,
+          "4.11"
+        ],
+        [
+          1146,
+          "4.12"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p07",
+      "at": [
+        [
+          0,
+          "4.13"
+        ],
+        [
+          370,
+          "4.14"
+        ],
+        [
+          719,
+          "4.15"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p08",
+      "at": [
+        [
+          0,
+          "4.16"
+        ],
+        [
+          260,
+          "4.17"
+        ],
+        [
+          436,
+          "4.18"
+        ],
+        [
+          819,
+          "4.19"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p09",
+      "at": [
+        [
+          0,
+          "5.1"
+        ],
+        [
+          562,
+          "5.2"
+        ],
+        [
+          647,
+          "5.3"
+        ],
+        [
+          844,
+          "5.4"
+        ],
+        [
+          995,
+          "5.5"
+        ],
+        [
+          1263,
+          "5.6"
+        ],
+        [
+          1452,
+          "5.7"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p10",
+      "at": [
+        [
+          0,
+          "6.1"
+        ],
+        [
+          162,
+          "6.2"
+        ],
+        [
+          602,
+          "6.3"
+        ],
+        [
+          733,
+          "6.4"
+        ],
+        [
+          843,
+          "6.5"
+        ],
+        [
+          1089,
+          "6.6"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p11",
+      "at": [
+        [
+          0,
+          "7.1"
+        ],
+        [
+          306,
+          "7.2"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p12",
+      "at": [
+        [
+          0,
+          "8.1"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p13",
+      "at": [
+        [
+          0,
+          "8.2"
+        ]
+      ]
+    },
+    {
+      "block": "pref.p14",
+      "at": [
+        [
+          0,
+          "8.3"
+        ]
+      ]
+    }
+  ],
+  "readers": [
+    {
+      "manifest": {
+        "schema": 1,
+        "work_id": "lenin-friends-of-the-people-1894",
+        "edition_id": "collected-works-en",
+        "title": "What the “Friends of the People” Are and How They Fight the Social-Democrats",
+        "language": "en",
+        "source_format": "plain",
+        "source_sha256": "d2da60a98cf236efb709a92371181075d02bc8225d71e9458ee17c4f6f6d0238",
+        "block_count": 4,
+        "outline": [],
+        "published": "Collected Works, vol. 1",
+        "credits": "Marxists Internet Archive"
+      },
+      "blocks": [
+        {
+          "id": "part-i.p015",
+          "ord": 0,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Now let us examine this basic idea of Capital, which our subjective philosopher so adroitly tried to evade. In what, properly speaking, does the concept of the economic formation of society consist? and in what sense can and must the development of such a formation be regarded as a process of natural history?—such are the questions that now confront us. I have already pointed out that from the standpoint of the old (not old for Russia) economists and sociologists, the concept of the economic formation of society is entirely superfluous: they talk of society in general, they argue with the Spencers about the nature of society in general, about the aim and essence of society in general, and so forth. In their reasonings, these subjective sociologists rely on arguments such as—the aim of society is to benefit all its members, that justice, therefore, demands such and such an organisation, and that a system that is out of harmony with this ideal organisation (“Sociology must start with some utopia”—these words of Mr. Mikhailovsky’s, one of the authors of the subjective method, splendidly typify the essence of their methods) is abnormal and should be set aside. “The essential task of sociology,” Mr. Mikhailovsky, for instance, argues, “is to ascertain the social conditions under which any particular requirement of human nature is satisfied.” As you see, what interests this sociologist is only a society that satisfies human nature, and not at all some strange formations of society, which, moreover, may be based on a phenomenon so out of harmony with “human nature” as the enslavement of the majority by the minority. You also see that from the standpoint of this sociologist there can be no question of regarding the development of society as a process of natural history. (“Having accepted something as desirable or undesirable, the sociologist must discover the conditions under which the desirable can be realised, or the undesirable eliminated”—“under which such and such ideals can be realised”—this same Mr. Mikhailovsky reasons.) What is more, there can be no talk even of development, but only of various deviations from the “desirable,” of “defects” that have occurred in history as a result ... as a result of the fact that people were not clever enough, were unable properly to understand what human nature demands, were unable to discover the conditions for the realisation of such a rational system. It is obvious that Marx’s basic idea that the development of the social-economic formations is a process of natural history cuts at the very root of this childish morality which lays claim to the title of sociology. By what means did Marx arrive at this basic idea? He did so by singling out the economic sphere from the various spheres of social life, by singling out production relations from all social relations as being basic, primary, determining all other relations. Marx himself has described the course of his reasoning on this question as follows:"
+        },
+        {
+          "id": "part-i.p016",
+          "ord": 1,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "“The first work which I undertook for a solution of the doubts which assailed me was a critical review of the Hegelian philosophy of right....[20] My investigation led to the result that legal relations as well as forms of state are to be grasped neither from themselves nor from the so-called general development of the human mind, but rather have their roots in the material conditions of life, the sum-total of which Hegel, following the example of the Englishmen and Frenchmen of the eighteenth century, combines under the name of civil society, that, however, the anatomy of civil society is to be sought in political economy.... The general result at which I arrived ... can be briefly formulated as follows: in the social production of their life, men enter into definite relations ... relations of production which correspond to a definite stage of development of their material productive forces. The sum-total of these relations of production constitutes the economic structure of society, the real foundation, on which rises a legal and political superstructure and to which correspond definite forms of social consciousness. The mode of production of material life conditions the social, political and intellectual life process in general. It is not the consciousness of men that determines their being, but, on the contrary, their social being that determines their consciousness. At a certain stage of their development, the material productive forces of society come in conflict with the existing relations of production, or—what is but a legal expression for the same thing—with the property relations within which they have been at work hitherto. From forms of development of the productive forces these relations turn into their fetters. Then begins an epoch of social revolution. With the change of the economic foundation the entire immense superstructure is more or less rapidly transformed. In considering such transformations, a distinction should always be made between the material transformation of the conditions of production, which should be established in terms of natural science, and the legal, political, religious, aesthetic or philosophic—in short, ideological—forms in which men become conscious of this conflict and fight it out. Just as our opinion of an individual is not based on what he thinks of himself, so can we not judge of such a period of transformation by its own consciousness; on the contrary, this consciousness must be explained rather from the contradictions of material life, from the existing conflict between the social productive forces and the relations of production. ... In broad outlines Asiatic, ancient, feudal, and modern bourgeois modes of production can be designated as progressive epochs in the economic formation of society.”[21]"
+        },
+        {
+          "id": "part-i.p017",
+          "ord": 2,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "This idea of materialism in sociology was in itself a stroke of genius. Naturally, for the time being it was only a hypothesis, but one which first created the possibility of a strictly scientific approach to historical and social problems. Hitherto, not knowing how to get down to the simplest primary relations such as those of production, the sociologists undertook the direct investigation and study of political and legal forms, stumbled on the fact that these forms emerge from certain of mankind’s ideas in the period in question—and there they stopped; it appeared as if social relations are consciously established by men. But this conclusion, fully expressed in the idea of the Contract social[22] (traces of which are very noticeable in all systems of utopian socialism), was in complete contradiction to all historical observations. It never has been the case, nor is it so now, that the members of society conceive the sum-total of the social relations in which they live as something definite, integral, pervaded by some principle; on the contrary, the mass of people adapt themselves to these relations unconsciously, and have so little conception of them as specific historical social relations that, for instance, an explanation of the exchange relations under which people have lived for centuries was found only in very recent times. Materialism removed this contradiction by carrying the analysis deeper, to the origin of mans social ideas themselves; and its conclusion that the course of ideas depends on the course of things is the only one compatible with scientific psychology. Further, and from yet another aspect, this hypothesis was the first to elevate sociology to the level of a science. Hitherto, sociologists had found it difficult to distinguish the important and the unimportant in the complex network of social phenomena (that is the root of subjectivism in sociology) and had been unable to discover any objective criterion for such a demarcation. Materialism provided an absolutely objective criterion by singling out “production relations” as the structure of society, and by making it possible to apply to these relations that general scientific criterion of recurrence whose applicability to sociology the subjectivists denied. So long as they confined themselves to ideological social relations (i.e., such as, before taking shape, pass through mans consciousness[2]) they could not observe recurrence and regularity in the social phenomena of the various countries, and their science was at best only a description of these phenomena, a collection of raw material. The analysis of material social relations (i.e., of those that take shape without passing through mans consciousness: when exchanging products men enter into production relations without even realising that there is a social relation of production here)—the analysis of material social relations at once made it possible to observe recurrence and regularity and to generalise the systems of the various countries in the single fundamental concept: social formation. It was this generalisation alone that made it possible to proceed from the description of social phenomena (and their evaluation from the standpoint of an ideal) to their strictly scientific analysis, which isolates, let us say by way of example, that which distinguishes one capitalist country from another and investigates that which is common to all of them."
+        },
+        {
+          "id": "part-i.p117",
+          "ord": 3,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "The article referred to is K. Marx’s A Criticism of Hegel’s Philosophy of Law, written in Kreuznach in the summer of 1843. The Institute of Marxism-Leninism at the C.C. C.P.S.U. possesses the unfinished manuscript of this essay containing an exhaustive critical analysis of §§ 261-313 of Hegel’s Principles of the Philosophy of Law. Marx intended to prepare for publication an extensive essay, A Criticism of Hegel’s Philosophy of Law, following the appearance, of the Introduction to this work in the Deutsch-Französische Jahrbucher (German-French Yearbooks) in 1844. He was, however, unable to carry out his intention. Marx’s manuscript was published for the first time in the language of the original in 1927, by the Institute of Marxism-Leninism."
+        }
+      ],
+      "expected": [
+        [
+          "part-i.p016",
+          "4.1",
+          3,
+          140
+        ],
+        [
+          "part-i.p016",
+          "4.2",
+          149,
+          632
+        ],
+        [
+          "part-i.p016",
+          "4.4",
+          637,
+          715
+        ],
+        [
+          "part-i.p016",
+          "4.5",
+          717,
+          907
+        ],
+        [
+          "part-i.p016",
+          "4.6",
+          908,
+          1138
+        ],
+        [
+          "part-i.p016",
+          "4.7",
+          1139,
+          1253
+        ],
+        [
+          "part-i.p016",
+          "4.8",
+          1254,
+          1395
+        ],
+        [
+          "part-i.p016",
+          "4.9",
+          1396,
+          1669
+        ],
+        [
+          "part-i.p016",
+          "4.10",
+          1670,
+          1761
+        ],
+        [
+          "part-i.p016",
+          "4.11",
+          1762,
+          1804
+        ],
+        [
+          "part-i.p016",
+          "4.12",
+          1805,
+          1918
+        ],
+        [
+          "part-i.p016",
+          "4.13",
+          1919,
+          2276
+        ],
+        [
+          "part-i.p016",
+          "4.14",
+          2277,
+          2637
+        ],
+        [
+          "part-i.p016",
+          "4.17",
+          2642,
+          2804
+        ]
+      ]
+    },
+    {
+      "manifest": {
+        "schema": 1,
+        "work_id": "bernstein-evolutionary-socialism-1899",
+        "edition_id": "harvey-en",
+        "title": "Evolutionary Socialism",
+        "language": "en",
+        "source_format": "plain",
+        "source_sha256": "5627c92bf25a801c21f561dfd00e2181f85442e6dda1aa7104894084d2fef043",
+        "block_count": 4,
+        "outline": [],
+        "contributors": [
+          {
+            "name": "Edith C. Harvey",
+            "role": "translator"
+          }
+        ],
+        "published": "1907",
+        "credits": "Marxists Internet Archive"
+      },
+      "blocks": [
+        {
+          "id": "chapter-1.p017",
+          "ord": 0,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "The application of materialism to the interpretation of history means then, first of all, belief in the inevitableness of all historical events and developments. The question is only, in what manner the inevitable is accomplished in human history, what element of force or what factors of force speak the decisive word, what is the relation of the different factors of force to one another, what part in history falls to the share of nature, of political economy, of legal organisations, of ideas."
+        },
+        {
+          "id": "chapter-1.p018",
+          "ord": 1,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Marx, in the already quoted passage gives the answer, that he designates as the determining factor, the material productive forces and the conditions of production among men at the time. “The method of production of the material things of life settles generally the social, political, and spiritual process of life. It is not the consciousness of men that determines their mode of existence, but on the contrary their social existence that determines [the nature of] their consciousness. At a certain stage in their development the material productive forces of society come into opposition with the existing conditions of production or, which is only a legal expression for it, with the relations of property within which they have hitherto moved. From forms of development of the forces of production, these relations change into fetters. Then enters an epoch of social revolution. With the change of the economic foundation the whole gigantic superstructure (the legal and political organisations to which certain social forms of consciousness correspond) is more slowly or more quickly overthrown. One form of society never perishes before all the productive forces are evolved for which it is sufficiently comprehensive, and new or higher conditions of production never step on to the scene before the material conditions of existence of the same have come to light out of the womb of the old society. The bourgeois relations of production are the last antagonistic form of the social process of production ..... but the productive forces developing in the heart of the bourgeois society create at the same time the material conditions for the solution of this antagonism. The previous history of human society, therefore, terminates with this form of society. [1]"
+        },
+        {
+          "id": "chapter-1.p019",
+          "ord": 2,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "It must first be observed by anticipation that the concluding sentence and the word “last” in the preceding sentence are not capable of proof but are hypotheses more or less well founded. But they are not essential to the theory and even belong much more to the applications of it, and they may therefore be passed over here."
+        },
+        {
+          "id": "chapter-1.p020",
+          "ord": 3,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "If we look at the other sentences we are struck, above all, by their dogmatic wording, except the phrase the “more slowly or more quickly” (which indeed hides a good deal). In the second of the quoted sentences “consciousness” and “existence” are so sharply opposed that we are nearly driven to conclude that men were regarded solely as living agents of historical powers whose work they carry out positively against their knowledge and will. And this is only partly modified by a sentence omitted here as of secondary consideration in which is emphasised the need of discriminating in social revolutions between the material revolution in the conditions of production and the “ideologistic forms” in which men become conscious of this conflict and fight it out. On the whole the consciousness and will of men appear to be a very subordinate factor of the material movement."
+        }
+      ],
+      "expected": [
+        [
+          "chapter-1.p018",
+          "4.7",
+          190,
+          317
+        ],
+        [
+          "chapter-1.p018",
+          "4.8",
+          318,
+          489
+        ],
+        [
+          "chapter-1.p018",
+          "4.9",
+          490,
+          750
+        ],
+        [
+          "chapter-1.p018",
+          "4.10",
+          751,
+          842
+        ],
+        [
+          "chapter-1.p018",
+          "4.11",
+          843,
+          885
+        ],
+        [
+          "chapter-1.p018",
+          "4.12",
+          886,
+          1103
+        ],
+        [
+          "chapter-1.p018",
+          "4.15",
+          1104,
+          1408
+        ],
+        [
+          "chapter-1.p018",
+          "4.18",
+          1409,
+          1679
+        ],
+        [
+          "chapter-1.p018",
+          "4.19",
+          1680,
+          1767
+        ]
+      ]
+    },
+    {
+      "manifest": {
+        "schema": 1,
+        "work_id": "lenin-karl-marx-1914",
+        "edition_id": "collected-works-en",
+        "title": "Karl Marx",
+        "language": "en",
+        "source_format": "plain",
+        "source_sha256": "c4930b8f3200939ba2fdbc6be9735835c69e3997076f1f8d676ca8d83fc572a9",
+        "block_count": 5,
+        "outline": [],
+        "contributors": [
+          {
+            "name": "Clemence Dutt",
+            "role": "translator"
+          }
+        ],
+        "published": "Collected Works, vol. 21",
+        "credits": "Marxists Internet Archive"
+      },
+      "blocks": [
+        {
+          "id": "doctrine.p019",
+          "ord": 0,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "A realization of the inconsistency, incompleteness, and onesidedness of the old materialism convinced Marx of the necessity of \"bringing the science of society... into harmony with the materialist foundation, and of reconstructing it thereupon.\"[5] Since materialism in general explains consciousness as the outcome of being, and not conversely, then materialism as applied to the social life of mankind has to explain social consciousness as the outcome of social being. \"Technology,\" Marx writes (Capital, Vol. I), \"discloses man's mode of dealing with Nature, the immediate process of production by which he sustains his life, and thereby also lays bare the mode of formation of his social relations, and of the mental conceptions that flow from them.\"[6] In the preface to his Contribution to the Critique of Political Economy, Marx gives an integral formulation of the fundamental principles of materialism as applied to human society and its history, in the following words:"
+        },
+        {
+          "id": "doctrine.p020",
+          "ord": 1,
+          "section_id": "excerpt",
+          "kind": "blockquote",
+          "text": "\"In the social production of their life, men enter into definite relations that are indispensable and independent of their will, relations of production which correspond to a definite stage of development of their material productive forces."
+        },
+        {
+          "id": "doctrine.p021",
+          "ord": 2,
+          "section_id": "excerpt",
+          "kind": "blockquote",
+          "text": "\"The sum total of these relations of production constitutes the economic structure of society, the real foundation, on which rises a legal and political superstructure and to which correspond definite forms of social consciousness. The mode of production of material life conditions the social, political and intellectual life process in general. It is not the consciousness of men that determines their being, but, on the contrary, their social being that determines their consciousness. At a certain stage of their development, the material productive forces of society come in conflict with the existing relations of production, or—what is but a legal expression for the same thing—with the property relations within which they have been at work hitherto. From forms of development of the productive forces these relations turn into their fetters. Then begins an epoch of social revolution. With the change of the economic foundation the entire immense superstructure is more or less rapidly transformed. In considering such transformations a distinction should always be made between the material transformation of the economic conditions of production, which can be determined with the precision of natural science, and the legal, political, religious, aesthetic or philosophic—in short, ideological forms in which men become conscious of this conflict and fight it out."
+        },
+        {
+          "id": "doctrine.p022",
+          "ord": 3,
+          "section_id": "excerpt",
+          "kind": "blockquote",
+          "text": "\"Just as our opinion of an individual is not based on what he thinks of himself, so we cannot judge of such a period of transformation by its own consciousness; on the contrary, this consciousness must be explained rather from the contradictions of material life, from the existing conflict between the social productive forces and the relations of production.... In broad outlines, Asiatic, ancient, feudal, and modern bourgeois modes of production can be designated as progressive epochs in the economic formation of society.\"[7] [Cf. Marx's brief formulation in a letter to Engels dated July 7, 1866: \"Our theory that the organization of labor is determined by the means of production.\"]"
+        },
+        {
+          "id": "doctrine.p023",
+          "ord": 4,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "The discovery of the materialist conception of history, or more correctly, the consistent continuation and extension of materialism into the domain of social phenomena, removed the two chief shortcomings in earlier historical theories. In the first place, the latter at best examined only the ideological motives in the historical activities of human beings, without investigating the origins of those motives, or ascertaining the objective laws governing the development of the system of social relations, or seeing the roots of these relations in the degree of development reached by material production; in the second place, the earlier theories did not embrace the activities of the masses of the population, whereas historical materialism made it possible for the first time to study with scientific accuracy the social conditions of the life of the masses, and the changes in those conditions. At best, pre-Marxist \"sociology\" and historiography brought forth an accumulation of raw facts, collected at random, and a description of individual aspects of the historical process. By examining the totality of opposing tendencies, by reducing them to precisely definable conditions of life and production of the various classes of individual aspects of the historical process. By examining the choice of a particular \"dominant\" idea or in its interpretation, and by revealing that, without exception, all ideas and all the various tendencies stem from the condition of the material forces of production, Marxism indicated the way to an all-embracing and comprehensive study of the process of the rise, development, and decline of socio-economic systems. People make their own history but what determines the motives of people, of the mass of people—i.e., what is the sum total of all these clashes in the mass of human societies? What are the objective conditions of production of material life that form the basis of all man's historical activity? What is the law of development of these conditions? To all these Marx drew attention and indicated the way to a scientific study of history as a single process which, with all its immense variety and contradictoriness, is governed by definite laws."
+        }
+      ],
+      "expected": [
+        [
+          "doctrine.p020",
+          "4.5",
+          1,
+          241
+        ],
+        [
+          "doctrine.p021",
+          "4.6",
+          1,
+          231
+        ],
+        [
+          "doctrine.p021",
+          "4.7",
+          232,
+          346
+        ],
+        [
+          "doctrine.p021",
+          "4.8",
+          347,
+          488
+        ],
+        [
+          "doctrine.p021",
+          "4.9",
+          489,
+          762
+        ],
+        [
+          "doctrine.p021",
+          "4.10",
+          763,
+          854
+        ],
+        [
+          "doctrine.p021",
+          "4.11",
+          855,
+          897
+        ],
+        [
+          "doctrine.p021",
+          "4.12",
+          898,
+          1011
+        ],
+        [
+          "doctrine.p021",
+          "4.13",
+          1012,
+          1381
+        ],
+        [
+          "doctrine.p022",
+          "4.14",
+          1,
+          360
+        ],
+        [
+          "doctrine.p022",
+          "4.17",
+          364,
+          527
+        ]
+      ]
+    },
+    {
+      "manifest": {
+        "schema": 1,
+        "work_id": "stalin-dialectical-historical-materialism-1938",
+        "edition_id": "mia-en",
+        "title": "Dialectical and Historical Materialism",
+        "language": "en",
+        "source_format": "plain",
+        "source_sha256": "c53511a9badb461e8eaa5c81943f8a084e7f577f7c204323694c10dc546f0053",
+        "block_count": 9,
+        "outline": [],
+        "published": "1938",
+        "credits": "Marxists Internet Archive"
+      },
+      "blocks": [
+        {
+          "id": "text.p094",
+          "ord": 0,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "In this connection, Marx says:"
+        },
+        {
+          "id": "text.p095",
+          "ord": 1,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "\"It is not the consciousness of men that determines their being, but, on the contrary, their social being that determines their consciousness.\" (Marx Selected Works, Vol. I, p. 269.)"
+        },
+        {
+          "id": "text.p096",
+          "ord": 2,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Hence, in order not to err in policy, in order not to find itself in the position of idle dreamers, the party of the proletariat must not base its activities on abstract \"principles of human reason\", but on the concrete conditions of the material life of society, as the determining force of social development; not on the good wishes of \"great men,\" but on the real needs of development of the material life of society."
+        },
+        {
+          "id": "text.p183",
+          "ord": 3,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Accordingly, Marx says:"
+        },
+        {
+          "id": "text.p184",
+          "ord": 4,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "\"In the social production of their life (that is. in the production of the material values necessary to the life of men – J. St.), men enter into definite relations that are indispensable and independent of their will, relations of production which correspond to a definite stage of development of their material productive forces.\" (Marx, Selected Works, Vol. I, p 269)."
+        },
+        {
+          "id": "text.p185",
+          "ord": 5,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "This, however, does not mean that changes in the relations of production, and the transition from old relations of production to new relations of production proceed smoothly, without conflicts, without upheavals. On the contrary such a transition usually takes place by means of the revolutionary overthrow of the old relations of production and the establishment of new relations of production. Up to a certain period the development of the productive forces and the changes in the realm of the relations of production proceed spontaneously independently of the will of men. But that is so only up to a certain moment, until the new and developing productive forces have reached a proper state of maturity. After the new productive forces have matured, the existing relations of production and their upholders – the ruling classes – become that \"insuperable\" obstacle which can only be removed by the conscious action of the new classes, by the forcible acts of these classes, by revolution. Here there stands out in bold relief the tremendous role of new social ideas, of new political institutions, of a new political power, whose mission it is to abolish by force the old relations of production. Out of the conflict between the new productive forces and the old relations of production, out of the new economic demands of society, there arise new social ideas; the new ideas organize and mobilize the masses; the masses become welded into a new political army, create a new revolutionary power, and make use of it to abolish by force the old system of relations of production, and to firmly establish the new system. The spontaneous process of development yields place to the conscious actions of men, peaceful development to violent upheaval, evolution to revolution."
+        },
+        {
+          "id": "text.p190",
+          "ord": 6,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Here is the formulation – a formulation of genius – of the essence of historical materialism given by Marx in 1859 in his historic Preface to his famous book, A Contribution to the Critique of Political Economy:"
+        },
+        {
+          "id": "text.p191",
+          "ord": 7,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "\"In the social production of their life, men enter into definite relations that are indispensable and independent of their will, relations of production which correspond to a definite stage of development of their material productive forces. The sum total of these relations of production constitutes the economic structure of society, the real foundation, on which rises a legal and political superstructure and to which correspond definite forms of social consciousness. The mode of production of material life conditions the social, political and intellectual life process in general. It is not the consciousness of men that determines their being, but, on the contrary, their social being that determines their consciousness. At a certain stage of their development, the material productive forces of society come in conflict with the existing relations of production, or – what is but a legal expression for the same thing – with the property relations within which they have been at work hitherto. From forms of development of the productive forces these relations turn into their fetters. Then begins an epoch of social revolution. With the change of the economic foundation the entire immense superstructure is more or less rapidly transformed. In considering such transformations a distinction should always be made between the material transformation of the economic conditions of production, which can be determined with the precision of natural science, and the legal, political, religious, aesthetic or philosophic – in short, ideological forms in which men become conscious of this conflict and fight it out. Just as our opinion of an individual is not based on what he thinks of himself, so can we not judge of such a period of transformation by its own consciousness; on the contrary this consciousness must be explained rather from the contradictions of material life, from the existing conflict between the social productive forces and the relations of production. No social order ever perishes before all the productive forces for which there is room in it have developed; and new, higher relations of production never appear before the material conditions of their existence have matured in the womb of the old society itself. Therefore mankind always sets itself only such tasks as it can solve; since looking at the matter more closely, it will always be found that the task itself arises only when the material conditions for its solution already exist or are at least in the process of formation.\" (Marx, Selected Works, Vol. I, pp. 269-70.)"
+        },
+        {
+          "id": "text.p192",
+          "ord": 8,
+          "section_id": "excerpt",
+          "kind": "paragraph",
+          "text": "Such is Marxist materialism as applied to social life, to the history of society."
+        }
+      ],
+      "expected": [
+        [
+          "text.p095",
+          "4.8",
+          1,
+          142
+        ],
+        [
+          "text.p184",
+          "4.5",
+          1,
+          333
+        ],
+        [
+          "text.p191",
+          "4.5",
+          1,
+          241
+        ],
+        [
+          "text.p191",
+          "4.6",
+          242,
+          472
+        ],
+        [
+          "text.p191",
+          "4.7",
+          473,
+          587
+        ],
+        [
+          "text.p191",
+          "4.8",
+          588,
+          729
+        ],
+        [
+          "text.p191",
+          "4.9",
+          730,
+          1007
+        ],
+        [
+          "text.p191",
+          "4.10",
+          1008,
+          1099
+        ],
+        [
+          "text.p191",
+          "4.11",
+          1100,
+          1142
+        ],
+        [
+          "text.p191",
+          "4.12",
+          1143,
+          1256
+        ],
+        [
+          "text.p191",
+          "4.13",
+          1257,
+          1628
+        ],
+        [
+          "text.p191",
+          "4.14",
+          1629,
+          1988
+        ],
+        [
+          "text.p191",
+          "4.15",
+          1989,
+          2252
+        ],
+        [
+          "text.p191",
+          "4.16",
+          2253,
+          2526
+        ]
+      ]
+    }
+  ]
+}
