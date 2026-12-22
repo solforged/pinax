@@ -106,8 +106,7 @@ pub(crate) fn quoted_view(
         })
         .collect();
     readers.sort_by_key(|(reader, _)| {
-        let written = reader.written.as_deref();
-        let date = written.and_then(|w| w.parse::<HistoricalDate>().ok());
+        let date = reader.written.as_deref().and_then(HistoricalDate::first_in);
         (date.is_none(), date)
     });
 
