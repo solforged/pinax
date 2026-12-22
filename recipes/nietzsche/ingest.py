@@ -12,13 +12,15 @@ their own, beside this folder.
 
 The files of the sites hold several works each, or part of one, and are cut where a page got too
 long. So each version is first cut out of them at its own headings, and made into an EPUB in
-.local/nietzsche/epubs. Introductions and appendices by the translators are left out, as are other
+.local/nietzsche/epubs. No site has all the notebooks whole, so where two have the same ones, one
+supplies what the other lacks. Introductions and appendices by the translators are left out, as are other
 works in the same volume. Each `cut` below says where such a stretch begins.
 """
 
 from __future__ import annotations
 
 import html
+import itertools
 import json
 import re
 import subprocess
@@ -27,9 +29,13 @@ import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
 from pathlib import Path
 
-from sources import FOLDER, Block, Source, gutenberg, projekt_gutenberg, textgrid, wikisource, zeno
+import sources
+from sources import (
+    FOLDER, Block, Source, early_work, gutenberg, notebooks, projekt_gutenberg, scan, scan_verse, textgrid, wikisource, zeno,
+)  # fmt: skip
 
 AUTHOR = "Friedrich Wilhelm Nietzsche"
 
@@ -38,7 +44,7 @@ AUTHOR = "Friedrich Wilhelm Nietzsche"
 class Part:
     """A chapter, from the heading `start` to the next part."""
 
-    start: str
+    start: str  # "p:…" where the file does not mark it as a heading, "v:…" for the start of a first line
     address: str | None = None
     title: str | None = None  # in place of its headings, for a chapter without any
     level: int = 1
@@ -64,7 +70,7 @@ def numbered(*starts: str, first: int = 1, level: int = 1) -> list[Part]:
 @dataclass
 class Version:
     id: str
-    # Without parts, a text is cut into notebooks by the numbers of its notes.
+    # Without parts, a text is cut into the notebooks or years of the critical edition.
     texts: list[tuple[Callable[[], Source], list[Part]]]
     published: str | None = None
     language: str = "de"
@@ -78,6 +84,9 @@ class Version:
     # Addresses of its chapters as the work has them, where the file has another order. Versions can
     # only be read beside each other in the same one.
     order: list[str] | None = None
+    is_selection: bool = False  # has only some of the work
+    # Notebooks in the critical edition, for the notes, list numbers and emphasis that the text lacks.
+    critical: list[Callable[[], Source]] = field(default_factory=list)
 
 
 @dataclass
@@ -113,13 +122,191 @@ def poems(name: str, *starts: str, level: int = 1) -> list[Part]:
     return [Part(start, f"{name}-{number}", level=level) for number, start in enumerate(starts, 1)]
 
 
+# The numbers that the aphorisms on Wagner in Ludovici's selection have in Kröner's volume.
+RETROSPECT = """
+10 15 19 21 22 25 26 27 28 29 31 34 35 36 37 38 39 40 47 48 49 51 52 53 54 55 56 57 58 59 60 61 64 65 66 67 68
+70 71 75 76 77 84 85 87 88 89 91 95 98 100 108 111 112 114 118 120 126 127 129 130 131 133 134 135 137 139 140
+141 143 147 149 153 154 155 156
+""".split()
+
+
+def retrospect() -> Source:
+    source = gutenberg(25012)
+    texts = [block.text for block in source.blocks]
+    start = len(texts) - 1 - texts[::-1].index("Selected Aphorisms from Nietzsche's Retrospect of his Years of Friendship with Wagner.")
+    numbers = [block for block in source.blocks[start:] if is_number(block.text)]
+    for block, number in zip(numbers, RETROSPECT, strict=True):
+        block.body = block.text = f"{number}."
+    return source
+
+
+def cohn() -> Source:
+    """The file gives the last stanza of "The New Columbus" once more in the poem after it. The book does not."""
+    source = gutenberg(52190)
+    again = [block for block in source.blocks if block.text.startswith("Firmly let us plant our feet")][1]
+    source.blocks = [block for block in source.blocks if block is not again]
+    return source
+
+
+def letters() -> Source:
+    """The page of 1869 gives January to April, whose numbers end those of the year before, after the
+    rest. They become a chapter of their own, before it."""
+    source = sources.letters()
+    blocks = source.blocks
+    at = lambda start, from_=0: next(i for i in range(from_, len(blocks)) if blocks[i].text.startswith(start))
+    year, next_year = at("1869 ("), at("1870 (")
+    january = at("607. ", year)
+    source.blocks = [*blocks[: year + 1], *blocks[january:next_year], *blocks[year:january], *blocks[next_year:]]
+    return source
+
+
+# The numbers that the letters of Levy's selection have in the critical edition, by date, addressee and
+# text, in the order of the book. Most of those without one are replies. The other eight, all to his
+# mother or sister, are in no manuscript of his: only his sister's copies have them.
+LEVY = """
+1856.10 1859.114 1862.296 1862.337 1863.350 1863.353 1864.445 1864.451 1865.461 1865.467 1865.470 1866.500
+1867.536 1867.538 1867.540 1867.554 1868.559 1868.562 1868.576 1868.578 1868.584 1868.591 1868.599 1868.601
+1869.632 1869.22 1869.23 1870.58 1870.95 1870.98 1870.101 1870.103 1870.107 1870.112 1870.113 1872.192 1872.230
+1872.257 1872.272 1873.302 1873.315 1873.324 1873.338 1874.346 1874.356 1874.393 1874.398 - 1875.430 1875.494
+1875.495 1876.554 1876.529 1876.552 1877.656 1877.660 1878.678 1878.725 1879.809 1879.845 1879.846 1879.847
+1879.880 1879.889 1880.40 1880.49 1880.62 1881.96 1881.101 1881.116 1881.136 1881.142 1881.143 1881.172 1881.174
+1882.191 1882.207 - 1882.267 1882.323 1883.370 1883.381 1883.392 1883.407 1883.427 1883.428 1883.433 1883.446 -
+1883.452 1883.457 1883.459 1883.461 1883.471 1884.490 1885.651 1885.654 1886.669 - 1886.724 1886.759 1887.793
+1887.807 1887.814 - - 1887.845 1887.849 1887.852 1887.944 1887.950 1887.958 1887.964 1887.963 - 1888.983
+1888.989 1888.1000 1888.1007 1888.1034 1888.1041 1888.1049 1888.1050 1888.1054 1888.1069 1888.1080 1888.1098
+1888.1122 1888.1126 1888.1137 - 1888.1142 1888.1148 1888.1157 1888.1145 1888.1168 1888.1204 1888.1207 1889.1247
+1872.240 - 1872.269 - - 1875.412 1882.344 1887.936 - - - - 1882.277 - 1883.411 - 1886.754 - 1887.952 1888.1108 -
+1887.872 - 1888.1179 - 1888.1196 - 1888.1160 1888.1199 1888.1176 - - 1888.1229 - 1889.1238 - 1887.960 - 1888.974
+- 1888.997 - 1888.1009 - 1888.1014 - 1888.1030 1888.1036 - 1888.1038 1888.1107 - 1888.1134 - 1888.1151 -
+1889.1243
+""".split()
+
+
+def addressee(text: str) -> str | None:
+    """Whom a letter of Levy's selection is to, by its heading: "NIETZSCHE TO PETER GAST." """
+    heading = re.fullmatch(r"(?:[A-Z][^\W\d_.]*[^\d:;]{3,40}?[.,]? )?T[Oo] ((?:His |THE )?[A-Z][^:;]{2,60}?)[.,]?", text)
+    letters = [letter for letter in text if letter.isalpha()]
+    return heading[1] if heading and sum(map(str.isupper, letters)) > 0.7 * len(letters) else None
+
+
+# Where the notes of the editors after a letter begin.
+EDITORS = (
+    "Note by Frau", "RULING OF", "Frau Förster", "CONCLUDING REMARK", "°i", "Nietzsche's sister has",
+)  # fmt: skip
+
+
+def in_lower_case(word: re.Match) -> str:
+    """"VON" as "von", and "GAST" as "Gast"."""
+    small = {"his", "the", "of", "and", "in", "von", "mother", "sister", "brother", "law", "friend", "publisher", "v"}
+    return word[0].lower() if word[0].lower() in small else word[0].capitalize()
+
+
+def selected_letters() -> Source:
+    source = scan("selectedletterso00nietuoft", range(20, 384), english=True)
+    found: dict[tuple[int, int], list[Block]] = {}
+    numbers = iter(LEVY)
+    letter: list[Block] = []
+    for block in source.blocks:
+        if block.text.startswith(EDITORS):
+            letter = []
+        if not (name := addressee(block.text)):
+            letter.append(block)
+            continue
+        letter = []
+        if (number := next(numbers)) != "-":
+            year, own = map(int, number.split("."))
+            heading = f"{own}. To {re.sub(r'[^ .-]+', in_lower_case, name)}"
+            letter = found[year, own] = [Block("h", heading, heading)]
+    if next(numbers, None):
+        raise SystemExit("selected_letters: there are more numbers than letters")
+    source.blocks = []
+    # The numbers start over in April 1869.
+    half = lambda number: (number[0], number[0] == 1869 and number[1] < 607)
+    ordered = sorted(found, key=lambda number: (half(number), number))
+    for (year, _), of_year in itertools.groupby(ordered, key=half):
+        source.blocks.append(Block("h", str(year), str(year)))
+        for number in of_year:
+            source.blocks += found[number]
+    return source
+
+
 DITHYRAMBS = [
     "Nur Narr! Nur Dichter!", "Unter Töchtern der Wüste", "Letzter Wille", "Zwischen Raubvögeln", "Das Feuerzeichen",
     "Die Sonne sinkt", "Klage der Ariadne", "Ruhm und Ewigkeit", "Von der Armut des Reichsten",
 ]  # fmt: skip
 
 
+# The songs and epigrams in Kröner's volume 8, with their titles in the selection that Paul V. Cohn translated.
+SONGS = {
+    "An die Melancholie.": "TO MELANCHOLY",
+    "Nach einem nächtlichen Gewitter.": "AFTER A NIGHT STORM",
+    "Hymnen der Freundschaft.": "HYMNS TO FRIENDSHIP",
+    "Der Wanderer.": "THE WANDERER",
+    "Am Gletscher.": "TO THE GLACIER",
+    "Der Herbst": "AUTUMN",
+    "Campo santo di Staglieno.": "CAMPO SANTO DI STAGLIENO",
+    "Die kleine Brigg, genannt „das Engelchen\".": 'THE LITTLE BRIG NAMED "LITTLE ANGEL"',
+    "Mädchen-Lied.": "MAIDEN'S SONG",
+    "„Pia, caritatevole, amorosissima.\"": '"PIA, CARITATEVOLE, AMOROSISSIMA"',
+    "An die Freundschaft.": "TO FRIENDSHIP",
+    "An das Ideal.": None,
+    "Pinie und Blitz.": "PINE TREE AND LIGHTNING",
+    "Baum im Herbst.": "TREE IN AUTUMN",
+    "Unter Feinden.": "AMONG FOES (OR AGAINST CRITICS)",
+    "Der neue Columbus.": "THE NEW COLUMBUS",
+    "Drei Bruchstücke.": None,
+    "Mitleid hin und her.": "IN LONESOMENESS",
+    "Antwort.": "My Answer",
+    "Venedig.": "VENICE",
+}
+EPIGRAMS = {
+    "Vorsicht: Gift!": "CAUTION: POISON!",
+    "Seine Gesellschaft zu finden wissen.": "HOW TO FIND ONE'S COMPANY",
+    "Aus der Tonne des Diogenes.": None,
+    "Lebensregeln.": None,
+    "Desperat.": None,
+    "Das Wort.": "THE WORD",
+    "„Der Wanderer und sein Schatten.\"": "THE WANDERER AND HIS SHADOW",
+    "„Die fröhliche Wissenschaft\".": "JOYFUL WISDOM",
+    "v:Wer viel einst zu verkünden hat": "DEDICATION",
+    "Das neue Testament.": "THE NEW TESTAMENT",
+    "Beim Anblick eines Schlafrocks.": None,
+    "Römischer Stossseufzer.": None,
+    "Der „echte Deutsche\".": 'THE "TRUE GERMAN"',
+    "v:Jeder Buckel krümmt sich schiefer": None,
+    "An die Jünger Darwin's.": "TO THE DARWINIANS",
+    "An Hafis.": "To HAFIZ",
+    "An Spinoza.": "TO SPINOZA",
+    "Arthur Schopenhauer.": "ARTHUR SCHOPENHAUER",
+    "An Richard Wagner.": "TO RICHARD WAGNER",
+    "Musik des Südens.": "MUSIC OF THE SOUTH",
+    "Der Einsiedler spricht.": None,
+    "Räthsel.": "A RIDDLE",
+    "Für falsche Freunde.": "TO FALSE FRIENDS",
+    "v:Freund Yorik, Muth!": "FRIEND YORICK",
+    "Entschluss.": "RESOLUTION",
+    "v:Alle ewigen Quell-Bronnen": None,
+    "v:Die Welt steht nicht still": "v:The world stands never still",
+    "Der Halkyonier.": "THE HALCYONIAN[6]",
+    "Schlussreim.": "FINALE",
+}
+
+
+def pairs_of_poems(name: str, pairs: dict[str, str | None]) -> tuple[list[Part], list[Part]]:
+    """The poems of Kröner's volume, and those that Cohn translated, under the same numbers."""
+    part = lambda start, number: Part(
+        start if start.startswith("v:") else f"p:{start}", f"{name}-{number}",
+        start[2:] + " —" * start[-1].isalpha() if start.startswith("v:") else None, level=2,
+    )  # fmt: skip
+    german = [part(start, number) for number, start in enumerate(pairs, 1)]
+    return german, [part(start, number) for number, start in enumerate(pairs.values(), 1) if start]
+
+
+SONGS_DE, SONGS_EN = pairs_of_poems("Song", SONGS)
+EPIGRAMS_DE, EPIGRAMS_EN = pairs_of_poems("Epigram", EPIGRAMS)
+
 ESSAYS = text(textgrid, "4k1h3.0")
+KROENER_9 = text(scan, "werk09niet", [*range(65, 92), *range(117, 132)])
 UNTIMELY = text(textgrid, "4k22t.0")
 EARLY_GREEK = text(gutenberg, 51548)
 
@@ -142,12 +329,71 @@ def untimely(
     ])  # fmt: skip
 
 
+AUTOBIOGRAPHICAL = [
+    ("[Aus dem Jahre 1856]", None),
+    ("Der Leusch und das Wethautal", None),
+    ("Die Schönburg", None),
+    ("Aus meinem Leben", "Aus meinem Leben"),
+    ("[Aus dem Jahre 1859]", None),
+    ("In Jena", None),
+    ("Pforta", None),
+    ("Die Schillerfeier in Pforta", None),
+    ("[Aus dem Jahre 1860]", None),
+    ("Meine Ferienreise", None),
+    ("Mein Lebenslauf [I]", "Mein Lebenslauf [I, 1861]"),
+    ("Mein Lebenslauf [II]", "Mein Lebenslauf [II, 1861]"),
+    ("Mein Lebenslauf [III]", "Mein Lebenslauf [III, 1861]"),
+    ("Brief an meinen Freund,", "Brief an meinen Freund, in dem ich ihm meinen Lieblingsdichter zum Lesen empfehle"),
+    ("Chronik der Germania", None),
+    ("Meine literarische Tätigkeit, sodann meine musikalische. 1862", None),
+    ("[Aus dem Jahre 1862]", None),
+    ("[Aus dem Jahre 1862]", None),
+    ("Für die Ferien", None),
+    ("Mein Leben", "Mein Leben [1863]"),
+    ("Meine musikalische Tätigkeit im Jahre 1863", None),
+    ("Über Stimmungen", None),
+    ("Mein Leben", "Mein Leben [1864]"),
+    ("Ein Silvestertraum", None),
+    ("Konzert und Theater im Winter 1864/65 zu Bonn", "Konzert und Theater im Winter 1864/65 zu Bonn"),
+    ("[Aus dem Jahre 1866]", "[Aus dem Jahre 1866]"),
+    ("[Aus dem Jahre 1867]", None),
+    ("Rückblick auf meine zwei Leipziger Jahre", "Rückblick auf meine zwei Leipziger Jahre"),
+    ("[Aus den Jahren 1868/69]", None),
+]
+
+
+def in_german(id: str, title: str, original: str, written: str, version: str, published: str | None, source, *cut_at: Part) -> Work:
+    """A piece that no free translation was found of."""
+    return Work(id, title, original, written, [], [Version(version, [(source, list(cut_at))], published, title=original)])
+
+
+def in_english(id: str, title: str, original: str, written: str, version: Version) -> Work:
+    """Notes that were published as a piece of their own in the English edition only."""
+    return Work(id, title, original, written, ["Section"], [version])
+
+
 def works() -> list[Work]:
     return [
+        in_german("autobiographical-writings", "Autobiographical Writings, 1856–1869", "Autobiographisches aus den Jahren 1856–1869", "1856–1869",
+                  "schlechta-1954", "1954", text(zeno, "Autobiographisches aus den Jahren 1856-1869"),
+                  cut("Autobiographisches aus den Jahren 1856–1869"),
+                  *[Part(start, title=title) for start, title in AUTOBIOGRAPHICAL]),
+        in_german("fate-and-history", "Fate and History", "Fatum und Geschichte", "1862", "critical", None,
+                  text(early_work, "fatum-und-geschichte"), Part("Fatum und Geschichte.", title="Fatum und Geschichte")),
+        in_german("freedom-of-will-and-fate", "Freedom of Will and Fate", "Willensfreiheit und Fatum", "1862", "critical", None,
+                  text(early_work, "willensfreiheit-und-fatum"), Part("Willensfreiheit und Fatum.", title="Willensfreiheit und Fatum")),
         Work("homer-and-classical-philology", "Homer and Classical Philology", "Homer und die klassische Philologie", "1869", [], [
             Version("basel-1869", [(text(textgrid, "4bnt8.0"), [Part("p:HOMER und die klassische Philologie.", title="Homer und die klassische Philologie")])], "1869"),
             Version("kennedy", [(text(gutenberg, 18188), parts("HOMER AND CLASSICAL PHILOLOGY."))], "1910", "en", ["John McFarland Kennedy"]),
         ]),
+        in_german("greek-music-drama", "The Greek Music Drama", "Das griechische Musikdrama", "1870", "kroener-1917", "1917",
+                  KROENER_9, Part("p:1. Das griechische Musikdrama.", title="Das griechische Musikdrama"),
+                  cut("p:2. Bruchstücke aus dem Vortrag: „Sokrates und die Tragödie\".")),
+        in_german("socrates-and-tragedy", "Socrates and Tragedy (excerpts)", "Sokrates und die Tragödie (Bruchstücke)", "1870", "kroener-1917", "1917",
+                  KROENER_9, Part("p:2. Bruchstücke aus dem Vortrag: „Sokrates und die Tragödie\".", title="Bruchstücke aus dem Vortrag „Sokrates und die Tragödie“"),
+                  cut("p:Die dionysische Weltanschauung.")),
+        in_german("dionysian-worldview", "The Dionysian Worldview (excerpts)", "Die dionysische Weltanschauung (Bruchstücke)", "1870", "kroener-1917", "1917",
+                  KROENER_9, Part("p:Die dionysische Weltanschauung.", title="Die dionysische Weltanschauung")),
         Work("birth-of-tragedy", "The Birth of Tragedy", "Die Geburt der Tragödie", "1870–1871, with an essay of 1886", ["Section"], [
             Version("schlechta-1954", [(text(zeno, "Die Geburt der Tragödie"), [
                 Part("Versuch einer Selbstkritik", "Attempt"),
@@ -168,6 +414,9 @@ def works() -> list[Work]:
               ("Das griechische Weib.", "THE GREEK WOMAN"), ("Über Musik und Wort.", "ON MUSIC AND WORDS")),
         essay("music-and-words", "On Music and Words", "Über Musik und Wort", "1871",
               ("Über Musik und Wort.", "ON MUSIC AND WORDS"), ("Homer's Wettkampf.", "HOMER'S CONTEST")),
+        in_german("pathos-of-truth", "On the Pathos of Truth", "Über das Pathos der Wahrheit", "1872", "schlechta-1954", "1954",
+                  text(zeno, "Fünf Vorreden zu fünf ungeschriebenen Büchern"),
+                  Part("1. Über das Pathos der Wahrheit", title="Über das Pathos der Wahrheit"), cut("2. Gedanken über die Zukunft unserer Bildungsanstalten")),
         essay("homers-contest", "Homer’s Contest", "Homer’s Wettkampf", "1872",
               ("Homer's Wettkampf.", "HOMER'S CONTEST"),
               ("Über die Zukunft unserer Bildungsanstalten.", "THE RELATION OF SCHOPENHAUER'S PHILOSOPHY TO A GERMAN CULTURE")),
@@ -191,6 +440,12 @@ def works() -> list[Work]:
                 *parts("FIRST LECTURE.", "SECOND LECTURE.", "THIRD LECTURE.", "FOURTH LECTURE.", "FIFTH LECTURE."),
             ])], "1910", "en", ["John McFarland Kennedy"]),
         ]),
+        in_german("new-years-word", "A New Year’s Word to the Editor of the Weekly “Im neuen Reich”",
+                  "Ein Neujahrswort an den Herausgeber der Wochenschrift »Im neuen Reich«", "1873", "schlechta-1954", "1954",
+                  text(zeno, "Ein Neujahrswort an den Herausgeber der Wochenschrift »Im neuen Reich«"),
+                  Part("Ein Neujahrswort an den Herausgeber der Wochenschrift »Im neuen Reich«")),
+        in_german("admonition-to-the-germans", "Admonition to the Germans", "Mahnruf an die Deutschen", "1873", "schlechta-1954", "1954",
+                  text(zeno, "Mahnruf an die Deutschen"), Part("Mahnruf an die Deutschen")),
         Work("philosophy-in-the-tragic-age-of-the-greeks", "Philosophy in the Tragic Age of the Greeks",
              "Die Philosophie im tragischen Zeitalter der Griechen", "1873", ["Section"], [
             Version("kroener-1921", [(ESSAYS, [
@@ -271,18 +526,24 @@ def works() -> list[Work]:
                 *numbered("Part I. Miscellaneous Maxims And Opinions.", "Part II. The Wanderer And His Shadow."),
             ])], "1911", "en", ["Paul V. Cohn"]),
         ]),
+        Work("thoughts-on-wagner", "Thoughts on Richard Wagner, Music, and Bayreuth", "Gedanken über Richard Wagner, Musik und Bayreuth",
+             "1874–1878", ["Part", "Section"], [
+            Version("kroener-1922", [(text(textgrid, "4k16p.0"), [
+                cut("Aus dem Nachlaß. Gedanken über Richard Wagner, Musik und Bayreuth."),
+                *numbered("I. Gedanken über Richard Wagner.", "II. Aus den Vorarbeiten zu »Richard Wagner in Bayreuth«",
+                          "III. Rückblicke auf die Zeit der Freundschaft mit Richard Wagner."),
+                cut("Nachbericht."),
+            ])], "1922"),
+            Version("ludovici", [(retrospect, [
+                Part("Selected Aphorisms from Nietzsche's Retrospect of his Years of Friendship with Wagner.", "3"),
+            ])], "1911", "en", ["Anthony M. Ludovici"], is_selection=True,
+                    title="Selected Aphorisms from Nietzsche’s Retrospect of His Years of Friendship with Wagner"),
+        ]),
         Work("daybreak", "Daybreak", "Morgenröthe", "1880–1881, with a preface of 1886", ["Section"], [
-            Version("projekt-gutenberg", [(text(projekt_gutenberg, "morgenroethe", 6), [
-                Part("Vorrede.", "Preface"),
-                *parts("Erstes Buch.", "Zweites Buch.", "Drittes Buch.", "Viertes Buch.", "Fünftes Buch."),
-            ])], title="Morgenröthe", numbers={
-                "In diesem Buche findet man": "1.",
-                "Nachträgliche Vernünftigkeit.": "1.",
-                "Man wird moralisch, - nicht": "97.",
-                "Kleine abweichende Handlungen": "149.",
-                "Gewissensfrage. – \"Und in summa": "208.",
-                "Im grossen Schweigen.": "423.",
-            }),
+            Version("ksa", [(text(early_work, "morgenroethe"), [
+                Part("Vorrede (Zweiten Ausgabe, 1887)", "Preface", "Vorrede"),
+                *[Part(f"Buch {number}") for number in range(1, 6)],
+            ])], title="Morgenröthe"),
             Version("kennedy", [(text(gutenberg, 39955), [
                 Part("Author's Preface.", "Preface"),
                 *parts("Book I.", "Book II.", "Book III.", "Book IV.", "Book V."),
@@ -425,9 +686,39 @@ def works() -> list[Work]:
                 Part("p:OF THE POVERTY OF THE RICHEST", "Poem-9"), Part("p:THE SUN SINKS", "Poem-6"), Part("p:THE LAST DESIRE", "Poem-3"),
                 Part("p:THE BEACON", "Poem-5"), Part("p:FAME AND ETERNITY", "Poem-8"),
                 cut("FRAGMENTS OF DIONYSUS-DITHYRAMBS"),
-            ])], "1911", "en", ["Paul V. Cohn"], title="Dionysus-Dithyrambs",
+            ])], "1911", "en", ["Paul V. Cohn"], title="Dionysus-Dithyrambs", is_selection=True,
                     order=["Poem-3", "Poem-5", "Poem-6", "Poem-8", "Poem-9"]),
         ]),
+        Work("songs-and-epigrams", "Songs, Epigrams, and Fragments", "Lieder, Sinnsprüche und Bruchstücke", "1869–1888", ["Fragment"], [
+            Version("kroener-1917", [(text(scan_verse, "werk08niet", range(346, 422)), [
+                Part("p:Widmungs - Verse 1869—1878.", title="Widmungs-Verse"),
+                Part("p:Zur Homer-Rede.", "Dedication-1", level=2), Part("p:Zu „Menschliches Allzumenschliches\".", "Dedication-2", level=2),
+                cut("p:Gedichte 1871 —1888."), Part("p:Motto.", "Motto", "Motto"),
+                Part("p:Lieder."), *SONGS_DE,
+                Part("p:Sinnsprüche."), *EPIGRAMS_DE,
+                Part("p:Bruchstücke", title="Bruchstücke zu den Dionysos-Dithyramben"),
+                *[Part(f"p:{title}", f"Late-{number}", level=2) for number, title in enumerate(
+                    ("Der Einsamste.", "Fleiss und Genie.", "Das Honig-Opfer.", "Das eherne Schweigen."), 1)],
+            ])], "1917"),
+            Version("cohn", [(cohn, [
+                Part("SONGS"), *SONGS_EN,
+                Part("EPIGRAMS"), *EPIGRAMS_EN,
+                cut("DIONYSUS-DITHYRAMBS"),
+                Part("FRAGMENTS OF DIONYSUS-DITHYRAMBS"),
+                cut("HYMN TO LIFE."),
+            ])], "1911", "en", ["Paul V. Cohn"], title="Songs, Epigrams, Etc.", is_selection=True),
+        ]),
+        in_english("peoples-and-countries", "Peoples and Countries", "Völker und Vaterländer", "1883–1886",
+                   Version("kennedy", [(text(gutenberg, 52319), [Part("PEOPLES AND COUNTRIES.", title="Peoples and Countries")])],
+                           "1913", "en", ["John McFarland Kennedy"])),
+        in_english("eternal-recurrence", "The Eternal Recurrence", "Die ewige Wiederkunft", "1881", Version("ludovici", [(text(gutenberg, 52263), [
+            cut("THE ETERNAL RECURRENCE"),
+            Part("1. THE DOCTRINE EXPOUNDED AND SUBSTANTIATED."), Part("2. THE EFFECTS OF THE DOCTRINE UPON MANKIND"),
+            cut("EXPLANATORY NOTES TO “THUS SPAKE ZARATHUSTRA”"),
+        ])], "1911", "en", ["Anthony M. Ludovici"], title="The Eternal Recurrence")),
+        in_english("notes-to-zarathustra", "Explanatory Notes to Thus Spoke Zarathustra", "Zum Zarathustra", "1882–1885", Version("ludovici", [
+            (text(gutenberg, 52263), [cut("THE ETERNAL RECURRENCE"), Part("EXPLANATORY NOTES TO “THUS SPAKE ZARATHUSTRA”")]),
+        ], "1911", "en", ["Anthony M. Ludovici"], title="Explanatory Notes to “Thus Spake Zarathustra”")),
         Work("will-to-power", "The Will to Power", "Der Wille zur Macht", "1883–1888, compiled by others in 1906", ["Section"], [
             Version("kroener-1922", [
                 (will_to_power, [
@@ -481,27 +772,38 @@ def works() -> list[Work]:
             }),
         ]),
         *[
-            Work(f"notebooks-{years.replace('–', '-')}", f"Notebooks, {years}", f"Nachgelassene Fragmente {years}", years, ["Notebook", "Note"], [
-                Version("projekt-gutenberg", [(volume, []) for volume in volumes], title=f"Nachgelassene Fragmente {years}", numbers=numbers),
-            ])
-            for years, volumes, numbers in [
-                ("1869–1874", [text(projekt_gutenberg, "fragmente-1869-1874-band-1", 23)], {
+            Work(f"notebooks-{years.replace('–', '-')}", f"Notebooks, {years}", f"Nachgelassene Fragmente {years}", years, ["Notebook", "Note"], [version])
+            for years, version in [
+                ("1869–1874", Version("projekt-gutenberg", [
+                    (text(projekt_gutenberg, "fragmente-1869-1874-band-1", 23), []),
+                    (text(notebooks, 7, 24, 38), []),
+                ], title="Nachgelassene Fragmente 1869–1874", critical=[text(notebooks, 7, 1, 23)], numbers={
                     "Das musikalische Drama und die Freigeister.": "5 [41]",
                     "7. Leiden des agonalen Individuums.": "16 [3]",
                     "(10) Plan. Was ist ein Philosoph?": "23 [41]",
-                }),
-                ("1875–1879", [text(textgrid, "4k1d5.0")], {"Paul Winkler 1685": "23 [158]"}),
-                ("1880–1882", [text(textgrid, "4k1gd.0")], {
+                })),
+                ("1875–1879", Version("projekt-gutenberg", [(text(textgrid, "4k1d5.0", False), [])], title="Nachgelassene Fragmente 1875–1879", critical=[text(notebooks, 8, 1, 47)], numbers={
+                    "Paul Winkler 1685": "23 [158]",
+                })),
+                ("1880–1882", Version("projekt-gutenberg", [(text(textgrid, "4k1gd.0", False), [])], title="Nachgelassene Fragmente 1880–1882", critical=[text(notebooks, 9, 1, 21)], numbers={
                     "Vom Aberglauben. Vom Loben und Tadeln.": "1 [1]",
                     "Chamfort – ein Mensch von großem Charakter": "15 [22]",
-                }),
-                ("1882–1885", [text(textgrid, "4k26t.0"), text(textgrid, "4k1gf.0")], {
+                })),
+                ("1882–1885", Version("projekt-gutenberg", [(text(textgrid, "4k26t.0", False), []), (text(textgrid, "4k1gf.0", False), [])],
+                                      title="Nachgelassene Fragmente 1882–1885", critical=[text(notebooks, 10, 1, 24), text(notebooks, 11, 25, 45)], numbers={
                     "Furcht vor dem Tode als Europäische Krankheit.": "24 [29]",
                     "Maupertuis schlug vor, um das Wesen der Seele": "25 [519]",
                     "Die Zeit ist nicht a priori gegeben": "35 [56]",
-                }),
+                })),
+                ("1885–1889", Version("ksa", [(text(notebooks, 12, 1, 10), []), (text(notebooks, 13, 11, 25), [])],
+                                      title="Nachgelassene Fragmente 1885–1889")),
             ]
         ],
+        Work("letters", "Letters", "Briefe", "1850–1889", ["Year", "Letter"], [
+            Version("ksb", [(letters, [])], title="Briefe"),
+            Version("ludovici", [(selected_letters, [])], "1921", "en", ["Anthony M. Ludovici"], ["Oscar Levy"],
+                    title="Selected Letters", is_selection=True),
+        ]),
     ]  # fmt: skip
 
 
@@ -522,7 +824,7 @@ def words(text: str) -> list[str]:
 
 
 # "25 [1]" is a note in a notebook. Some of the brackets are misprinted, and a few have a star.
-NOTE = r"(\d+) ?\[ ?([A-F]?\d+) ?[\])\[]\]?( ?[*.])?"
+NOTE = r"(\d+) ?\[ ?([A-F]?\d+[a-z]?) ?[\])\[]( ?\])?( ?[*.])?"
 
 
 def is_number(text: str) -> bool:
@@ -545,6 +847,24 @@ def corrected(blocks: list[Block], numbers: dict[str, str]) -> list[Block]:
     return kept
 
 
+def critical_parts(blocks: list[Block]) -> list[Part]:
+    """The notebooks or years of the critical edition, such as "11, 25[1-526] Frühjahr 1884" or "1865 (23
+    Briefe)", by their numbers."""
+    found = []
+    for block in blocks:
+        if block.kind != "h":
+            continue
+        if notebook := re.fullmatch(r"\d+, (\d+)\[[^\]]*\] (.*)", block.text):
+            address, title = notebook[1], f"{notebook[1]} [{notebook[2].replace(' - ', ' – ')}]"
+        elif year := re.fullmatch(r"(\d{4})( \(\d+ Briefe?\))?", block.text):
+            address = title = year[1]
+        else:
+            continue
+        block.body, block.text = html.escape(title), title
+        found.append(Part(title, address, title))
+    return found
+
+
 def notebook_parts(blocks: list[Block]) -> list[Part]:
     """Gives each notebook a heading of its number and its date, such as "25 [Frühjahr 1884]"."""
     found = [Part("Erklärung der Zeichen und Sonderzeichen:")]
@@ -564,6 +884,99 @@ def notebook_parts(blocks: list[Block]) -> list[Part]:
     return found
 
 
+def complete(chapters: list[Chapter], critical: Source) -> None:
+    """Adds the notes and paragraphs that a notebook lacks, the numbers of its lists, and emphasis where
+    it has none."""
+    # Without what one of the two lacks: list numbers, Greek, and what the editors added.
+    letters = lambda block: re.sub(r"[<(][^<>()]*>|[^a-zäöüß]", "", block.text.lower())
+    notes = by_number(critical.blocks)
+    for chapter in chapters:
+        own = by_number(chapter.blocks)
+        whole = "".join(map(letters, chapter.blocks))
+        has_emphasis = "<em>" in "".join(block.body for block in chapter.blocks)
+
+        def add(blocks: list[Block], before: Block) -> None:
+            at = next(at for at, block in enumerate(chapter.blocks, 1) if block is before)
+            chapter.blocks[at:at] = blocks
+
+        last = None
+        for number, note in notes.items():
+            if number.split()[0] != chapter.address:
+                continue
+            if number not in own:
+                add(note, last)
+                last = note[-1]
+                continue
+            number_items(own[number], note)
+            if not has_emphasis:
+                emphasize(own[number], note)
+            before, last = own[number][0], own[number][-1]
+            for block in note[1:]:
+                text = letters(block)
+                stretches = [text[at : at + 15] for at in range(0, len(text) - 14, 5)]
+                if sum(stretch in whole for stretch in stretches) > len(stretches) // 5:
+                    before = next((same for same in own[number] if text[-15:] in letters(same)), before)
+                elif len(text) > 30 and (block.kind != "table" or len(own[number]) == 1):  # tables differ in layout
+                    add([block], before)
+                    last = block if before is last else last
+                    before = block
+
+
+def by_number(blocks: list[Block]) -> dict[str, list[Block]]:
+    notes: dict[str, list[Block]] = {}
+    note: list[Block] = []
+    for block in blocks:
+        if number := re.match(rf"{NOTE}(?= |$)", block.text):
+            note = notes[f"{number[1]} [{number[2]}]"] = []
+        elif block.kind == "h":  # the next notebook
+            note = []
+        note.append(block)
+    return notes
+
+
+def number_items(note: list[Block], critical: list[Block]) -> None:
+    """Gives the items of a list the numbers that they have in the critical edition. The file has lost
+    them, and splits some items in two."""
+    whole = " ".join(block.text for block in critical)
+    for block in note:
+        start = r"\W+".join(words(block.text)[:5])
+        if block.kind == "table" or not start or re.match(r"\W*\d", block.text):
+            continue
+        if number := re.search(rf"(?<!\S)(\(?\d{{1,3}}[.)]+|[a-z]\)) ?\W*{start}\b", whole, re.IGNORECASE):
+            block.body, block.text = f"{number[1]} {block.body}", f"{number[1]} {block.text}"
+
+
+def emphasize(note: list[Block], critical: list[Block]) -> None:
+    """Marks the letters of a note that are emphasized in the critical edition."""
+    own = [(block, letter.start(), letter[0]) for block in note for letter in re.finditer(r"<[^>]*>|&\w+;|\w", block.body)]
+    own = [letter for letter in own if len(letter[2]) == 1]
+    theirs, marked, depth = "", [], 0
+    for found in re.finditer(r"<(/?)(\w+)[^>]*>|&\w+;|\w", "".join(block.body for block in critical)):
+        if found[2] in {"em", "strong"}:
+            depth += -1 if found[1] else 1
+        elif len(found[0]) == 1:
+            theirs += found[0]
+            marked.append(depth > 0)
+    is_marked: dict[int, bool] = {}
+    same = SequenceMatcher(None, "".join(letter for _, _, letter in own), theirs, autojunk=False)
+    for at, their_at, size in same.get_matching_blocks():
+        is_marked.update((at + i, marked[their_at + i]) for i in range(size))
+    # From the end, so that the places of the letters before stay as they are.
+    at = len(own) - 1
+    while at >= 0:
+        if not is_marked.get(at):
+            at -= 1
+            continue
+        block, last, _ = own[at]
+        first = last
+        while at >= 0 and own[at][0] is block and is_marked.get(at, True):
+            if at in is_marked:
+                first = own[at][1]
+            at -= 1
+        run = re.sub(r"[^<>]*[^<>\s][^<>]*(?=<|$)", r"<em>\g<0></em>", block.body[first : last + 1])
+        block.body = block.body[:first] + run + block.body[last + 1 :]
+
+
 def cut_out(version: Version) -> list[Chapter]:
     chapters: list[Chapter] = []
     numbers = dict(version.numbers)
@@ -571,19 +984,21 @@ def cut_out(version: Version) -> list[Chapter]:
         source = load()
         source.blocks = corrected(source.blocks, numbers)
         if not wanted:
-            wanted = notebook_parts(source.blocks)
-            if chapters:
+            wanted = critical_parts(source.blocks) or notebook_parts(source.blocks)
+            if chapters and not wanted[0].address:
                 wanted[0] = cut(wanted[0].start)  # what the signs mean is said once
         starts = [0]
         for part in wanted:
             kinds, sought = {"h"}, part.start
             if sought.startswith("p:"):
-                kinds, sought = {"p"}, sought[2:]
+                kinds, sought = {"p", "own", "verse", "h"}, sought[2:]
             elif is_number(sought):
                 kinds = {"h", "p"}
             from_ = starts[-1] + (len(starts) > 1)
             for at in range(from_, len(source.blocks)):
                 if source.blocks[at].kind in kinds and words(source.blocks[at].text) == words(sought):
+                    break
+                if sought.startswith("v:") and source.blocks[at].text.startswith(sought[2:]):
                     break
             else:
                 raise SystemExit(f"{version.id}: no heading {sought!r} after block {from_}")
@@ -592,9 +1007,13 @@ def cut_out(version: Version) -> list[Chapter]:
         for i, part in enumerate(wanted, 1):
             if part.is_kept:
                 blocks = [replace(block) for block in source.blocks[starts[i] : starts[i + 1]]]
+                if re.fullmatch(r"[* ]+", blocks[-1].text):
+                    blocks.pop()
                 chapters.append(to_chapter(part, blocks, source))
     if numbers:
         raise SystemExit(f"{version.id}: no text starts with {', '.join(numbers)}")
+    for critical in version.critical:
+        complete(chapters, critical())
     if version.order:
         chapters.sort(key=lambda chapter: version.order.index(chapter.address))
     return chapters
@@ -630,7 +1049,7 @@ def title_of(headings: list[str]) -> str:
         if re.match(r"[(]|\w{1,2}[.)] ", heading):
             break
         title += (" " if title[-1] in ".:!?”\"" else ". ") + heading
-    if title.count('"') % 2:  # one that ends in a colon goes on in the text, quotation mark and all
+    if title.count('"') % 2 and "„" not in title:  # one that ends in a colon goes on in the text, quotation mark and all
         title = title.replace('"', "")
     return title.rstrip(":")
 
@@ -731,14 +1150,17 @@ def ingest(pinax: str, library: str, work: Work, version: Version) -> None:
     chapters = cut_out(version)
     path = FOLDER / f"epubs/{work.id}-{version.id}.epub"
     write_epub(path, work, version, chapters)
-    source = version.texts[0][0]()
+    texts = [load() for load in [load for load, _ in version.texts] + version.critical]
+    joined = lambda lines: "; ".join(dict.fromkeys(lines))
     run = [pinax, "ingest", "--work-id", work.id, "--edition-id", version.id]
-    options = ["--license", source.license, "--credits", source.credits]
+    options = ["--license", joined(text.license for text in texts), "--credits", joined(text.credits for text in texts)]
     options += ["--title", work.title, "--original-title", work.original_title, "--written-in", "de", "--written", work.written]
     if version.published:
         options += ["--published", version.published]
     if version.first_printed:
         options += ["--first-printed", version.first_printed]
+    if version.is_selection:
+        options.append("--selection")
     if work.levels:
         for level in work.levels:
             options += ["--numbered", level]

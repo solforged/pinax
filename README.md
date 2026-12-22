@@ -31,7 +31,7 @@ cargo run -p pinax -- --library .local/library ingest butler.epub --work-id ilia
 cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-id my-book --edition-id my-ed
 # A book that numbers its sections (--numbered Section), so that §36 is the same passage in every translation.
 recipes/beyond-good-and-evil.sh target/release/pinax .local/library
-# The other works of Nietzsche and his notebooks up to 1885, in German and in the free English translations.
+# The other works of Nietzsche, his notebooks and his letters, in German and in the free English translations.
 uv run recipes/nietzsche/ingest.py target/release/pinax .local/library
 cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```

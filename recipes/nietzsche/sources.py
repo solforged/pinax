@@ -6,14 +6,21 @@ private, and some not to be passed on, so they stay out of the repository.
 
 from __future__ import annotations
 
+import functools
+import gzip
 import html
 import io
+import itertools
 import re
+import statistics
 import time
+import tomllib
 import urllib.parse
 import urllib.request
 import zipfile
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Collection
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from lxml import etree
@@ -27,7 +34,7 @@ HEADERS = {"User-Agent": "pinax-library/1.0 (personal library import)"}
 class Block:
     """A heading, a paragraph, a stanza or a table. `body` is what goes inside its element."""
 
-    kind: str  # h, p, quote, verse or table
+    kind: str  # h, p, quote, verse or table; and own, for a line of a scan that stands by itself
     body: str
     text: str
     notes: list[str] = field(default_factory=list)
@@ -70,17 +77,88 @@ def gutenberg(number: int) -> Source:
     return read(pages, "Public domain in the USA", f"Project Gutenberg, gutenberg.org/ebooks/{number}")
 
 
-def textgrid(name: str) -> Source:
-    """A TEI file of the TextGrid Repository. Most hold the HTML of Projekt Gutenberg-DE."""
+def textgrid(name: str, has_whole_items: bool = True) -> Source:
+    """A TEI file of the TextGrid Repository. Most hold the HTML of Projekt Gutenberg-DE. Those of the
+    notebooks split some items of a list in two, which cannot be numbered by their place then."""
     data = fetch(f"https://textgridlab.org/1.0/tgcrud-public/rest/textgrid:{name}/data", f"textgrid-{name}.xml")
     tree = etree.fromstring(data)
     free = tree.find(".//{*}licence").get("target", "").startswith("http://creativecommons.org/publicdomain")
     for element in tree.iter(etree.Element):
         element.tag = etree.QName(element).localname
+    if has_whole_items:
+        number_items(tree)
     credits = f"Kolimo+, TextGrid Repository, textgrid:{name}"
     if free:
         return read([tree.find(".//text")], "CC0 1.0", credits)
     return read([tree.find(".//text")], "Non-commercial use", f"Projekt Gutenberg-DE; {credits}")
+
+
+CRITICAL = "Critical edition of Giorgio Colli and Mazzino Montinari"
+
+
+def notebooks(volume: int, first: int, last: int) -> Source:
+    """Notebooks `first` to `last` of a volume of the critical edition."""
+    return apoliteia("https://nf.apoliteia.ru", "notebooks", [f"{volume}_{number}" for number in range(first, last + 1)])
+
+
+def letters() -> Source:
+    """Every letter of the critical edition, one page for each year."""
+    years = [1850, 1851, *range(1854, 1890)]
+    return apoliteia("https://briefe.apoliteia.ru", "letters", list(map(str, years)))
+
+
+def early_work(name: str) -> Source:
+    return apoliteia("https://apoliteia.ru/nietzsche", "works", [name])
+
+
+def apoliteia(site: str, folder: str, names: list[str]) -> Source:
+    """Pages of apoliteia.ru, which gives the critical edition with a translation beside it. That of
+    the notebooks and letters is made by a machine and that of the works is under copyright, so only
+    the German is taken. The notebooks have lost their Greek, and what the editors added in angle
+    brackets: "Mhs-Cultur" stands for "M<ensch>h<eit>s-Cultur"."""
+    pages = []
+    for name in names:
+        data = fetch(f"{site}/{name}", f"apoliteia/{folder}/{name}.html")
+        page = lxml_html.document_fromstring(data, parser=lxml_html.HTMLParser(encoding="utf-8"))
+        if folder == "works":
+            pages += page.find_class("column1")
+            continue
+        text = page.get_element_by_id("columns")
+        translation = text.findall("h2")[1]
+        for element in text[text.index(translation) :]:
+            element.drop_tree()
+        number_items(text)
+        if folder == "letters":  # The number of a letter is misprinted in three places, but not its anchor.
+            for heading in text.iter("h3"):
+                link = heading.find("a")
+                link.text = re.sub(r"^\w+", heading.get("id"), link.text)
+        else:
+            drop_repeated_notes(text)
+        pages.append(text)
+    return read(pages, "CC BY-NC-ND", f"{CRITICAL}, {site.removeprefix('https://')}")
+
+
+def number_items(page) -> None:
+    """Writes out the numbers of a list, which its markup leaves to the browser."""
+    for items in page.iter("ol"):
+        for number, item in enumerate(items, 1):
+            if not re.match(r"\s*\(?\d+[.)]", "".join(item.itertext())):
+                item.text = f"{number}. {item.text or ''}"
+
+
+def drop_repeated_notes(page) -> None:
+    """A note may also stand at the end of the one before it, below its number."""
+    headings = list(page.iter("h3"))
+    for heading, following in itertools.zip_longest(headings, headings[1:]):
+        note, own = heading.getnext(), heading.get("id")
+        for at, element in enumerate(note):
+            number = re.fullmatch(r"\s*(?:\d+ ?)?\[ ?(\w+)\][\s\]]*", element.text_content())
+            if number and number[1] == own:
+                del note[at]
+                break
+            if number and following is not None and number[1] == following.get("id"):
+                del note[at:]
+                break
 
 
 def projekt_gutenberg(book: str, chapters: int) -> Source:
@@ -164,6 +242,224 @@ def wikisource(titles: list[str]) -> Source:
         heading.text = title
         pages += [heading, *poems]
     return read(pages, "CC BY-SA 4.0", "Wikisource, de.wikisource.org")
+
+
+# ---- Scanned books
+
+
+@dataclass
+class Line:
+    text: str
+    size: float  # of its letters, in points
+    left: int
+    right: int
+    bottom: int
+
+
+@dataclass
+class Page:
+    lines: list[Line]
+    middle: float  # where the page number and the numbers of sections stand
+
+
+def scan(item: str, leaves: Collection[int], english: bool = False) -> Source:
+    """Pages of a book scanned by the Internet Archive, from what its text recognition made of them.
+    How far a line is set in tells whether it starts a paragraph, or stands by itself as a heading, a
+    date or a signature does."""
+    pages = scanned_pages(item, leaves)
+    size = statistics.median(line.size for page in pages for line in page.lines)
+    known = english_words() if english else Counter()
+    blocks: list[Block] = []
+    notes: dict[str, str] = {}
+    is_open = False  # whether the last block may go on
+    for page in pages:
+        lines = page.lines
+        found: list[str] = []
+        while lines and lines[-1].size < size - 1:
+            found.append(lines.pop().text)
+        if lines:
+            margin = statistics.median_low(line.left for line in lines)
+            edge = statistics.median_high(line.right for line in lines)
+        first_of_page = len(blocks)
+        beside = 0
+        for line in lines:
+            set_in = line.left - margin
+            if set_in > 200 and abs(line.left - beside) < 15 and blocks[-1].text[-1] not in ".:":
+                # Set in beside a large initial, on the first page of a book.
+                blocks[-1] = Block("p", "", join_lines_of_print(blocks[-1].text, line.text, known))
+                is_open = True
+            elif set_in > 200 and not (line.right > edge - 40 and re.search(r"[a-z,-]$", line.text)):
+                blocks.append(Block("own", line.text, line.text))
+                is_open = False
+            elif is_open and set_in < 35:
+                blocks[-1].text = join_lines_of_print(blocks[-1].text, line.text, known)
+            else:
+                blocks.append(Block("p", line.text, line.text))
+                is_open = True
+            beside = line.left
+        link_notes(blocks[max(first_of_page - 1, 0) :], found[::-1], notes, known)
+    readings = Readings(item)
+    notes = {id: readings.correct(note) for id, note in notes.items()}
+    for block in blocks:
+        text = html.escape(readings.correct(block.text), quote=False)
+        block.body = re.sub(r"\x01([^\x02]*)\x02", r'<a href="#\1">*</a>', text)
+        block.text = plain(block.body)
+    readings.check()
+    return scanned(item, blocks, notes)
+
+
+def scan_verse(item: str, leaves: Collection[int]) -> Source:
+    """Pages of poems, whose titles and numbers stand in the middle and whose stanzas have space
+    between them."""
+    readings = Readings(item)
+    blocks: list[Block] = []
+    number = 0
+    for page in scanned_pages(item, leaves):
+        lines = [replace(line, text=readings.correct(line.text)) for line in page.lines]
+        for i, line in enumerate(lines):
+            if lost := re.fullmatch(r"(\d+)\.\n(.*)", line.text):  # the number above it is not in the scan
+                number = int(lost[1])
+                blocks += [Block("h", "", f"{number}."), Block("verse", "", lost[2])]
+                continue
+            is_near = i > 0 and line.bottom - lines[i - 1].bottom < 140
+            is_flush = any(abs(line.left - other.left) < 40 for other in (lines[max(i - 1, 0)], lines[i : i + 2][-1]) if other is not line)
+            is_centered = not is_flush and abs((line.left + line.right) / 2 - page.middle) < (80 if len(line.text) < 7 else 50)
+            if is_centered and len(line.text) < 7 and re.search(r"\d|^[IilnoOSsf ]+[.,-]*$", line.text):
+                # It is misread in places, and then follows from the one before.
+                printed = int(re.sub(r"\D", "", line.text) or 0)
+                number = printed if number < printed < number + 4 else number + 1
+                blocks.append(Block("h", "", f"{number}."))
+            elif is_centered and not is_near:
+                number = 0
+                blocks.append(Block("h", "", line.text))
+            elif is_centered and blocks[-1].kind != "verse":
+                blocks.append(Block("p", "", line.text))
+            elif blocks[-1:] and blocks[-1].kind == "verse" and (is_near or i == 0 and blocks[-1].text[-1] not in '.!?"'):
+                blocks[-1].text += f"\n{line.text}"
+            else:
+                blocks.append(Block("verse", "", line.text))
+    for block in blocks:
+        block.body = html.escape(block.text, quote=False).replace("\n", "<br/>")
+        block.text = plain(block.body)
+    readings.check()
+    return scanned(item, blocks, {})
+
+
+def scanned(item: str, blocks: list[Block], notes: dict[str, str]) -> Source:
+    blocks = [block for block in blocks if block.text]
+    return Source(blocks, notes, "Public domain", f"Internet Archive, archive.org/details/{item}")
+
+
+def scanned_pages(item: str, leaves: Collection[int]) -> list[Page]:
+    raw = fetch(f"https://archive.org/download/{item}/{item}_abbyy.gz", f"scans/{item}.xml.gz")
+    book = etree.fromstring(gzip.decompress(raw), etree.XMLParser(huge_tree=True))
+    pages = []
+    for number, page in enumerate(book.iterfind("{*}page")):
+        if number not in leaves:
+            continue
+        lines = [line for line in map(read_line, page.iter("{*}line")) if line.text]
+        if not lines:
+            continue
+        short = [line for line in lines if line.right - line.left < 170]
+        center = statistics.median((line.left + line.right) / 2 for line in (short if len(short) > 1 else lines[:1]))
+        if is_running_head(lines[0].text):
+            del lines[0]
+        lines = [line for line in lines if not re.match(r".{0,6}ietzsche, Werke|\d+\*?$|[*• ]+$|[—–-] *\S{2,4} *[—–~-]$", line.text)]
+        if lines:
+            pages.append(Page(lines, center))
+    return pages
+
+
+class Readings:
+    """What the text recognition of a scan misread, by the list in readings.toml."""
+
+    def __init__(self, item: str) -> None:
+        self.item = item
+        self.right = tomllib.loads(Path(__file__).with_name("readings.toml").read_text())[item]
+        longest_first = sorted(self.right, key=len, reverse=True)
+        self.wrong = re.compile("|".join(rf"(?<!\w){re.escape(wrong)}(?!\w)" for wrong in longest_first) or r"\b\B")
+        self.unused = set(self.right)
+
+    def correct(self, text: str) -> str:
+        def right(wrong: re.Match) -> str:
+            self.unused.discard(wrong[0])
+            return self.right[wrong[0]]
+
+        return self.wrong.sub(right, text)
+
+    def check(self) -> None:
+        if self.unused:
+            raise SystemExit(f"{self.item}: readings.toml corrects what is not there: {', '.join(sorted(self.unused))}")
+
+
+def read_line(line) -> Line:
+    text = "".join(char.text or " " for char in line.iter("{*}charParams"))
+    size = max(float(part.get("fs").rstrip("b.") or 0) for part in line.iter("{*}formatting"))
+    return Line(" ".join(text.split()), size, *(int(line.get(edge)) for edge in "lrb"))
+
+
+def is_running_head(text: str) -> bool:
+    letters = re.sub(r"[^A-Za-z]", "", text)
+    return len(letters) < 4 and text[-1] != "." or sum(map(str.isupper, letters)) > 0.8 * len(letters)
+
+
+ENGLISH = [
+    5652, 18188, 18267, 19322, 25012, 28146, 37841, 38226, 39955, 51356, 51548, 51935, 52190, 52263, 52319, 52881,
+    52914, 52915,
+]  # fmt: skip
+
+
+@functools.cache
+def english_words() -> Counter:
+    """Words, and pairs of words, in the other translations. The scan of an English book has lost the
+    hyphens at the ends of its lines, and these tell which words were cut there."""
+    counts: Counter = Counter()
+    for number in ENGLISH:
+        for block in gutenberg(number).blocks:
+            found = words(block.text)
+            counts.update(found)
+            counts.update(f"{a} {b}" for a, b in zip(found, found[1:]))
+    return counts
+
+
+def words(text: str) -> list[str]:
+    return re.findall(r"[^\W\d_]+", text.lower())
+
+
+def join_lines_of_print(above: str, below: str, known: Counter) -> str:
+    if above.endswith("-"):
+        both = words(above.rsplit(" ", 1)[-1])[-1:] + words(below)[:1]
+        is_cut = below[0].islower() and (not known or known["".join(both)] > 0)
+        return above[:-1] + below if is_cut and not re.match(r"(und|oder)\b", below) else above + below
+    if known and above[-1].isalpha() and below[0].islower():
+        a, b = re.findall(r"[^\W\d_]+", above)[-1], words(below)[0]
+        both, pair = known[a.lower() + b], known[f"{a.lower()} {b}"]
+        is_part = lambda part: not known[part] and part.islower() and len(part) > 1
+        is_common = max(known[a.lower()], known[b]) > 20
+        is_word = both > 10 * pair and (len(a + b) > 5 or min(known[a.lower()], known[b]) < 4)
+        if is_word or (is_part(a) or is_part(b)) and not is_common:
+            return above + below
+    return f"{above} {below}"
+
+
+def link_notes(blocks: list[Block], lines: list[str], notes: dict[str, str], known: Counter) -> None:
+    """Gives the notes at the foot of a page to the marks in its text, or to its end."""
+    texts: list[str] = []
+    for line in lines:
+        label = re.match(r"['\"“‘*•]*\d?\W*(?=[A-Z])", line)
+        if not texts or label and label[0] and re.search(r"[.)]$|Translator", texts[-1]):
+            texts.append(re.sub(r"^['\"“‘*•]*\d?\s*", "", line))
+        else:
+            texts[-1] = join_lines_of_print(texts[-1], line, known)
+    mark = re.compile(r"(?<=[^\W\d]|[.,;:!?'\"”’)])[1-9*](?=[\s.,;:)—]|$)")
+    for text in texts:
+        id = f"n{len(notes) + 1}"
+        notes[id] = f"<p>{html.escape(text, quote=False)}</p>"
+        block = next((block for block in blocks if mark.search(block.text)), None)
+        if block:
+            block.text = mark.sub(f"\x01{id}\x02", block.text, count=1)
+        elif blocks:
+            blocks[-1].text += f"\x01{id}\x02"
 
 
 # ---- From markup to blocks
