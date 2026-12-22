@@ -120,6 +120,39 @@ impl HistoricalDate {
         }
         Ok(Self { year, month, day })
     }
+
+    /// The first date in a phrase such as "c. AD 100", "45–44 BC", "Brussels, 1845" or "5th
+    /// century BC". A century counts from its first year.
+    pub fn first_in(text: &str) -> Option<Self> {
+        if let Ok(date) = text.parse() {
+            return Some(date);
+        }
+        let mut numbers = text
+            .split(|c: char| !c.is_ascii_digit() && c != '-')
+            .map(|number| number.trim_matches('-'))
+            .filter(|number| !number.is_empty());
+        let year_of = |number: &str| number.split('-').next().unwrap_or_default().to_owned();
+        // In "3 March 1881" the year is the longer number.
+        let number = numbers
+            .clone()
+            .find(|number| year_of(number).len() >= 3)
+            .or_else(|| numbers.next())?;
+        let after = &text[text.find(number)? + number.len()..];
+        let is_bc = after.contains("BC") || after.contains("B.C.");
+        let is_century = ["st", "nd", "rd", "th"].iter().any(|end| after.starts_with(end))
+            && after.contains("century");
+        if !is_bc && !is_century && let Ok(date) = number.parse() {
+            return Some(date);
+        }
+        let said: i32 = year_of(number).parse().ok()?;
+        let year = match (is_century, is_bc) {
+            (false, false) => said,
+            (false, true) => -said,
+            (true, false) => said.saturating_sub(1).saturating_mul(100).saturating_add(1),
+            (true, true) => said.saturating_mul(-100),
+        };
+        Self::new(year, None, None).ok()
+    }
 }
 
 fn days_in_month(year: i32, month: u8) -> u8 {
@@ -911,5 +944,28 @@ mod tests {
         assert!("1871-02-29".parse::<HistoricalDate>().is_err());
         assert!("1871-13-01".parse::<HistoricalDate>().is_err());
         assert!("2000-02-29".parse::<HistoricalDate>().is_ok());
+    }
+
+    #[test]
+    fn first_date_in_a_phrase() {
+        let first = |text| HistoricalDate::first_in(text).map(|date| date.to_string());
+        for (text, date) in [
+            ("1837-11-10", "1837-11-10"),
+            ("1881-02/1881-03", "1881-02"),
+            ("1851–1852", "1851"),
+            ("1843-44", "1843"),
+            ("Brussels, 1845", "1845"),
+            ("3 March 1881", "1881"),
+            ("c. AD 65", "0065"),
+            ("45–44 BC", "-0045"),
+            ("5th century BC", "-0500"),
+            ("1st century BC", "-0100"),
+            ("2nd century", "0101"),
+            ("99999999999th century", ""),
+        ] {
+            assert_eq!(first(text).unwrap_or_default(), date, "{text}");
+        }
+        assert_eq!(first("not known"), None);
+        assert_eq!(first(""), None);
     }
 }
