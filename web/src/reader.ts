@@ -243,7 +243,9 @@ function renderPiece(text: TextView, piece: Piece, isLeading: boolean, margin = 
 export function addressIn(doc: DocView, blockId: string): string | undefined {
   if (!doc.work.levels) return undefined;
   const address = doc.addresses[blockId];
-  return address && doc.manifest.places?.source === "aligned" ? `~${address}` : address;
+  const { places } = doc.manifest;
+  const isRough = places?.source === "aligned" && places.within > 0;
+  return address && isRough ? `~${address}` : address;
 }
 
 function highlightCount(count: number, where: string): string {
