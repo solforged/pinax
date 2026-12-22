@@ -1,3 +1,5 @@
+import { renderAuthorPage, renderWrote } from "./authors";
+import { hrefOf } from "./catalogue";
 import {
   hrefOfEntry,
   passageLinkAttributes,
@@ -13,7 +15,7 @@ import {
 } from "./markdown";
 import { describeSpellings, titleOf } from "./names";
 import {
-  renderAuthor,
+  renderHeld,
   renderPerspectives,
   renderSheetProblems,
   wirePerspectives,
@@ -21,6 +23,7 @@ import {
 import { wireProtocolLinks } from "./rail";
 import type { TooltipStack } from "./tooltips";
 import type {
+  Author,
   Connection,
   EdgeKind,
   EntryList,
@@ -125,6 +128,7 @@ function renderQuestion(library: LibraryOverview, match: NameMatch, index: numbe
 
 function renderEntry(library: LibraryOverview, entry: EntryView): string {
   const { card, works, connections, names_to_check, perspectives, perspectives_ahead } = entry;
+  const { in_library, wrote } = entry;
   if (card.spoiler_gated) {
     return `<p class="page-note">You haven’t reached this entry yet. It opens once you’ve read far enough.</p>`;
   }
@@ -139,6 +143,11 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     ...works.map((work) => renderMentions(library, work)),
     ...names_to_check.map((match, i) => renderQuestion(library, match, i)),
   ];
+  const texts = library.docs
+    .filter((work) => in_library.includes(work.work_id))
+    .map((work) => `<a href="${hrefOf(work)}">${escapeHtml(work.title)}</a>`);
+  const isThem = (name: string): boolean =>
+    library.authors.some((author) => author.name === name && author.entry === card.node_id);
   const ties = connections.map(
     (tie) =>
       `<li><a href="${hrefOfEntry(tie.node_id)}">${escapeHtml(tie.label)}</a> <small>${describeTie(tie)}</small></li>`,
@@ -147,11 +156,13 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     <h2 class="entry-name">${escapeHtml(card.label)}</h2>
     ${card.aliases.length > 0 ? `<p class="entry-about">${escapeHtml(card.aliases.join(", "))}</p>` : ""}
     ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
+    ${texts.length > 0 ? `<p class="entry-about">In your library: ${texts.join(", ")}</p>` : ""}
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
     ${renderSheetProblems(library.sheet_problems.filter((p) => p.subject === card.node_id))}
+    ${renderWrote(library, wrote, isThem)}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
-    ${renderAuthor(library, entry)}
+    ${renderHeld(entry)}
     ${perspectives_ahead > 0 ? `<p class="further-on">${perspectives_ahead} ${perspectives_ahead === 1 ? "perspective" : "perspectives"} further on</p>` : ""}
     ${books.length > 0 ? `<section><h2>In your books</h2>${books.join("")}</section>` : ""}
     ${ties.length > 0 ? `<section><h2>Connected to</h2><ul class="ties">${ties.join("")}</ul></section>` : ""}
@@ -164,15 +175,19 @@ export interface CodexCallbacks {
   onAnswerName: (match: NameMatch, answer: NameAnswer) => void;
 }
 
-/** Draws the list, and beside it the open entry, if there is one by that id. */
+/** An entry, if there is one by that id, or an author who has none. */
+export type OpenInCodex = { nodeId: string; entry: EntryView | null } | { author: Author };
+
+/** Draws the list, and beside it what is open. */
 export function renderCodex(
   container: HTMLElement,
   library: LibraryOverview,
   list: EntryList,
-  open: { nodeId: string; entry: EntryView | null } | null,
+  open: OpenInCodex | null,
   cb: CodexCallbacks,
 ): void {
   const { entries, not_met } = list;
+  const { nodeId, entry } = open && "nodeId" in open ? open : { nodeId: null, entry: null };
   const hadFocus = container.querySelector(".entry-list")?.contains(document.activeElement);
   const scrolledTo = container.querySelector(".entry-column")?.scrollTop ?? 0;
 
@@ -187,9 +202,11 @@ export function renderCodex(
   const page =
     open === null
       ? `<p class="page-note">${entries.length > 0 ? "Choose an entry to see where it comes up in your books." : "No entries yet. They come with the notes made for a book."}</p>`
-      : open.entry
-        ? renderEntry(library, open.entry)
-        : `<p class="page-note">There is no such entry in your codex.</p>`;
+      : "author" in open
+        ? renderAuthorPage(library, open.author)
+        : entry
+          ? renderEntry(library, entry)
+          : `<p class="page-note">There is no such entry in your codex.</p>`;
 
   container.classList.toggle("has-entry", open !== null);
   container.innerHTML = `
@@ -214,7 +231,7 @@ export function renderCodex(
     items.innerHTML =
       listed
         .map((entry) => {
-          const isOpen = entry.node_id === open?.nodeId;
+          const isOpen = entry.node_id === nodeId;
           const books = entry.works.length > 1 ? `<small>${entry.works.length} books</small>` : "";
           return `<li><a href="${hrefOfEntry(entry.node_id)}"${isOpen ? ' aria-current="true"' : ""}><span>${escapeHtml(entry.label)}</span>${books}</a></li>`;
         })
@@ -247,16 +264,16 @@ export function renderCodex(
   wireLinks(article);
   wireShowAll(article);
   const perspectives = article.querySelector<HTMLElement>("[data-perspectives]");
-  if (perspectives) {
+  if (perspectives && entry) {
     wirePerspectives(perspectives, () => {
-      perspectives.innerHTML = renderPerspectives(library, open!.entry!);
+      perspectives.innerHTML = renderPerspectives(library, entry);
       wireLinks(perspectives);
     });
   }
   for (const btn of article.querySelectorAll<HTMLElement>("[data-answer]")) {
     const index = Number(btn.closest<HTMLElement>("[data-question]")!.dataset.question);
     btn.addEventListener("click", () => {
-      cb.onAnswerName(open!.entry!.names_to_check[index]!, btn.dataset.answer as NameAnswer);
+      cb.onAnswerName(entry!.names_to_check[index]!, btn.dataset.answer as NameAnswer);
     });
   }
 

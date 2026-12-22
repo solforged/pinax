@@ -1,16 +1,15 @@
-//! What people make of a codex entry, and what one person wrote and holds. Each reading keeps its
-//! holder's name, and the account of it keeps that of the model that wrote it, if one did.
+//! What people make of a codex entry, and what one person holds. Each reading keeps its holder's
+//! name, and the account of it keeps that of the model that wrote it, if one did.
 
 use crate::details::Corrections;
 use crate::model::{
-    Bearing, HistoricalDate, LibraryState, NodeId, NodeKind, OverlayBundle, Perspective,
+    Bearing, HistoricalDate, LibraryState, NodeId, OverlayBundle, Perspective,
     Provenance,
 };
 use crate::notes::{NotePlace, find_place};
-use crate::resolve::{ResolvedCard, is_wholly_met, node_layers, resolve_node_at_marks};
-use crate::search::fold_text;
+use crate::resolve::{is_wholly_met, node_layers, resolve_node_at_marks};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// A codex entry as another one names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,39 +172,3 @@ fn siglum(library: &LibraryState, holder: &EntryName) -> String {
     name.chars().take(3).collect::<String>().to_uppercase()
 }
 
-/// Ids of the works whose author is this entry, by its name or an alias, oldest first. An author
-/// that two entries could be is neither.
-pub(crate) fn works_by(library: &LibraryState, card: &ResolvedCard) -> Vec<String> {
-    let is_author = |id: &NodeId, kind: NodeKind| {
-        kind == NodeKind::Entity && !matches!(id, NodeId::WorkScoped { .. })
-    };
-    if !is_author(&card.node_id, card.kind) {
-        return Vec::new();
-    }
-    let mut mine: BTreeSet<String> = BTreeSet::new();
-    let mut others: BTreeSet<String> = BTreeSet::new();
-    mine.extend(card.aliases.iter().chain([&card.label]).map(|name| fold_text(name)));
-    for node in library.overlays.values().flat_map(|overlay| &overlay.nodes) {
-        if is_author(&node.id, node.kind) {
-            let names = if node.id == card.node_id { &mut mine } else { &mut others };
-            names.extend(node.aliases.iter().chain([&node.label]).map(|name| fold_text(name)));
-        }
-    }
-
-    let corrections = Corrections::new(&library.events);
-    let mut wrote: Vec<_> = library
-        .works
-        .details()
-        .map(|(record, _)| corrections.work(record))
-        .filter(|record| {
-            let mut authors = record.authors.iter().map(|author| fold_text(author));
-            authors.any(|author| mine.contains(&author) && !others.contains(&author))
-        })
-        .map(|record| {
-            let date = record.written.as_deref().and_then(HistoricalDate::first_in);
-            (date.is_none(), date, record.title, record.work_id)
-        })
-        .collect();
-    wrote.sort();
-    wrote.into_iter().map(|(.., work_id)| work_id).collect()
-}

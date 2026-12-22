@@ -9,7 +9,7 @@ import {
   undoOf,
   workRows,
 } from "./details";
-import { hrefOfItem } from "./links";
+import { hrefOfEntry, hrefOfItem, renderAuthors } from "./links";
 import { escapeHtml } from "./markdown";
 import { matchShelf, shelvesOf, sortShelves } from "./shelves";
 import type {
@@ -152,8 +152,8 @@ function renderRow({ key, label, detail, kind, ask }: Row): string {
     </div>`;
 }
 
-/** The item the work is, which is found by looking it up and not typed. */
-function renderItem({ wikidata }: WorkSummary): string {
+/** The item the work is, which is found by looking it up and not typed, and the entry for it. */
+function renderItem({ wikidata, entry }: WorkSummary): string {
   const item = wikidata
     ? `<a href="${hrefOfItem(wikidata)}" target="_blank" rel="noreferrer">${escapeHtml(wikidata.slice("wd:".length))}</a>`
     : "Not linked";
@@ -163,7 +163,8 @@ function renderItem({ wikidata }: WorkSummary): string {
       <dd class="fact-value${wikidata ? "" : " is-absent"}">${item}</dd>
       <dd class="fact-from"></dd>
       <dd><button type="button" class="link-btn" data-look-up aria-label="Look up on Wikidata">Look up</button></dd>
-    </div>`;
+    </div>
+    ${entry ? `<div class="fact"><dt>Codex</dt><dd class="fact-value"><a href="${hrefOfEntry(entry)}">Its entry</a></dd></div>` : ""}`;
 }
 
 /** Lets the reader tick the shelves there are, or name a new one. */
@@ -308,7 +309,7 @@ export function renderAbout(
       ${isMine ? `<button type="button" class="ctrl-btn" data-undo-all>Undo my changes</button>` : ""}
     </header>
     <h1>${escapeHtml(work.title)}</h1>
-    <p>${escapeHtml([work.authors.join(", "), work.written].filter(Boolean).join(", "))}</p>
+    <p>${[renderAuthors(work.authors), escapeHtml(work.written ?? "")].filter(Boolean).join(", ")}</p>
     <section>
       <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
       <dl>${ofWork(false)}${renderItem(work)}</dl>

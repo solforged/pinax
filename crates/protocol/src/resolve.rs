@@ -1,3 +1,4 @@
+use crate::authors::{Author, is_met, list_authors};
 use crate::details::{Corrections, Differences};
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
@@ -782,7 +783,7 @@ pub(crate) fn is_wholly_met(library: &LibraryState, node_id: &NodeId) -> bool {
     })
 }
 
-fn find_matching_wiki<'a>(
+pub(crate) fn find_matching_wiki<'a>(
     library: &'a LibraryState,
     node_id: &NodeId,
     node: Option<&Node>,
@@ -1014,6 +1015,7 @@ pub struct WorkSummary {
     /// Language the work was written in, if known.
     pub language: Option<String>,
     pub written: Option<String>,
+    pub first_printed: Option<String>,
     pub details_from: BTreeMap<String, String>,
     /// Shelves the reader has put it on.
     pub shelves: Vec<String>,
@@ -1021,6 +1023,8 @@ pub struct WorkSummary {
     pub why_here: Option<String>,
     /// The Wikidata item it is.
     pub wikidata: Option<NodeId>,
+    /// The codex entry for that item, if the reader has met it.
+    pub entry: Option<NodeId>,
     /// Details that Wikidata gives otherwise, for the reader to settle.
     pub differs: Differences,
     /// Every version, the base first.
@@ -1079,6 +1083,8 @@ pub struct OverlaySummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibraryOverview {
     pub docs: Vec<WorkSummary>,
+    /// Everyone they are by, in order of name.
+    pub authors: Vec<Author>,
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
@@ -1201,10 +1207,15 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
     // One pass over the overlays, however many works there are.
     let mut entries: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
     let mut notes: BTreeSet<&NodeId> = BTreeSet::new();
+    let pages = library.wiki_pages.iter().filter_map(|page| page.x_pinax_id.as_ref());
+    let mut items: HashSet<&NodeId> = pages.collect();
     for overlay in library.overlays.values() {
         for node in &overlay.nodes {
             if node.kind == NodeKind::Passage {
                 notes.insert(&node.id);
+            }
+            if matches!(node.id, NodeId::Wikidata(_)) {
+                items.insert(&node.id);
             }
             for work_id in &overlay.manifest.target_works {
                 entries.entry(work_id).or_default().insert(&node.id);
@@ -1228,7 +1239,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         })
         .collect();
     let corrections = Corrections::new(&library.events);
-    let docs = library
+    let docs: Vec<WorkSummary> = library
         .works
         .details()
         .map(|(record, manifests)| {
@@ -1240,17 +1251,21 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 .collect();
             let differs = corrections.differs(record);
             let record = corrections.work(record);
+            let wikidata = corrections.wikidata(&record);
+            let has_entry = |id: &&NodeId| items.contains(*id) && is_met(library, id);
             WorkSummary {
                 differs,
                 shelves: corrections.shelves(work_id),
                 why_here: corrections.why_here(work_id),
-                wikidata: corrections.wikidata(&record),
+                entry: wikidata.as_ref().filter(has_entry).cloned(),
+                wikidata,
                 work_id: record.work_id,
                 title: record.title,
                 original_title: record.original_title,
                 authors: record.authors,
                 language: record.language,
                 written: record.written,
+                first_printed: record.first_printed,
                 details_from: record.details_from,
                 versions,
                 block_count: base.block_count,
@@ -1282,6 +1297,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         .collect();
 
     LibraryOverview {
+        authors: list_authors(library, &docs),
         docs,
         overlays,
         wiki_page_count: library.wiki_pages.len(),

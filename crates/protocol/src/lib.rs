@@ -1,5 +1,6 @@
 pub mod about;
 pub mod across;
+pub mod authors;
 pub mod details;
 pub mod interop;
 pub mod links;
@@ -24,6 +25,7 @@ pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
+pub use authors::Author;
 pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
     Sourced, check_changes, check_differences,
