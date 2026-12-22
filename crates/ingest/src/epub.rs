@@ -1175,6 +1175,13 @@ struct PageParser<'a> {
     first_heading: Option<String>,
 }
 
+/// Whether a paragraph is broken into lines on purpose. Many books mark verse in no other way.
+fn is_lines(text: &str) -> bool {
+    const LONGEST_LINE: usize = 80;
+    let text = text.trim();
+    text.contains('\n') && text.lines().all(|l| l.chars().count() <= LONGEST_LINE)
+}
+
 impl PageParser<'_> {
     /// Starts a block at element `tag`, or at bare text when `tag` is empty.
     fn open(&mut self, tag: &str, etype: &str, html_id: Option<String>) {
@@ -1291,9 +1298,14 @@ impl PageParser<'_> {
                 });
             }
         }
+        // Decided after the id, so telling verse apart never renumbers a book.
+        let kind = match done.kind {
+            BlockKind::Paragraph if is_lines(&text) => BlockKind::Verse,
+            kind => kind,
+        };
         self.blocks.push(RawBlock {
             id,
-            kind: done.kind,
+            kind,
             text,
             inline_marks: done.inline_marks,
             cite: done.cite,
@@ -1925,6 +1937,31 @@ mod tests {
         // A stray closing tag, or one that never comes, loses nothing after it.
         assert_eq!(texts("</div><p>Kept.</p><p>And <b>this"), [tagged("Kept."), tagged("And this")]);
         assert_eq!(texts("<div><a id=\"x\"/><p>Only this.</p> </div>"), [tagged("Only this.")]);
+    }
+
+    #[test]
+    fn paragraphs_broken_into_short_lines_are_verse() {
+        let long = "a long line of an argument, ".repeat(4);
+        let body = format!(
+            "<p>Achilles’ wrath, to Greece the direful spring<br/>Of woes unnumber’d</p>\
+             <p>Trailing break.<br/></p><p>{long}<br/>{long}</p><p>Prose.</p>"
+        );
+        let xhtml = format!("<html><head><title>T</title></head><body>{body}</body></html>");
+        let kinds: Vec<_> = parse_xhtml_document(&xhtml, "s", false)
+            .blocks
+            .into_iter()
+            .map(|b| (b.id, b.kind))
+            .collect();
+        let paragraph = |id: &str| (id.to_owned(), BlockKind::Paragraph);
+        assert_eq!(
+            kinds,
+            [
+                ("s.p001".to_owned(), BlockKind::Verse),
+                paragraph("s.p002"),
+                paragraph("s.p003"),
+                paragraph("s.p004"),
+            ]
+        );
     }
 
     #[test]

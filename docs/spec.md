@@ -89,7 +89,7 @@ Each line is one immutable semantic block in strictly increasing `ord` order (`0
 | `id` | `string` | Yes | Unique block identifier within the version (e.g. `bk01.ch04.p001`) |
 | `ord` | `u32` | Yes | Zero-based reading order ordinal |
 | `section_id` | `string` | Yes | Enclosing `OutlineEntry.id` |
-| `kind` | `enum` | Yes | `heading`, `paragraph`, `blockquote`, `verse`, `footnote`, `figure`, or `table` |
+| `kind` | `enum` | Yes | `heading`, `paragraph`, `blockquote`, `verse` (lines whose breaks belong to the text), `footnote`, `figure`, or `table` |
 | `text` | `string` | Yes | Normalized UTF-8 text content |
 | `inline_marks` | `InlineMark[]` | No | Inline formatting spans (`italic`, `bold`, `small_caps`, `code`, `superscript`) using UTF-8 byte offsets `[start, end)` |
 | `cite` | `string?` | No | Optional canonical citation anchor (e.g. `Il. 1.1`, `Thesis I`) |
