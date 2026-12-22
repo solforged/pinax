@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { renderAbout } from "./about";
 import { openAddBook, openReplaceFile } from "./add-book";
 import { api } from "./api";
@@ -1731,7 +1732,7 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !isTauri()) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 history.scrollRestoration = "manual"; // `places` does this, once the chapter has loaded.
