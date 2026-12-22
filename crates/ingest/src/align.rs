@@ -271,7 +271,7 @@ fn place_passages(known: &[(u32, String)], end: u32, blocks: &[&Block]) -> Vec<(
     let known_words: Vec<Vec<String>> = known.iter().map(|(_, t)| words(t)).collect();
     let passage_words: Vec<Vec<String>> = passages.iter().map(|p| words(p.text)).collect();
     let (known_vectors, mut vectors) = weigh(&known_words, &passage_words);
-    let front = if is_verse(own[0]) {
+    let front = if own[0].kind == BlockKind::Verse {
         0
     } else {
         front_matter(&known_vectors, known, &vectors, &passages)
@@ -377,16 +377,11 @@ fn weigh(known: &[Vec<String>], passages: &[Vec<String>]) -> (Vec<Vector>, Vec<V
     )
 }
 
-/// Whether a block is lines of verse rather than a paragraph.
-fn is_verse(block: &Block) -> bool {
-    const LONGEST_LINE: usize = 80;
-    block.text.contains('\n') && block.text.lines().all(|l| l.chars().count() <= LONGEST_LINE)
-}
-
 /// Leaves out what is printed above a division of a verse translation, which is prose.
 fn from_first_verse<'a, 'b>(blocks: &'b [&'a Block]) -> &'b [&'a Block] {
+    let is_verse = |b: &&Block| b.kind == BlockKind::Verse;
     let verse = blocks.iter().filter(|b| is_verse(b)).count();
-    let first = blocks.iter().position(|b| is_verse(b)).unwrap_or(0);
+    let first = blocks.iter().position(is_verse).unwrap_or(0);
     if verse * 2 > blocks.len() {
         &blocks[first..]
     } else {
@@ -556,7 +551,11 @@ mod tests {
             id: format!("b{ord}"),
             ord,
             section_id: "s".into(),
-            kind: BlockKind::Paragraph,
+            kind: if text.contains('\n') {
+                BlockKind::Verse
+            } else {
+                BlockKind::Paragraph
+            },
             text: text.into(),
             inline_marks: Vec::new(),
             cite: None,
