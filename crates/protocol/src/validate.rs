@@ -237,9 +237,6 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             if !known_nodes.contains(&edge.to) {
                 report.error(&scope, format!("edge references unknown node '{}'", edge.to));
             }
-            if let Some(ref ev) = edge.evidence {
-                validate_anchor(&format!("{scope}:edge"), ev, library, &mut report);
-            }
         }
 
         // Validate quotations.
