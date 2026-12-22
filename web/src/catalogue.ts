@@ -93,14 +93,20 @@ function holdingsOf({ language, versions }: WorkSummary): Holdings {
 type HeldFilter = "any" | "both" | "original" | "translation";
 type Sorting = "author" | "title" | "read";
 
+/** What comes before a shelf's name where it stands beside kinds of progress. */
+const SHELF = "shelf/";
+
 /** What the library page shows, kept while the reader is away in a book. */
 const view = {
   query: "",
-  progress: "any" as "any" | Progress,
+  /** Works as far along as this, or on this shelf. */
+  which: "any" as "any" | Progress | `${typeof SHELF}${string}`,
   language: "any",
   held: "any" as HeldFilter,
   sorting: "author" as Sorting,
   selected: null as string | null,
+  /** Whether the list has to hold the selected work, whatever it was narrowed to. */
+  mustList: false,
   showsRemoved: false,
 };
 
@@ -123,7 +129,9 @@ function isListed(work: WorkSummary, text: string): boolean {
   };
   return (
     held[view.held] &&
-    (view.progress === "any" || workProgress(work) === view.progress) &&
+    (view.which === "any" ||
+      view.which === workProgress(work) ||
+      work.shelves.some((shelf) => view.which === SHELF + shelf)) &&
     (view.language === "any" || (work.language ?? "") === view.language) &&
     fold(view.query)
       .split(/\s+/)
@@ -132,6 +140,16 @@ function isListed(work: WorkSummary, text: string): boolean {
 }
 
 const collator = new Intl.Collator("en");
+
+/** Puts names of shelves in order, each once. */
+export function sortShelves(names: string[]): string[] {
+  return [...new Set(names)].sort(collator.compare);
+}
+
+/** Every shelf that something is on. */
+export function shelvesOf(works: WorkSummary[]): string[] {
+  return sortShelves(works.flatMap((work) => work.shelves));
+}
 
 /** By last name, or by first for someone known by it, such as Apollonius of Rhodes. */
 function authorKey(work: WorkSummary): string {
@@ -251,17 +269,36 @@ function renderNow(works: WorkSummary[]): string {
     : "";
 }
 
-function renderSelect(
-  name: string,
-  value: string,
-  options: [string, string][],
-  label?: string,
-): string {
-  const items = options.map(
-    ([key, label]) =>
-      `<option value="${escapeHtml(key)}"${key === value ? " selected" : ""}>${escapeHtml(label)}</option>`,
-  );
-  return `<select class="plain-select" data-filter="${name}"${label ? ` aria-label="${label}"` : ""}>${items.join("")}</select>`;
+function renderOptions(value: string, options: [string, string][]): string {
+  return options
+    .map(
+      ([key, label]) =>
+        `<option value="${escapeHtml(key)}"${key === value ? " selected" : ""}>${escapeHtml(label)}</option>`,
+    )
+    .join("");
+}
+
+function renderSelect(name: string, value: string, options: [string, string][]): string {
+  return `<select class="plain-select" data-filter="${name}">${renderOptions(value, options)}</select>`;
+}
+
+/** Lists the kinds of progress, and then the shelves. */
+function renderWhich(works: WorkSummary[]): string {
+  const shelves = shelvesOf(works).map((shelf): [string, string] => {
+    const count = works.filter((work) => work.shelves.includes(shelf)).length;
+    return [SHELF + shelf, `${shelf} (${count})`];
+  });
+  if (view.which.startsWith(SHELF) && !shelves.some(([key]) => key === view.which)) {
+    view.which = "any";
+  }
+  const progress = renderOptions(view.which, [
+    ["any", "All works"],
+    ["reading", "Reading"],
+    ["unread", "Not started"],
+    ["finished", "Finished"],
+  ]);
+  const group = `<optgroup label="Shelves">${renderOptions(view.which, shelves)}</optgroup>`;
+  return `<select class="plain-select" data-filter="which" aria-label="Which works">${progress}${shelves.length > 0 ? group : ""}</select>`;
 }
 
 function renderFilters(works: WorkSummary[]): string {
@@ -269,17 +306,6 @@ function renderFilters(works: WorkSummary[]): string {
     .map((tag): [string, string] => [tag, tag ? languageName(tag) : "a language not recorded"])
     .sort(([a, nameA], [b, nameB]) => Number(!a) - Number(!b) || collator.compare(nameA, nameB));
   if (!languages.some(([tag]) => tag === view.language)) view.language = "any";
-  const progress = renderSelect(
-    "progress",
-    view.progress,
-    [
-      ["any", "All works"],
-      ["reading", "Reading"],
-      ["unread", "Not started"],
-      ["finished", "Finished"],
-    ],
-    "Which works",
-  );
   const language = renderSelect("language", view.language, [
     ["any", "any language"],
     ...languages,
@@ -297,7 +323,7 @@ function renderFilters(works: WorkSummary[]): string {
   ]);
   return `
     <div class="shelf-filters">
-      ${progress}
+      ${renderWhich(works)}
       <label>Written in ${language}</label>
       <label>I have ${held}</label>
       <label class="shelf-sorting">By ${sorting}</label>
@@ -418,6 +444,8 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     ${progress === "unread" ? "" : `<div class="panel-read">${renderRuler(work.outline, work.block_count, work.read_to)}<span class="read-to">${escapeHtml(describeReadTo(work.outline, work.block_count, work.read_to))}</span></div>`}
     <a class="read-btn" href="${hrefOf(work)}">${verb}${beside}</a>
     <a class="about-link" href="${hrefOfWork(work.work_id)}">About this work</a>
+    ${work.shelves.length > 0 ? `<section><h3>Shelf</h3><p>${escapeHtml(work.shelves.join(", "))}</p></section>` : ""}
+    ${work.why_here ? `<section><h3>Why it’s here</h3><p>${escapeHtml(work.why_here)}</p></section>` : ""}
     <div class="panel-versions">${renderVersions(work, chosen)}</div>
     <section>
       <h3>Codex</h3>
@@ -427,10 +455,10 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     </section>`;
 }
 
-/** Selects a work, and shows every work again so that it is in the list. */
+/** Selects a work, which the list then holds even if it was narrowed to others. */
 export function selectWork(workId: string): void {
-  Object.assign(view, { query: "", progress: "any", language: "any", held: "any" });
   view.selected = workId;
+  view.mustList = true;
 }
 
 export interface CatalogueCallbacks {
@@ -473,6 +501,13 @@ export function renderCatalogue(
     return;
   }
 
+  const searchTexts = new Map(works.map((work) => [work, searchText(work)]));
+  const selected = works.find((work) => work.work_id === view.selected);
+  if (view.mustList && selected && !isListed(selected, searchTexts.get(selected)!)) {
+    Object.assign(view, { query: "", which: "any", language: "any", held: "any" });
+  }
+  view.mustList = false;
+
   container.innerHTML = `
     <div class="shelf">
       <header class="shelf-bar">
@@ -508,7 +543,6 @@ export function renderCatalogue(
   const count = find(".shelf-count");
   const now = find(".shelf-now-slot");
   const panel = find(".work-panel");
-  const searchTexts = new Map(works.map((work) => [work, searchText(work)]));
 
   const markSelected = (): void => {
     for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {

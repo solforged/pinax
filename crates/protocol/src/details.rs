@@ -24,6 +24,10 @@ pub enum DetailField {
     Published,
     License,
     Credits,
+    /// Shelves the reader has put the work on. One exists for as long as a work is on it.
+    Shelves,
+    /// Why the reader has the work.
+    WhyHere,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,6 +84,17 @@ fn set_in_work(record: &mut WorkRecord, field: DetailField, value: &DetailValue)
         _ => return false,
     }
     true
+}
+
+/// Whether this is something the reader may say of a work that its file has no field for.
+fn is_readers_own(field: DetailField, value: &DetailValue) -> bool {
+    match (field, value) {
+        (DetailField::Shelves, DetailValue::Names(names)) => {
+            names.iter().all(|name| !name.trim().is_empty())
+        }
+        (DetailField::WhyHere, DetailValue::Text(_)) => true,
+        _ => false,
+    }
 }
 
 fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &DetailValue) -> bool {
@@ -166,10 +181,16 @@ pub fn check_changes(
         // Restoring only makes sense for a field the record has, whatever its value.
         let fits = match value {
             Some(value) if of_version => set_in_version(&mut manifest, field, value),
-            Some(value) => set_in_work(&mut record, field, value),
+            Some(value) => {
+                set_in_work(&mut record, field, value) || is_readers_own(field, value)
+            }
             None if of_version => !matches!(
                 field,
-                DetailField::OriginalTitle | DetailField::Authors | DetailField::Written
+                DetailField::OriginalTitle
+                    | DetailField::Authors
+                    | DetailField::Written
+                    | DetailField::Shelves
+                    | DetailField::WhyHere
             ),
             None => !matches!(
                 field,
@@ -247,6 +268,41 @@ impl<'a> Corrections<'a> {
             }
         }
         corrected
+    }
+
+    pub fn shelves(&self, work_id: &str) -> Vec<String> {
+        match self.readers_own(work_id, DetailField::Shelves) {
+            Some(DetailValue::Names(names)) => names.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn why_here(&self, work_id: &str) -> Option<String> {
+        match self.readers_own(work_id, DetailField::WhyHere) {
+            Some(DetailValue::Text(text)) => optional(text),
+            _ => None,
+        }
+    }
+
+    fn readers_own(&self, work_id: &str, field: DetailField) -> Option<&'a DetailValue> {
+        Some(self.0.get(&(work_id, None))?.get(&field)?.value)
+    }
+
+    /// What the reader keeps about a work. No file has it, so nothing was imported.
+    pub fn describe_readers_own(&self, work_id: &str) -> Vec<Detail> {
+        let shelves = Some(self.shelves(work_id)).filter(|names| !names.is_empty());
+        [
+            (DetailField::Shelves, shelves.map(DetailValue::Names)),
+            (DetailField::WhyHere, self.why_here(work_id).map(DetailValue::Text)),
+        ]
+        .map(|(field, value)| {
+            describe(field, value.is_some(), |is_shown| {
+                let value = value.clone().filter(|_| is_shown);
+                let from = value.is_some().then(|| READER.to_owned());
+                (value, from)
+            })
+        })
+        .into()
     }
 
     fn corrects(&self, work_id: &str, edition_id: Option<&str>, field: DetailField) -> bool {
@@ -331,6 +387,8 @@ fn name(field: DetailField) -> String {
         DetailField::Published => "published",
         DetailField::License => "license",
         DetailField::Credits => "credits",
+        DetailField::Shelves => "shelves",
+        DetailField::WhyHere => "why_here",
     }
     .to_owned()
 }

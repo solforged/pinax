@@ -145,6 +145,8 @@ A version read alone also returns `quoted` when other works in the library quote
 
 The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back, and an empty text clears a field that may be absent. A corrected field is shown with `details_from` set to `reader`. Importing again therefore never undoes a correction.
 
+The same event holds what the reader keeps about a work and no file says: `shelves`, a list of names, and `why_here`, a text. A shelf has no record of its own, and exists for as long as a work is on it. `WorkSummary` gives both, and `AboutWork` lists them apart from the details, as `yours`.
+
 What a reader takes from Wikidata is a correction too, so the files keep what came with the text. Its event names the item in `from` (`wd:Q8275`), and `details_from` shows that in place of `reader`. A lookup changes nothing by itself: it finds the items that may be the work, sets what each says beside the details the work has, and leaves the choice to the reader.
 
 `describe_work(work_id)` → `AboutWork` lists every detail of a work and of each version with where it came from and, for a corrected one, what was imported. It also gives each version's length and the versions that are lined up with it.
@@ -372,7 +374,7 @@ Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schem
 Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `progress` (`doc_id`, `edition_id?`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
 - `bookmark` (`doc_id`, `edition_id?`, `block_id`, `label?`)
-- `set_details` (`doc_id`, `edition_id?`, `changes`, `from?`): corrections to the fields of `work.json`, or of that version's `doc.json` (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, `outline`, `places`, `block_count`, and `source_*` cannot be changed.
+- `set_details` (`doc_id`, `edition_id?`, `changes`, `from?`): corrections to the fields of `work.json`, or of that version's `doc.json`, and the reader's `shelves` and `why_here` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)

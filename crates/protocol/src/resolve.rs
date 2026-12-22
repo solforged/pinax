@@ -1015,6 +1015,10 @@ pub struct WorkSummary {
     pub language: Option<String>,
     pub written: Option<String>,
     pub details_from: BTreeMap<String, String>,
+    /// Shelves the reader has put it on.
+    pub shelves: Vec<String>,
+    /// Why the reader has it.
+    pub why_here: Option<String>,
     /// Every version, the base first.
     pub versions: Vec<VersionSummary>,
     /// Blocks in the base version, which `outline` and `read_to` refer to.
@@ -1232,6 +1236,8 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 .collect();
             let record = corrections.work(record);
             WorkSummary {
+                shelves: corrections.shelves(work_id),
+                why_here: corrections.why_here(work_id),
                 work_id: record.work_id,
                 title: record.title,
                 original_title: record.original_title,
