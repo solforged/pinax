@@ -36,6 +36,12 @@ export function addToShelf(works: WorkSummary[], shelf: string): ShelfChange[] {
     .map((work) => changeOf(work, [...work.shelves, shelf]));
 }
 
+export function takeOffShelf(works: WorkSummary[], shelf: string): ShelfChange[] {
+  return works
+    .filter((work) => work.shelves.includes(shelf))
+    .map((work) => changeOf(work, work.shelves.filter((name) => name !== shelf)));
+}
+
 /** Where there is a shelf called `to` already, the two become one. */
 export function renameShelf(works: WorkSummary[], from: string, to: string): ShelfChange[] {
   return works
