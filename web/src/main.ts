@@ -11,7 +11,13 @@ import {
 import { type OpenInCodex, renderCodex } from "./codex";
 import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
-import { hrefOfEntry, hrefOfReview, hrefOfSearch, type PassageLink } from "./links";
+import {
+  hrefOfEntry,
+  hrefOfQuestion,
+  hrefOfReview,
+  hrefOfSearch,
+  type PassageLink,
+} from "./links";
 import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
@@ -20,11 +26,14 @@ import { quotesShown, renderQuotes, sameRow, shortName, showQuotes } from "./quo
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, markChosen, renderDocument, type TextSelection } from "./reader";
 import {
-  draftAfter,
-  draftsShown,
-  isDraft,
   type EntryEdit,
+  firstToCheck,
+  isDraft,
   isToCheck,
+  keepNames,
+  listNames,
+  nextToCheck,
+  type OpenForReview,
   renderReview,
   worksToQuoteWhole,
 } from "./review";
@@ -1000,22 +1009,31 @@ function openPassage({ workId, editionId, sectionId, blockId }: PassageLink): vo
   });
 }
 
-async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
-  let links;
+/** Saves whether some books mean an entry by its name. In Review it goes on to `leads`. */
+async function answerNames(
+  matches: NameMatch[],
+  answer: NameAnswer,
+  leads = "#review",
+): Promise<void> {
+  const { node_id, label } = matches[0]!;
+  const docIds = matches.map((match) => match.doc_id);
   try {
-    links = await api.answerName({ doc_id: match.doc_id, node_id: match.node_id, answer });
+    await api.answerName({ doc_ids: docIds, node_id, answer });
   } catch (err) {
     showNotice(`Could not save your answer: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  if (state.doc?.manifest.work_id === match.doc_id) state.docIsStale = true;
+  if (state.doc && docIds.includes(state.doc.manifest.work_id)) state.docIsStale = true;
+  listNames(matches, answer === "unsure");
   if (root.dataset.view === "codex") {
     await route();
     codexEl.querySelector<HTMLElement>(".entry")?.focus({ preventScroll: true });
+  } else if (root.dataset.view === "review") {
+    await leaveEntry(leads);
   }
   const results = libraryEl.querySelector<HTMLElement>(".name-results");
-  if (state.library && results?.dataset.work === match.doc_id) {
-    renderLinks(results, state.library, links, answerNameFromList);
+  if (results && docIds.includes(results.dataset.work!)) {
+    await drawNames(results.dataset.work!, results);
     const next =
       results.querySelector<HTMLElement>(".name-answers button") ??
       libraryEl.querySelector<HTMLElement>("[data-find-names]");
@@ -1023,8 +1041,8 @@ async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
   }
   if (answer === "unsure") return;
   showNotice(
-    answer === "same" ? `Linked ${match.label}` : `Kept ${match.label} separate`,
-    () => void answerName(match, "unsure"),
+    answer === "same" ? `Linked ${label}` : `Kept ${label} separate`,
+    () => void answerNames(matches, "unsure", hrefOfQuestion(node_id)),
   );
 }
 
@@ -1055,12 +1073,16 @@ async function checkQuote(suggestion: SuggestedQuote, answer: QuoteAnswer): Prom
 }
 
 function answerNameFromList(match: NameMatch, answer: NameAnswer): void {
-  void answerName(match, answer);
+  void answerNames([match], answer);
 }
 
 async function findNames(workId: string, results: HTMLElement): Promise<void> {
-  if (!state.library) return;
   results.innerHTML = "<p>Searching…</p>";
+  await drawNames(workId, results);
+}
+
+async function drawNames(workId: string, results: HTMLElement): Promise<void> {
+  if (!state.library) return;
   try {
     const links = await api.getLinks(workId);
     renderLinks(results, state.library, links, answerNameFromList);
@@ -1372,25 +1394,65 @@ async function showFind(library: LibraryOverview, query: string | null): Promise
   if (root.dataset.view === "find") window.scrollTo({ top: places.get(pageHash) ?? 0 });
 }
 
-/** Shows the drafts of the codex, with the entry the URL names or, beside the list, the first. */
-async function showReview(library: LibraryOverview, named: string | null): Promise<void> {
-  const asked = location.hash;
+/** Draws the list on the Review page again, with the names found since. */
+let drawReviewList = (): void => {};
+
+/** Whether the names listed there may be wrong, since entries have changed. */
+let namesAreStale = false;
+let nameSearch = 0;
+
+/** Looks for names to check in every book, one at a time, and lists them as they are found. */
+async function searchNames({ docs }: LibraryOverview): Promise<void> {
+  const search = ++nameSearch;
+  for (const { work_id } of docs) {
+    let links;
+    try {
+      links = await api.getLinks(work_id);
+    } catch (err) {
+      showNotice(`Could not look for names: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (search !== nameSearch || root.dataset.view !== "review") return;
+    keepNames(work_id, links.names_to_check);
+    // With no drafts, there was nothing to open until now.
+    const isEmpty = location.hash === "#review" && !narrow.matches;
+    if (isEmpty && links.names_to_check.length > 0) await route();
+    else drawReviewList();
+  }
+}
+
+/** Gets what a review page is about. `named` is an entry, or `same/` and one that is asked about. */
+async function openForReview(named: string): Promise<OpenForReview> {
+  const nodeId = named.replace(/^same\//, "");
+  const whole = worksToQuoteWhole();
+  return nodeId === named
+    ? { kind: "draft", nodeId, review: await api.getReview(nodeId, whole).catch(() => null) }
+    : { kind: "name", nodeId, entry: await api.getEntry(nodeId, whole).catch(() => null) };
+}
+
+/** Shows what there is to check, with the page the URL names or, beside the list, the first. */
+async function showReview(library: LibraryOverview, asked: string): Promise<void> {
   const list = await api.getEntries();
-  const nodeId = named ?? (narrow.matches ? null : (draftsShown(list)[0]?.node_id ?? null));
-  const review = nodeId && (await api.getReview(nodeId, worksToQuoteWhole()).catch(() => null));
+  const isChosen = asked !== "#review" || narrow.matches;
+  const href = isChosen ? asked : (firstToCheck(list) ?? asked);
+  const named = pageOf(href)!.named;
+  const open = named === null ? null : await openForReview(named);
   if (location.hash !== asked) return;
-  if (nodeId && !named) history.replaceState(null, "", hrefOfReview(nodeId));
-  showPage("review", location.hash, () => {
-    renderReview(reviewEl, library, list, nodeId ? { nodeId, review: review || null } : null, {
+  if (href !== asked) history.replaceState(null, "", href);
+  if (root.dataset.view !== "review" || namesAreStale) void searchNames(library);
+  namesAreStale = false;
+  showPage("review", href, () => {
+    drawReviewList = renderReview(reviewEl, library, list, open, {
       tooltips,
       onOpenPassage: openPassage,
       onSkip: (from) => {
-        location.hash = hrefOfReview(draftAfter(list, from)!);
+        location.hash = nextToCheck(list, from)!;
       },
       onQuoteWhole: () => void route().then(focusReview),
       onEdit: (entry, edit, said) => {
         const { node_id, names_in_codex, label, aliases } = entry;
-        const next = isToCheck(list, node_id) ? draftAfter(list, node_id) : node_id;
+        const here = hrefOfReview(node_id);
+        const next = isToCheck(list, node_id) ? (nextToCheck(list, here) ?? "#review") : here;
         const answers = edit.answers.map(({ at, text }): CheckedText => {
           const point = JSON.stringify(at);
           const answer = entry.texts.find((shown) => JSON.stringify(shown.at) === point)!.answer;
@@ -1399,14 +1461,20 @@ async function showReview(library: LibraryOverview, named: string | null): Promi
         const names = names_in_codex ? { label, aliases } : null;
         const before: EntryEdit = edit.names === undefined ? { answers } : { answers, names };
         void editEntry(node_id, edit, next, said, () => {
-          void editEntry(node_id, before, node_id, "Undone");
+          void editEntry(node_id, before, here, "Undone");
         });
       },
       onRemove: (entry) => {
         const { node_id } = entry;
-        const next = isToCheck(list, node_id) ? draftAfter(list, node_id) : null;
-        const leads = next ? hrefOfReview(next) : isToCheck(list, node_id) ? "#review" : "#codex";
+        const leads = isToCheck(list, node_id)
+          ? (nextToCheck(list, hrefOfReview(node_id)) ?? "#review")
+          : "#codex";
         void removeEntry(entry, leads);
+      },
+      onAnswerNames: ({ card, names_to_check }, matches, answer) => {
+        const here = hrefOfQuestion(card.node_id);
+        const isAll = matches.length === names_to_check.length;
+        void answerNames(matches, answer, isAll ? (nextToCheck(list, here) ?? "#review") : here);
       },
     });
   });
@@ -1416,20 +1484,23 @@ async function showReview(library: LibraryOverview, named: string | null): Promi
 async function editEntry(
   nodeId: string,
   { names, answers }: EntryEdit,
-  next: string | null,
+  next: string,
   said: string,
   undo?: () => void,
 ): Promise<void> {
   let review;
   try {
-    if (names !== undefined) await api.editEntry(nodeId, { kind: "named", names });
+    if (names !== undefined) {
+      await api.editEntry(nodeId, { kind: "named", names });
+      namesAreStale = true;
+    }
     if (answers.length > 0) await api.checkEntry(nodeId, answers);
     review = await api.getReview(nodeId, []);
   } catch (err) {
     showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  await leaveEntry(hrefOfReview(review.texts.some(isDraft) ? nodeId : (next ?? "")));
+  await leaveEntry(review.texts.some(isDraft) ? hrefOfReview(nodeId) : next);
   showNotice(said, undo);
 }
 
@@ -1440,6 +1511,7 @@ async function removeEntry(entry: RemovedEntry, leads: string): Promise<void> {
     showNotice(`Could not remove it: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
+  namesAreStale = true;
   await leaveEntry(leads);
   showNotice(`Removed ${entry.label}`, () => void putBackEntry(entry));
 }
@@ -1451,6 +1523,7 @@ async function putBackEntry({ node_id, label }: RemovedEntry): Promise<void> {
     showNotice(`Could not put it back: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
+  namesAreStale = true;
   await leaveEntry(root.dataset.view === "codex" ? hrefOfEntry(node_id) : hrefOfReview(node_id));
   showNotice(`Put back ${label}`);
 }
@@ -1499,7 +1572,7 @@ async function route(): Promise<void> {
     return;
   }
   if (page === "review") {
-    await showReview(library, named);
+    await showReview(library, asked);
     return;
   }
 

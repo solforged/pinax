@@ -1047,8 +1047,21 @@ fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
     move_mark(&mut library, 30, "bk01.ch01.p001", MarkMove::Set);
 
     answer(&mut library, 12, &zosima, NameAnswer::Unsure);
-    assert_eq!(asked(&library), [(zosima, 2)]);
+    assert_eq!(asked(&library), [(zosima.clone(), 2)]);
     assert_eq!(shared(&library), None);
+
+    // Each paragraph is quoted once, and to the end of the book only if the reader asks.
+    edit_base(&mut library, BK, |doc| {
+        doc.blocks[3].text = "Feuerbach was read there.".into();
+        doc.blocks[5].text = "Feuerbach, and Feuerbach again.".into();
+    });
+    let feuerbach: NodeId = "wd:Q76422".parse().unwrap();
+    let quoted = |whole: &[&str]| {
+        let found = describe_entry(&library, &feuerbach, whole).unwrap().names_to_check.remove(0);
+        (found.doc_id, found.quotes.iter().map(|quote| quote.at.ord).collect(), found.later)
+    };
+    assert_eq!(quoted(&[]), (BK.to_owned(), vec![3], 2));
+    assert_eq!(quoted(&[BK]), (BK.to_owned(), vec![3, 5], 0));
 }
 
 #[test]
@@ -1440,12 +1453,12 @@ fn looking_across_books_stops_at_the_mark_in_each() {
     let belinsky: NodeId = "wd:Q192885".parse().unwrap();
     let alyosha: NodeId = "work:brothers-karamazov/alexei-karamazov".parse().unwrap();
     let mentions = |library: &LibraryState, id: &NodeId| -> Vec<(String, Vec<String>, usize)> {
-        let entry = describe_entry(library, id).unwrap();
+        let entry = describe_entry(library, id, &[]).unwrap();
         let blocks = |m: Vec<Mention>| m.into_iter().map(|m| m.at.block_id).collect();
         entry.works.into_iter().map(|w| (w.work_id, blocks(w.mentions), w.later)).collect()
     };
     let tied_to = |library: &LibraryState, id: &NodeId| -> Vec<(String, bool)> {
-        let entry = describe_entry(library, id).unwrap();
+        let entry = describe_entry(library, id, &[]).unwrap();
         entry.connections.into_iter().map(|c| (c.label, c.is_outward)).collect()
     };
 
@@ -1455,7 +1468,7 @@ fn looking_across_books_stops_at_the_mark_in_each() {
     let list = list_entries(&library);
     assert_eq!(list.not_met, 1);
     assert!(list.entries.iter().all(|e| e.node_id != zosima));
-    let unmet = describe_entry(&library, &zosima).unwrap();
+    let unmet = describe_entry(&library, &zosima, &[]).unwrap();
     assert!(unmet.card.spoiler_gated && unmet.works.is_empty() && unmet.connections.is_empty());
     let fyodor = ("Fyodor Pavlovich Karamazov".to_owned(), true);
     assert_eq!(tied_to(&library, &alyosha), std::slice::from_ref(&fyodor));
@@ -1512,7 +1525,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     library.overlays.insert("other-model".into(), other);
     place_anchors(&mut library);
 
-    let entry = describe_entry(&library, &praxis).unwrap();
+    let entry = describe_entry(&library, &praxis, &[]).unwrap();
     assert_eq!(
         ids(&entry.perspectives),
         ["MAR marx-1845", "MAR marx-1845", "MAR marx-1881", "FEU feuerbach-contemplation"]
@@ -1525,7 +1538,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     assert!(entry.holds.is_empty() && entry.wrote.is_empty());
 
     // A person's page has what they wrote and what they hold.
-    let page = describe_entry(&library, &marx).unwrap();
+    let page = describe_entry(&library, &marx, &[]).unwrap();
     assert_eq!(page.wrote, ["marx-theses-on-feuerbach"]);
     assert_eq!(ids(&page.holds), ["MAR marx-1845", "MAR marx-1845", "MAR marx-1881"]);
     assert_eq!(page.holds[0].subject.node_id, praxis);
@@ -1535,7 +1548,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     let nodes = &mut namesake.overlays.get_mut(KOLAKOWSKI).unwrap().nodes;
     let hegel = nodes.iter_mut().find(|node| node.id == id("wd:Q9235")).unwrap();
     hegel.aliases.push("KARL  MARX".into());
-    assert!(describe_entry(&namesake, &marx).unwrap().wrote.is_empty());
+    assert!(describe_entry(&namesake, &marx, &[]).unwrap().wrote.is_empty());
 
     // The codex may give a siglum. Otherwise it comes from the name.
     for (label, given, siglum) in [
@@ -1547,7 +1560,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
         let nodes = &mut namesake.overlays.get_mut(KOLAKOWSKI).unwrap().nodes;
         let node = nodes.iter_mut().find(|node| node.id == marx).unwrap();
         (node.label, node.siglum) = (label.into(), given.map(str::to_owned));
-        let page = describe_entry(&namesake, &marx).unwrap();
+        let page = describe_entry(&namesake, &marx, &[]).unwrap();
         assert_eq!(page.holds[0].siglum, siglum, "{label}");
     }
 
@@ -1556,7 +1569,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     let alyosha = id("work:brothers-karamazov/alexei-karamazov");
     novel.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives[0].holder = alyosha.clone();
     let ahead = |library: &LibraryState, id: &NodeId| {
-        let entry = describe_entry(library, id).unwrap();
+        let entry = describe_entry(library, id, &[]).unwrap();
         (entry.perspectives.len(), entry.holds.len(), entry.perspectives_ahead)
     };
     assert_eq!(ahead(&novel, &praxis), (3, 0, 1));
@@ -1574,7 +1587,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     assert_eq!(validate_library(&stale).errors(), 1);
     place_anchors(&mut stale);
     assert!(stale.unplaced.iter().any(|anchor| anchor.anchor_id == "marx-1845"));
-    let entry = describe_entry(&stale, &praxis).unwrap();
+    let entry = describe_entry(&stale, &praxis, &[]).unwrap();
     assert_eq!((entry.perspectives.len(), entry.perspectives[0].evidence.len()), (2, 0));
     assert_eq!(entry.perspectives[0].says[0].passage.quote, "the point is to change it");
     assert_eq!(entry.perspectives[1].evidence.len(), 1);

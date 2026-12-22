@@ -445,7 +445,9 @@ The latest `name_match.answer` stands:
 - `different`: the pair is not asked about again.
 - `unsure`: withdraws the earlier answer.
 
-Outside any one open book, a node shows only if every work whose `reading_order` facets gate it already shows it at that work's own `limit`. Until then `names_to_check` leaves it out, and `WorkSummary.shares_with` counts it without its name. A mention is quoted only within the `limit` of the book it is in.
+Outside any one open book, a node shows only if every work whose `reading_order` facets gate it already shows it at that work's own `limit`. Until then `names_to_check` leaves it out, and `WorkSummary.shares_with` counts it without its name. A question quotes the first few paragraphs that mention the name, only within the `limit` of the book they are in, and counts the mentions `later` than that. A reader can ask for a book to be quoted to its end.
+
+A client asks about one entry at a time, with every book that is in question, since the reader decides who is meant once and then compares. One answer can cover several books, and is recorded for each.
 
 ### 7.3 Suggested quotations
 
@@ -494,7 +496,7 @@ These look across the whole library, where no one book is open. Each book then s
 - `find_in_library(text, …)` → `FindResults`: codex entries by name or alias, the reader's own notes by their words, tags or quote, and for each work the passages in one of its versions, with the other versions that match. A reader can ask for a work to be searched to its end.
 - `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. An entry is `to_check` when a `draft` text of it can be checked now (§7.4), and `to_check_later` counts those with drafts further on alone. A `passage` node belongs to its edition's notes and is left out.
 - `review_entry(node_id, …)` → `EntryReview`: each text of an entry that the reader has reached, with their answer, the passages it rests on, and its other sources. Texts and passages further on are counted. A reader can ask for the passages of a work to be quoted to its end.
-- `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2). Also the `perspectives` on the entry and those it `holds`, by date, with a count of those still held back (§5.8), and for a person the works they `wrote`, by date. A work is theirs when one of its `authors` is the label or an alias of their entry and of no other person's. `LibraryOverview.authors` gives the same from the other side: every name that works are under, with those works by date, and the `entry` they are if the reader has met it. An author without an entry still has a page, which shows the works.
+- `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2), which a reader can ask to be quoted to their end. Also the `perspectives` on the entry and those it `holds`, by date, with a count of those still held back (§5.8), and for a person the works they `wrote`, by date. A work is theirs when one of its `authors` is the label or an alias of their entry and of no other person's. `LibraryOverview.authors` gives the same from the other side: every name that works are under, with those works by date, and the `entry` they are if the reader has met it. An author without an entry still has a page, which shows the works.
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
 - `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.
 

@@ -108,10 +108,11 @@ function renderMentions(
 
 function renderQuestion(library: LibraryOverview, match: NameMatch, index: number): string {
   const title = escapeHtml(titleOf(library, match.doc_id));
+  const [quote] = match.quotes;
   return `
     <section class="found-work" data-question="${index}">
       <h3 id="question-${index}">${title}</h3>
-      ${match.quote ? `<p class="passage-quote"><q>${renderSnippet(match.quote)}</q></p>` : ""}
+      ${quote ? `<p class="passage-quote"><q>${renderSnippet(quote.snippet)}</q></p>` : ""}
       <p>Has ${describeSpellings(match)}. Is it the same?</p>
       <div class="name-answers" role="group" aria-labelledby="question-${index}">
         <button type="button" class="ctrl-btn" data-answer="same">Same</button>

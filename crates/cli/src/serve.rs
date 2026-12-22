@@ -129,7 +129,8 @@ struct PutBackReq {
 
 #[derive(Deserialize)]
 struct NameMatchReq {
-    doc_id: String,
+    /// The books the answer is for.
+    doc_ids: Vec<String>,
     node_id: NodeId,
     answer: NameAnswer,
 }
@@ -437,10 +438,7 @@ pub fn dispatch_api(
         },
         ("GET", p) if p.starts_with("/api/v1/docs/") => {
             let work_id = percent_decode(&p["/api/v1/docs/".len()..]);
-            let beside: Vec<&str> = query
-                .get("beside")
-                .map(|ids| ids.split(',').filter(|id| !id.is_empty()).collect())
-                .unwrap_or_default();
+            let beside = list_in(&query, "beside");
             let open = OpenWork {
                 edition_id: edition,
                 beside: &beside,
@@ -483,12 +481,8 @@ pub fn dispatch_api(
             }
         }
         ("GET", "/api/v1/find") => {
-            let list = |name: &str| -> Vec<&str> {
-                let items = query.get(name).map_or("", String::as_str).split(',');
-                items.filter(|item| !item.is_empty()).collect()
-            };
             // Versions are given as <work>/<version>, since a version's id is only its work's.
-            let prefer: Vec<(&str, &str)> = list("prefer")
+            let prefer: Vec<(&str, &str)> = list_in(&query, "prefer")
                 .into_iter()
                 .filter_map(|item| item.split_once('/'))
                 .collect();
@@ -497,7 +491,7 @@ pub fn dispatch_api(
                 text: query.get("q").map_or("", String::as_str),
                 work_id,
                 prefer: &prefer,
-                whole: &list("whole"),
+                whole: &list_in(&query, "whole"),
                 limit: if work_id.is_some() { 100 } else { 5 },
             };
             ApiResponse::json(200, &find_in_library(library, find))
@@ -516,7 +510,7 @@ pub fn dispatch_api(
                 Ok(id) => id,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            match describe_entry(library, &node_id) {
+            match describe_entry(library, &node_id, &list_in(&query, "whole")) {
                 Some(entry) => ApiResponse::json(200, &entry),
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
@@ -527,8 +521,7 @@ pub fn dispatch_api(
                 Ok(id) => id,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            let whole: Vec<&str> = query.get("whole").map_or("", String::as_str).split(',').collect();
-            match review_entry(library, &node_id, &whole) {
+            match review_entry(library, &node_id, &list_in(&query, "whole")) {
                 Some(review) => ApiResponse::json(200, &review),
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
@@ -899,28 +892,29 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            if !library.works.contains(&req.doc_id) {
-                return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
+            if let Some(unknown) = req.doc_ids.iter().find(|id| !library.works.contains(id)) {
+                return ApiResponse::error(404, format!("work '{unknown}' not found"));
             }
-            let doc_id = req.doc_id.clone();
             let mut nodes = library.overlays.values().flat_map(|ov| &ov.nodes);
             if !nodes.any(|n| n.id == req.node_id) {
                 return ApiResponse::error(404, format!("node '{}' not found", req.node_id));
             }
-            let event = UserEvent::NameMatch {
-                schema: SCHEMA_VERSION,
-                ts: Utc::now(),
-                host: host.to_owned(),
-                doc_id: req.doc_id,
-                node_id: req.node_id,
-                answer: req.answer,
-            };
-            if let Err(err) = store.append_event(&event) {
-                return ApiResponse::error(500, format!("failed to write answer: {err}"));
+            for doc_id in req.doc_ids {
+                let event = UserEvent::NameMatch {
+                    schema: SCHEMA_VERSION,
+                    ts: Utc::now(),
+                    host: host.to_owned(),
+                    doc_id,
+                    node_id: req.node_id.clone(),
+                    answer: req.answer,
+                };
+                if let Err(err) = store.append_event(&event) {
+                    return ApiResponse::error(500, format!("failed to write answer: {err}"));
+                }
+                library.events.push(event);
             }
-            library.events.push(event);
             link_confirmed_names(library);
-            ApiResponse::json(200, &resolve_work_links(library, &doc_id))
+            ApiResponse::json(201, &serde_json::json!({ "ok": true }))
         }
         ("POST", "/api/v1/events/quote-check") => {
             let req: QuoteCheckReq = match serde_json::from_slice(body) {
@@ -1134,6 +1128,12 @@ fn parse_query(raw: &str) -> BTreeMap<String, String> {
         }
     }
     out
+}
+
+/// The items of a parameter that lists them with commas between.
+fn list_in<'a>(query: &'a BTreeMap<String, String>, name: &str) -> Vec<&'a str> {
+    let items = query.get(name).map_or("", String::as_str).split(',');
+    items.filter(|item| !item.is_empty()).collect()
 }
 
 fn percent_decode(input: &str) -> String {

@@ -34,12 +34,13 @@ function renderShared(library: LibraryOverview, links: WorkLinks): string {
 }
 
 function renderNameMatch(library: LibraryOverview, match: NameMatch, index: number): string {
+  const [quote] = match.quotes;
   const known = match.known_from.map((id) => `<cite>${escapeHtml(titleOf(library, id))}</cite>`);
   return `
     <li>
       <h4 id="name-${index}">${escapeHtml(match.label)}</h4>
       <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${describeSpellings(match)}.</p>
-      ${match.quote ? `<blockquote>${renderSnippet(match.quote)}</blockquote>` : ""}
+      ${quote ? `<blockquote>${renderSnippet(quote.snippet)}</blockquote>` : ""}
       <div class="name-answers" role="group" aria-labelledby="name-${index}">
         <button type="button" class="ctrl-btn" data-name="${index}" data-answer="same">Same</button>
         <button type="button" class="ctrl-btn" data-name="${index}" data-answer="different">Different</button>

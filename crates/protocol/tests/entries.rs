@@ -98,7 +98,7 @@ fn an_entry_goes_by_the_names_the_reader_gives_it() {
     // Blanks, repeats and the name itself are no other names.
     let names = named(" Marx the Younger ", &["Moor", " ", "Karl Marx", "Moor", "Marx the Younger"]);
     let library = shelf.change(MARX, names).unwrap();
-    let card = describe_entry(&library, &id(MARX)).unwrap().card;
+    let card = describe_entry(&library, &id(MARX), &[]).unwrap().card;
     assert_eq!((card.label.as_str(), card.aliases), ("Marx the Younger", vec!["Karl Marx".into(), "Moor".into()]));
     assert_eq!(found_by(&library, "moor"), ["Marx the Younger"]);
     // A work by Karl Marx is still theirs, as long as they go by that name too.
@@ -129,7 +129,7 @@ fn a_sheet_can_name_an_entry_as_the_reader_does() {
 
     let library = shelf.load();
     assert_eq!(library.sheet_problems, []);
-    let held = describe_entry(&library, &id(BELINSKY)).unwrap().holds;
+    let held = describe_entry(&library, &id(BELINSKY), &[]).unwrap().holds;
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].holder.label, "Furious Vissarion");
 
@@ -149,7 +149,7 @@ fn a_removed_entry_is_nowhere_until_it_is_put_back() {
             list_entries(library).entries.iter().any(|entry| entry.node_id == id(BELINSKY)),
             spans.filter(|span| span.target == id(BELINSKY)).count(),
             found_by(library, "belinsky").len(),
-            describe_entry(library, &id(BELINSKY)).is_some(),
+            describe_entry(library, &id(BELINSKY), &[]).is_some(),
         )
     };
     assert_eq!(seen(&shelf.load()), (true, 1, 1, true));
