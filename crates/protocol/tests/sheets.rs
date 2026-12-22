@@ -97,6 +97,9 @@ in one line.
 > [!note]
 > An ordinary callout stays where it is.
 
+> [!says] [Thesis XI](passage:marx-theses-on-feuerbach#11)
+> The philosophers have only interpreted the world
+
 > [!passage] [Thesis XI](passage:marx-theses-on-feuerbach#11)
 > “...the point is to
 > *change* it.”
@@ -148,7 +151,10 @@ starts_from::
     let evidence: Vec<_> = marx
         .evidence
         .iter()
-        .map(|e| (e.bearing, e.quote.as_str(), e.place.as_ref().unwrap().edition_id.as_str()))
+        .map(|e| {
+            let place = e.passage.place.as_ref().unwrap();
+            (e.bearing, e.passage.quote.as_str(), place.edition_id.as_str())
+        })
         .collect();
     assert_eq!(
         evidence,
@@ -159,17 +165,22 @@ starts_from::
         ]
     );
 
+    // His own words are kept apart from the evidence.
+    let [says] = marx.says.as_slice() else { panic!("{:?}", marx.says) };
+    assert_eq!(says.quote, "The philosophers have only interpreted the world");
+    assert_eq!(says.place.as_ref().unwrap().block_id, "th11");
+
     let cited: Vec<_> = marx.evidence.iter().map(|e| e.cited.as_deref()).collect();
     let place = "[Thesis I](passage:marx-theses-on-feuerbach#1), and his notes (p. 3)";
     assert_eq!(cited, [None, None, Some(place)]);
     // The theses were printed in 1888, after Marx's perspective and before Luxemburg's.
-    assert!(marx.evidence.iter().all(|e| e.in_print_from == Some(1888)));
+    assert!(marx.evidence.iter().all(|e| e.passage.in_print_from == Some(1888)));
 
     // A holder whose link gives an id is added when the codex does not have them.
     let rosa = entry(&library, "wd:Q7231");
     assert_eq!((rosa.card.label.as_str(), rosa.holds.len()), ("Rosa Luxemburg", 1));
     assert!(rosa.holds[0].criteria.is_empty());
-    assert_eq!(rosa.holds[0].evidence[0].in_print_from, None);
+    assert_eq!(rosa.holds[0].evidence[0].passage.in_print_from, None);
 
     let report = validate_library(&shelf.store().load().unwrap());
     let issues: Vec<&str> = report.issues.iter().map(|i| i.message.as_str()).collect();
@@ -227,6 +238,9 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
          \n\
          > [!passage] [away](passage:not-in-library#1)\n\
          > kept as written\n\
+         > [!says] [XI](passage:marx-theses-on-feuerbach#11)\n\
+         > the point is to change it\n\
+         > cited:: Thesis XI\n\
          ### Marx\n\
          gist:: Twice.\n\
          ### Nobody Known\n\
@@ -258,10 +272,11 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
             "a.md:19 there is no passage `marx-theses-on-feuerbach#99`".to_owned(),
             "a.md:22 quotes no words beside its link".to_owned(),
             "a.md:24 invalid Pinax link URI 'passage:marx-theses-on-feuerbach': expected passage:<work_id>#<locator>".to_owned(),
-            "a.md:29 Marx is already there; tell the two apart with `dated::`".to_owned(),
-            "a.md:31 no entry is called “Nobody Known”; to add one, write `### [Nobody Known](node:wd:Q…)` with its Wikidata id".to_owned(),
-            "a.md:33 Feuerbach has no `gist::`, so it is not shown".to_owned(),
-            "a.md:35 invalid Pinax link URI 'node:Q1': invalid node id 'Q1' (expected wd:Q<digits>, work:<work>/<slug>, or local:<slug>)".to_owned(),
+            "a.md:31 `cited::` is for evidence, and these are the holder's own words".to_owned(),
+            "a.md:32 Marx is already there; tell the two apart with `dated::`".to_owned(),
+            "a.md:34 no entry is called “Nobody Known”; to add one, write `### [Nobody Known](node:wd:Q…)` with its Wikidata id".to_owned(),
+            "a.md:36 Feuerbach has no `gist::`, so it is not shown".to_owned(),
+            "a.md:38 invalid Pinax link URI 'node:Q1': invalid node id 'Q1' (expected wd:Q<digits>, work:<work>/<slug>, or local:<slug>)".to_owned(),
             format!("b.md:1 {front}"),
             "c.md:1 no entry is called “Unheard Of”; to add one, give it a `description`".to_owned(),
             format!("d.md:1 {front}"),
@@ -275,8 +290,9 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
     let marx: Vec<_> = shown.iter().filter(|p| p.overlay_id == "by-hand").collect();
     assert_eq!((marx.len(), marx[0].gist.as_str()), (1, "First."));
     let [away] = marx[0].evidence.as_slice() else { panic!("{:?}", marx[0].evidence) };
-    assert_eq!((away.quote.as_str(), &away.place), ("kept as written", &None));
-    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 16);
+    assert_eq!((away.passage.quote.as_str(), &away.passage.place), ("kept as written", &None));
+    assert_eq!(marx[0].says.len(), 1);
+    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 17);
 }
 
 #[test]
@@ -359,7 +375,7 @@ fn copied_words_are_found_again_when_pasted() {
     let shown = entry(&library, "local:praxis").perspectives;
     let pasted = shown.iter().find(|p| p.overlay_id == "by-hand").unwrap();
     let evidence: Vec<_> =
-        pasted.evidence.iter().map(|e| (e.bearing, e.quote.as_str())).collect();
+        pasted.evidence.iter().map(|e| (e.bearing, e.passage.quote.as_str())).collect();
     assert_eq!(
         evidence,
         [

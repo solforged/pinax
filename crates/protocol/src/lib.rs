@@ -36,7 +36,7 @@ pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
 pub use matches::{KnownName, NameMatch, known_names, link_confirmed_names, names_to_check};
 pub use model::*;
 pub use notes::{NoteContent, NoteError, NotePlace, NoteView, check_note_change, list_notes};
-pub use perspectives::{EntryName, EvidenceView, PerspectiveView};
+pub use perspectives::{EntryName, EvidenceView, PerspectiveView, QuotedPassage};
 pub use places::{
     AddressKey, ParallelRow, Place, PlaceError, PlaceRow, Places, PlacesInfo, Position,
     parallel_rows,

@@ -396,17 +396,21 @@ interface EntryName {
   label: string;
 }
 
-/** Words of a text that bear on a perspective. */
-export interface EvidenceView {
-  bearing: "supports" | "resists";
+/** Words of a text that a perspective quotes. */
+export interface QuotedPassage {
   work_id: string;
   quote: string;
   /** Null when the library does not have the work. */
   place: NoteView["place"];
-  /** Where the holder cites it; null when whoever wrote the account picked it. */
-  cited: string | null;
   /** The year the work was first printed, when that was after the date of the perspective. */
   in_print_from: number | null;
+}
+
+/** A passage that bears on a perspective. */
+export interface EvidenceView extends QuotedPassage {
+  bearing: "supports" | "resists";
+  /** Where the holder cites it; null when whoever wrote the account picked it. */
+  cited: string | null;
 }
 
 /** How one person, school or model reads an entry. */
@@ -420,6 +424,8 @@ export interface PerspectiveView {
   /** A date such as `1845`, `1845-04` or `-0045`. */
   dated: string | null;
   gist: string;
+  /** The holder's own words for it. */
+  says: QuotedPassage[];
   body: string | null;
   source: string | null;
   criteria: Record<string, string>;

@@ -696,7 +696,11 @@ pub struct Perspective {
     pub gist: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body_file: Option<String>,
-    /// Where the holder says so, in CommonMark: a title, a page, or a `passage:` link.
+    /// The holder's own words for it, which show whether the gist is fair to them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub says: Vec<DualKeyAnchor>,
+    /// Where the holder says so when `says` cannot show it, in CommonMark: a title, a page, or a
+    /// `passage:` link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// Short answers, by a key that other perspectives on the subject use too.

@@ -30,6 +30,8 @@ pub struct PerspectiveView {
     pub subject: EntryName,
     pub dated: Option<HistoricalDate>,
     pub gist: String,
+    /// The holder's own words for it.
+    pub says: Vec<QuotedPassage>,
     pub body: Option<String>,
     pub source: Option<String>,
     pub criteria: BTreeMap<String, String>,
@@ -39,19 +41,25 @@ pub struct PerspectiveView {
     pub written_by: Vec<String>,
 }
 
+/// Words of a text that a perspective quotes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EvidenceView {
-    pub bearing: Bearing,
+pub struct QuotedPassage {
     pub work_id: String,
-    /// The words of the text.
     pub quote: String,
     /// Where they are; none when the library does not have the work.
     pub place: Option<NotePlace>,
-    /// Where the holder cites them. Without it, whoever wrote the account picked them.
-    pub cited: Option<String>,
     /// The year the work was first printed, when that was after the date of the perspective. It
     /// does not say that the holder could not know the work.
     pub in_print_from: Option<i32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceView {
+    pub bearing: Bearing,
+    #[serde(flatten)]
+    pub passage: QuotedPassage,
+    /// Where the holder cites it. Without this, whoever wrote the account picked it.
+    pub cited: Option<String>,
 }
 
 #[derive(Default)]
@@ -112,13 +120,16 @@ fn view(
         let printed = HistoricalDate::first_in(&record.first_printed?)?.year;
         (printed > perspective.dated?.year).then_some(printed)
     };
+    let quoted = |anchor: &crate::model::DualKeyAnchor| QuotedPassage {
+        work_id: anchor.doc_id.clone(),
+        quote: anchor.quote.exact.clone(),
+        place: find_place(library, anchor).map(|(_, place)| place),
+        in_print_from: in_print_from(&anchor.doc_id),
+    };
     let evidence = perspective.evidence.iter().map(|piece| EvidenceView {
         bearing: piece.bearing,
-        work_id: piece.anchor.doc_id.clone(),
-        quote: piece.anchor.quote.exact.clone(),
-        place: find_place(library, &piece.anchor).map(|(_, place)| place),
+        passage: quoted(&piece.anchor),
         cited: piece.cited.clone(),
-        in_print_from: in_print_from(&piece.anchor.doc_id),
     });
     let body = perspective.body_file.as_ref();
     Some(PerspectiveView {
@@ -132,6 +143,7 @@ fn view(
         subject: name(&perspective.subject)?,
         dated: perspective.dated,
         gist: perspective.gist.clone(),
+        says: perspective.says.iter().map(quoted).collect(),
         body: body.and_then(|path| overlay.bodies.get(path).cloned()),
         source: perspective.source.clone(),
         criteria: perspective.criteria.clone(),
