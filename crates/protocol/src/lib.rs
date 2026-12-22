@@ -25,8 +25,8 @@ pub use across::{
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
 pub use details::{
-    Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Sourced,
-    check_changes,
+    Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
+    Sourced, check_changes, check_differences,
 };
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,

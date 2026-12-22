@@ -1,12 +1,13 @@
 use crate::add::{AddBookReq, add_book, check_book};
-use crate::lookup::{WorkToFind, Question, look_up};
+use crate::lookup::{Question, WorkToFind, look_up};
 use crate::replace::{ReplaceReq, put_back, replace_text};
 use chrono::Utc;
 use pinax_protocol::{
-    DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
-    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError,
-    OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
-    check_changes, check_note_change, describe_entry, describe_work, find_in_library,
+    DetailChanges, Differences, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor,
+    LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange,
+    NoteError, OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError,
+    UserEvent, check_changes, check_differences, check_note_change, describe_entry, describe_work,
+    find_in_library,
     link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
     resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
@@ -106,6 +107,8 @@ struct DetailsReq {
     changes: DetailChanges,
     /// The item they were taken from, when the reader did not type them.
     from: Option<NodeId>,
+    /// What Wikidata says otherwise of the work, after looking it up.
+    differs: Option<Differences>,
 }
 
 #[derive(Deserialize)]
@@ -808,6 +811,14 @@ pub fn dispatch_api(
             if let Err(err) = check_changes(work, req.edition_id.as_deref(), &req.changes) {
                 return ApiResponse::error(400, err.to_string());
             }
+            if let Some(differs) = &req.differs {
+                if req.edition_id.is_some() {
+                    return ApiResponse::error(400, "only a work can be looked up, not a version");
+                }
+                if let Err(err) = check_differences(work, differs) {
+                    return ApiResponse::error(400, err.to_string());
+                }
+            }
             if !matches!(req.from, None | Some(NodeId::Wikidata(_))) {
                 return ApiResponse::error(400, "details can only be taken from Wikidata");
             }
@@ -819,6 +830,7 @@ pub fn dispatch_api(
                 edition_id: req.edition_id,
                 changes: req.changes,
                 from: req.from,
+                differs: req.differs,
             };
             if let Err(err) = store.append_event(&event) {
                 return ApiResponse::error(500, format!("failed to write details: {err}"));
@@ -1532,13 +1544,54 @@ mod tests {
         let _ = fs::remove_dir_all(&temp);
     }
 
+    #[test]
+    fn what_wikidata_says_otherwise_stays_open_until_the_reader_settles_it() {
+        let temp = std::env::temp_dir().join(format!("pinax-differs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let (_, mut lib) = load_fixtures();
+        let mut open = |changes: &str, more: &str| {
+            let (status, work) = change_work(&mut lib, &store, changes, more);
+            let fields = work["differs"].as_object().cloned().unwrap_or_default();
+            (status, fields.keys().cloned().collect::<Vec<_>>())
+        };
+        let looked_up = r#","from":"wd:Q623153","differs":{
+            "written":[{"value":"1888","note":"first published"},{"value":"1845","note":"written"}],
+            "title":[{"value":"Ad Feuerbach"}],
+            "authors":[{"value":["K. H. Marx"]}]}"#;
+        // The work says 1845 as well, so there is nothing to settle about that.
+        assert_eq!(open("{}", looked_up), (200, vec!["authors".into(), "title".into()]));
+
+        // Keeping what the file says settles it as much as changing it, until that is undone.
+        assert_eq!(open(r#"{"authors":["Karl Marx"]}"#, "").1, ["title"]);
+        assert_eq!(open(r#"{"title":"Ad Feuerbach"}"#, r#","from":"wd:Q623153""#).1, [""; 0]);
+        assert_eq!(open(r#"{"title":null}"#, "").1, ["title"]);
+        // Other edits leave it alone, and the next lookup takes its place.
+        assert_eq!(open(r#"{"why_here":"For Kołakowski"}"#, "").1, ["title"]);
+        assert_eq!(open("{}", r#","differs":{}"#).1, [""; 0]);
+
+        for refused in [r#"{"shelves":[{"value":["A"]}]}"#, r#"{"title":[{"value":" "}]}"#] {
+            assert_eq!(open("{}", &format!(r#","differs":{refused}"#)).0, 400, "{refused}");
+        }
+        let _ = fs::remove_dir_all(&temp);
+    }
+
     fn link_work(
         lib: &mut LibraryState,
         store: &LibraryStore,
         item: &str,
     ) -> (u16, serde_json::Value) {
+        change_work(lib, store, &format!(r#"{{"wikidata":{item}}}"#), "")
+    }
+
+    fn change_work(
+        lib: &mut LibraryState,
+        store: &LibraryStore,
+        changes: &str,
+        more: &str,
+    ) -> (u16, serde_json::Value) {
         let id = "marx-theses-on-feuerbach";
-        let body = format!(r#"{{"doc_id":"{id}","edition_id":null,"changes":{{"wikidata":{item}}}}}"#);
+        let body = format!(r#"{{"doc_id":"{id}","edition_id":null,"changes":{changes}{more}}}"#);
         let path = "/api/v1/events/details";
         let resp = dispatch_api(lib, store, "test-host", "POST", path, body.as_bytes());
         let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();

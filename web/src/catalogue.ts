@@ -1,3 +1,4 @@
+import { type DetailEdit, isOpen, openQuestion, renderAsk } from "./details";
 import { hrefOfItem, hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
@@ -117,8 +118,8 @@ const SHELF = "shelf/";
 /** What the library page shows, kept while the reader is away in a book. */
 const view = {
   query: "",
-  /** Works as far along as this, or on this shelf. */
-  which: "any" as "any" | Progress | `${typeof SHELF}${string}`,
+  /** Works as far along as this, with details to settle, or on this shelf. */
+  which: "any" as "any" | Progress | "open" | `${typeof SHELF}${string}`,
   language: "any",
   held: "any" as HeldFilter,
   sorting: "author" as Sorting,
@@ -152,6 +153,7 @@ function isListed(work: WorkSummary, text: string): boolean {
     held[view.held] &&
     (view.which === "any" ||
       view.which === workProgress(work) ||
+      (view.which === "open" && isOpen(work)) ||
       work.shelves.some((shelf) => view.which === SHELF + shelf)) &&
     (view.language === "any" || (work.language ?? "") === view.language) &&
     fold(view.query)
@@ -284,15 +286,30 @@ function renderDetailRow(work: WorkSummary): string {
   const link = work.wikidata
     ? `<a class="det-linked" href="${hrefOfItem(work.wikidata)}" target="_blank" rel="noreferrer" aria-label="Linked: ${title} on Wikidata">Linked</a>`
     : `<button type="button" class="gap" data-look-up aria-label="Link: ${title}, to Wikidata">Link</button>`;
+  const either = (has: string, other: string): string => `${has} or ${other}?`;
   const cells = [
     ["tick", `<label class="row-tick"><input type="checkbox" aria-label="Select ${title}" /></label>`],
-    ["title", `<a class="cat-title" href="${about}">${title}</a>`],
-    ["author", cell("Author", work.authors.join(", "))],
-    ["written", cell("Written", work.written)],
+    [
+      "title",
+      `<a class="cat-title" href="${about}">${title}</a> ${renderAsk(work, "title", () => "Title?")}`,
+    ],
+    [
+      "author",
+      renderAsk(work, "authors", (has) => `${has}?`) || cell("Author", work.authors.join(", ")),
+    ],
+    ["written", renderAsk(work, "written", either) || cell("Written", work.written)],
     ["translator", translator],
     ["published", published],
     ["shelf", escapeHtml(work.shelves.join(", "))],
-    ["wikidata", link],
+    // Details without a column of their own are asked about here.
+    [
+      "wikidata",
+      [
+        link,
+        renderAsk(work, "original_title", () => "Original title?"),
+        renderAsk(work, "language", () => "Language?"),
+      ].join(" "),
+    ],
   ];
   // Nothing goes between the cells, since the narrow layout runs some together with commas.
   const row = cells.map(([name, html]) => `<td role="cell" class="det-${name}">${html}</td>`);
@@ -344,14 +361,16 @@ function renderWhich(works: WorkSummary[]): string {
     const count = works.filter((work) => work.shelves.includes(shelf)).length;
     return [SHELF + shelf, `${shelf} (${count})`];
   });
-  if (view.which.startsWith(SHELF) && !shelves.some(([key]) => key === view.which)) {
-    view.which = "any";
-  }
+  // Only the details show what there is to settle.
+  const open = view.layout === "details" ? works.filter(isOpen).length : 0;
+  const isGone = view.which === "open" ? open === 0 : view.which.startsWith(SHELF);
+  if (isGone && !shelves.some(([key]) => key === view.which)) view.which = "any";
   const progress = renderOptions(view.which, [
     ["any", "All works"],
     ["reading", "Reading"],
     ["unread", "Not started"],
     ["finished", "Finished"],
+    ...(open > 0 ? [["open", `To settle (${open})`] as [string, string]] : []),
   ]);
   const group = `<optgroup label="Shelves">${renderOptions(view.which, shelves)}</optgroup>`;
   return `<select class="plain-select" data-filter="which" aria-label="Which works">${progress}${shelves.length > 0 ? group : ""}</select>`;
@@ -616,6 +635,8 @@ export interface CatalogueCallbacks {
     after: Aftermath,
   ) => Promise<void>;
   onLookUp: (workIds: string[], after?: Aftermath) => void;
+  /** Saves what the reader chose where Wikidata gives a detail otherwise. */
+  onSettle: (workId: string, edit: DetailEdit, undo: DetailEdit) => Promise<void>;
   /** Searches the book's whole text, so it waits until the reader asks. */
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
@@ -986,6 +1007,14 @@ export function renderCatalogue(
   body.addEventListener("click", (ev) => {
     const gap = (ev.target as HTMLElement).closest("[data-look-up]");
     if (gap) cb.onLookUp([gap.closest<HTMLElement>("[data-work]")!.dataset.work!]);
+    const ask = (ev.target as HTMLElement).closest<HTMLElement>("[data-ask]");
+    if (ask) {
+      const id = ask.closest<HTMLElement>("[data-work]")!.dataset.work!;
+      openQuestion(ask, works.find((work) => work.work_id === id)!, async (edit, undo) => {
+        await cb.onSettle(id, edit, undo);
+        focusLost(".ask");
+      });
+    }
     const button = (ev.target as HTMLElement).closest(".row-select");
     if (!button) return;
     view.selected = button.closest<HTMLElement>("[data-work]")!.dataset.work!;

@@ -149,6 +149,8 @@ The same event holds what the reader keeps about a work and no file says: `shelv
 
 What a reader takes from Wikidata is a correction too, so the files keep what came with the text. Its event names the item in `from` (`wd:Q8275`), and `details_from` shows that in place of `reader`. A lookup changes nothing by itself: it finds the items that each work may be, sets what they say beside the details the work has, and leaves the choice to the reader. Works looked up together share their requests, and a lookup waits when Wikidata has been asked too often.
 
+Such an event may also carry `differs`: what the item says of the details that the work has otherwise, as `{ "written": [{ "value": "1978", "note": "first published" }] }`. The latest one for a work takes the place of any before. `WorkSummary` and `AboutWork` give what is left of it to settle as `differs`, which leaves out any detail the reader has corrected. So taking what the item says settles a detail, and so does setting it to what the file says already, which makes it the reader's own. Restoring the detail opens it again.
+
 `describe_work(work_id)` → `AboutWork` lists every detail of a work and of each version with where it came from and, for a corrected one, what was imported. It also gives each version's length and the versions that are lined up with it.
 
 ### 3.7 Adding, replacing and removing a version
@@ -375,7 +377,7 @@ Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schem
 Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `progress` (`doc_id`, `edition_id?`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
 - `bookmark` (`doc_id`, `edition_id?`, `block_id`, `label?`)
-- `set_details` (`doc_id`, `edition_id?`, `changes`, `from?`): corrections to the fields of `work.json`, or of that version's `doc.json`, and the reader's `shelves`, `why_here` and `wikidata` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, `outline`, `places`, `block_count`, and `source_*` cannot be changed.
+- `set_details` (`doc_id`, `edition_id?`, `changes`, `from?`, `differs?`): corrections to the fields of `work.json`, or of that version's `doc.json`, and the reader's `shelves`, `why_here` and `wikidata` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)

@@ -87,6 +87,8 @@ export interface WorkSummary {
   why_here: string | null;
   /** The Wikidata item it is, as `wd:Q8275`. */
   wikidata: string | null;
+  /** Details that Wikidata gives otherwise, for the reader to settle. */
+  differs: Differences;
   /** Every version, the base first. */
   versions: VersionSummary[];
   block_count: number;
@@ -456,6 +458,15 @@ export type DetailField =
 
 export type DetailValue = string | string[] | Contributor[];
 
+/** One thing Wikidata says of a detail; `note` tells it apart when there are several. */
+export interface Said {
+  value: DetailValue;
+  note: string | null;
+}
+
+/** What Wikidata says instead, by field. */
+export type Differences = Partial<Record<DetailField, Said[]>>;
+
 /** New values by field; null brings back the imported one. */
 export type DetailChanges = Partial<Record<DetailField, DetailValue | null>>;
 
@@ -485,6 +496,8 @@ export interface AboutWork {
   details: Detail[];
   /** What the reader keeps about the work: its shelves, why it is here, and its Wikidata item. */
   yours: Detail[];
+  /** Details that Wikidata gives otherwise, for the reader to settle. */
+  differs: Differences;
   /** The base first. */
   versions: AboutVersion[];
 }
@@ -494,8 +507,8 @@ export interface Finding {
   field: DetailField;
   /** Whether that is what the work has already. */
   agrees: boolean;
-  /** Empty when the item does not say; `note` tells apart what it says more than once. */
-  options: { value: DetailValue; note: string | null }[];
+  /** Empty when the item does not say. */
+  options: Said[];
 }
 
 /** A Wikidata item that may be the work looked up. */

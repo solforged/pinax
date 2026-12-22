@@ -864,10 +864,14 @@ body {
 }
 
 .is-details .catalogue th:nth-child(2) {
-  width: 25%;
+  width: 23%;
 }
 
-.is-details .catalogue :is(th:nth-child(4), th:nth-child(6), th:nth-child(8)) {
+.is-details .catalogue th:nth-child(4) {
+  width: 13%;
+}
+
+.is-details .catalogue :is(th:nth-child(6), th:nth-child(8)) {
   width: 10%;
 }
 
@@ -905,6 +909,52 @@ body {
   color: var(--ink-muted);
   text-decoration: none;
   cursor: pointer;
+}
+
+/* Asks about a detail that Wikidata gives otherwise. */
+.ask {
+  position: relative;
+  z-index: 1;
+  margin-left: -0.5rem;
+  padding: 0.15rem 0.5rem;
+  border: none;
+  border-radius: 5px;
+  background: var(--lapis-soft);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  color: var(--lapis);
+  cursor: pointer;
+}
+
+.ask:hover {
+  text-decoration: underline;
+}
+
+.is-selected .ask {
+  background: var(--paper-elev);
+}
+
+.det-title .ask {
+  margin-left: 0;
+  font: 600 0.8rem/1.4 var(--ui);
+}
+
+.fact-value .ask {
+  margin-left: 0.3rem;
+  font-size: 0.95em;
+}
+
+.ask-menu .menu-item {
+  padding: 0.5rem 1rem;
+}
+
+.ask-menu span {
+  display: block;
+}
+
+.ask-menu b {
+  font: 600 1.05rem/1.4 var(--serif);
 }
 
 .det-linked {
@@ -4132,6 +4182,9 @@ b.rail-card-title {
   }
   .is-details .gap {
     display: none;
+  }
+  .catalogue .ask {
+    margin-left: 0;
   }
   .det-shelf {
     color: var(--ink-muted);
