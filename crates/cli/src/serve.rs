@@ -1461,6 +1461,19 @@ mod tests {
         assert_eq!(post("null", r#"{"written":"1845"},"from":"local:me""#).0, 400);
         assert_eq!(post("null", r#"{"language":"de"},"from":"wd:Q623153""#).0, 200);
 
+        // What the reader keeps about a work is no correction, and versions have none of it.
+        let kept = r#"{"shelves":["Hegel to Marx","Short"],"why_here":"For Kołakowski"}"#;
+        let (_, work) = post("null", kept);
+        assert_eq!(work["shelves"], serde_json::json!(["Hegel to Marx", "Short"]));
+        assert_eq!(work["why_here"], "For Kołakowski");
+        assert!(work["details_from"].get("shelves").is_none());
+        let (_, work) = post("null", r#"{"shelves":["Short"],"why_here":" "}"#);
+        assert_eq!((&work["shelves"][0], &work["why_here"]), (&"Short".into(), &().into()));
+        assert_eq!(post("null", r#"{"shelves":[" "]}"#).0, 400);
+        assert_eq!(post("null", r#"{"shelves":"Short"}"#).0, 400);
+        assert_eq!(post(german, r#"{"shelves":["Short"]}"#).0, 400);
+        assert_eq!(post(german, r#"{"why_here":null}"#).0, 400);
+
         // The work's page tells what was corrected from what was imported.
         let about = describe_work(&lib, "marx-theses-on-feuerbach").unwrap();
         let detail = |field| about.details.iter().find(|d| d.field == field).unwrap();
@@ -1471,6 +1484,9 @@ mod tests {
         assert_eq!(authors.imported.as_ref().unwrap().value, names("Karl Marx"));
         assert_eq!(detail(DetailField::Written).imported, None);
         assert!(detail(DetailField::Language).imported.is_some());
+        let [shelves, why_here] = about.yours.as_slice() else { panic!("two of them") };
+        assert_eq!((&shelves.shown.value, &why_here.shown.value), (&names("Short"), &None));
+        assert!(shelves.imported.is_some() && why_here.imported.is_none());
         assert_eq!(about.versions[0].needed_by, ["original-1845"]);
         assert!(about.versions[0].words > 0 && about.versions[1].needed_by.is_empty());
         let _ = fs::remove_dir_all(&temp);

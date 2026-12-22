@@ -1,3 +1,4 @@
+import { shelvesOf, sortShelves } from "./catalogue";
 import { escapeHtml } from "./markdown";
 import type {
   AboutVersion,
@@ -12,6 +13,7 @@ import type {
   WorkSummary,
 } from "./types";
 import {
+  fold,
   isSameLanguage,
   joinNames,
   languageName,
@@ -39,18 +41,25 @@ interface Row {
   detail: Detail;
   /** The field as it is saved. */
   whole: Detail;
-  kind: "text" | "names" | "language";
+  kind: "text" | "names" | "language" | "shelves";
   /** Which of the contributors it lists. */
   role?: Contributor["role"];
   isRequired: boolean;
+  /** Whether it is something the reader keeps about the work, which no file says. */
+  isYours: boolean;
 }
 
-export const workRows: [DetailField, string, Row["kind"]][] = [
+export const workRows: [DetailField, string, Exclude<Row["kind"], "shelves">][] = [
   ["title", "Title", "text"],
   ["original_title", "Original title", "text"],
   ["authors", "Author", "names"],
   ["written", "Written", "text"],
   ["language", "Written in", "language"],
+];
+
+const yourRows: [DetailField, string, Row["kind"]][] = [
+  ["shelves", "Shelf", "shelves"],
+  ["why_here", "Why it’s here", "text"],
 ];
 
 const versionRows: [DetailField, string, Row["kind"], Contributor["role"]?][] = [
@@ -80,11 +89,14 @@ function narrowTo(role: Contributor["role"], { field, from, value, imported }: D
 function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
   const find = (details: Detail[], field: DetailField): Detail =>
     details.find((detail) => detail.field === field)!;
-  const shared = workRows.map(([field, label, kind]): Row => {
-    const detail = find(about.details, field);
-    const isRequired = field === "title" || field === "authors";
-    return { key: field, editionId: null, label, detail, whole: detail, kind, isRequired };
-  });
+  const ofWork = (rows: typeof yourRows, details: Detail[], isYours: boolean): Row[] =>
+    rows.map(([field, label, kind]) => {
+      const detail = find(details, field);
+      const isRequired = field === "title" || field === "authors";
+      const row = { key: field, editionId: null, label, detail, whole: detail };
+      return { ...row, kind, isRequired, isYours };
+    });
+  const shared = [...ofWork(workRows, about.details, false), ...ofWork(yourRows, about.yours, true)];
   const versions = about.versions.flatMap(({ edition_id, details }) => {
     const { language } = work.versions.find((v) => v.edition_id === edition_id)!;
     const isOriginal = work.language !== null && isSameLanguage(language, work.language);
@@ -100,6 +112,7 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
           kind,
           ...(role ? { role } : {}),
           isRequired: field === "title" || field === "language",
+          isYours: false,
         };
       })
       .filter((row) => {
@@ -126,7 +139,7 @@ export function shownOf({ kind }: Pick<Row, "kind">, value: DetailValue | null):
 }
 
 function valueOf({ kind, role, whole }: Row, typed: string): DetailValue {
-  if (kind !== "names") return typed;
+  if (kind !== "names" && kind !== "shelves") return typed;
   const names = splitNames(typed);
   if (!role) return names;
   const others = (whole.value as Contributor[]).filter((person) => person.role !== role);
@@ -171,14 +184,40 @@ function renderRow(row: Row): string {
     </div>`;
 }
 
-function renderForm(row: Row, languages: string[]): string {
-  const { label, detail, kind, isRequired } = row;
+/** Lets the reader tick the shelves there are, or name a new one. */
+function renderShelves(on: string[], shelves: string[]): string {
+  const choices = shelves.map(
+    (name) =>
+      `<label><input type="checkbox" name="shelf" value="${escapeHtml(name)}"${on.includes(name) ? " checked" : ""} /> ${escapeHtml(name)}</label>`,
+  );
+  return `
+    ${choices.length > 0 ? `<div class="shelf-choices">${choices.join("")}</div>` : ""}
+    <input class="tt-input" name="value" aria-label="New shelf" placeholder="${choices.length > 0 ? "New shelf" : "Name a shelf, such as Petersburg"}" />`;
+}
+
+/** What a form comes to, typed the way `valueOf` reads it. */
+function readTyped({ kind }: Row, form: HTMLFormElement, shelves: string[]): string {
+  const fields = new FormData(form);
+  const typed = String(fields.get("value")).trim();
+  if (kind !== "shelves") return typed;
+  // A shelf there is already may be typed another way.
+  const named = splitNames(typed).map(
+    (name) => shelves.find((shelf) => fold(shelf) === fold(name)) ?? name,
+  );
+  return joinNames(sortShelves([...fields.getAll("shelf").map(String), ...named]));
+}
+
+function renderForm(row: Row, languages: string[], shelves: string[]): string {
+  const { label, detail, kind, isRequired, isYours } = row;
   const typed = typedOf(detail.value);
-  const input =
-    kind === "language"
-      ? `<select class="tt-input" name="value" aria-label="${label}">${isRequired ? "" : `<option value="">Not known</option>`}${renderLanguages(languages, typed)}</select>`
-      : `<input class="tt-input" name="value" aria-label="${label}" value="${escapeHtml(typed)}"${isRequired ? " required" : ""} />`;
-  const imported = detail.imported;
+  const input = {
+    language: () =>
+      `<select class="tt-input" name="value" aria-label="${label}">${isRequired ? "" : `<option value="">Not known</option>`}${renderLanguages(languages, typed)}</select>`,
+    shelves: () => renderShelves((detail.value ?? []) as string[], shelves),
+    names: () => inputOf(row, typed),
+    text: () => inputOf(row, typed),
+  }[kind]();
+  const imported = isYours ? null : detail.imported;
   const before = imported && shownOf(row, imported.value);
   const restore = imported
     ? `<button type="button" class="link-btn" data-restore>${before ? `Go back to “${escapeHtml(before)}”, from ${sourceName(imported.from)}` : "Leave it empty again"}</button>`
@@ -196,6 +235,10 @@ function renderForm(row: Row, languages: string[]): string {
         </div>
       </form>
     </dd>`;
+}
+
+function inputOf({ label, isRequired }: Row, typed: string): string {
+  return `<input class="tt-input" name="value" aria-label="${label}" value="${escapeHtml(typed)}"${isRequired ? " required" : ""} />`;
 }
 
 /** How a version goes beside the work's others. */
@@ -268,8 +311,14 @@ export function renderAbout(
     w.language ?? [],
     ...w.versions.map((v) => v.language),
   ]).flat();
-  const isMine = rows.some((row) => row.detail.imported);
+  const shelves = shelvesOf(library.docs);
+  const isMine = rows.some((row) => row.detail.imported && !row.isYours);
   const count = work.versions.length;
+  const ofWork = (isYours: boolean): string =>
+    rows
+      .filter((row) => row.editionId === null && row.isYours === isYours)
+      .map(renderRow)
+      .join("");
   container.innerHTML = `
     <header class="page-bar">
       <a class="ctrl-btn" href="#library">‹ Library</a>
@@ -279,10 +328,14 @@ export function renderAbout(
     <p>${escapeHtml([work.authors.join(", "), work.written].filter(Boolean).join(", "))}</p>
     <section>
       <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
-      <dl>${rows.filter((row) => row.editionId === null).map(renderRow).join("")}</dl>
+      <dl>${ofWork(false)}</dl>
       <button type="button" class="link-btn" data-look-up>Look up on Wikidata</button>
     </section>
     ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
+    <section>
+      <h2>Yours</h2>
+      <dl>${ofWork(true)}</dl>
+    </section>
     <section>
       <h2>In your library</h2>
       <p>Removing this work${count === 1 ? "" : " takes out every version, but"} keeps your notes and its codex entries. You can put it back from the end of the Library page.</p>
@@ -304,7 +357,7 @@ export function renderAbout(
   const edit = (row: Row): void => {
     const item = itemOf(row);
     item.classList.add("is-open");
-    item.innerHTML = renderForm(row, languages);
+    item.innerHTML = renderForm(row, languages, shelves);
     const form = item.querySelector("form")!;
     const input = form.querySelector<HTMLInputElement | HTMLSelectElement>("[name=value]")!;
     const close = (): void => {
@@ -324,8 +377,9 @@ export function renderAbout(
       ev.preventDefault();
       input.value = input.value.trim();
       if (!form.reportValidity()) return;
-      if (input.value === typedOf(row.detail.value)) close();
-      else void save(valueOf(row, input.value));
+      const typed = readTyped(row, form, shelves);
+      if (typed === typedOf(row.detail.value)) close();
+      else void save(valueOf(row, typed));
     });
     form.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") close();
@@ -347,7 +401,7 @@ export function renderAbout(
       // Translators and editors are one field.
       const mine = new Map(
         rows
-          .filter((row) => row.editionId === editionId && row.detail.imported)
+          .filter((row) => row.editionId === editionId && row.detail.imported && !row.isYours)
           .map(({ whole }) => [whole.field, whole]),
       );
       if (mine.size === 0) continue;

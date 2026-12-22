@@ -82,6 +82,9 @@ export interface WorkSummary {
   language: string | null;
   written: string | null;
   details_from: Record<string, string>;
+  /** Shelves the reader has put it on, and why they have it. */
+  shelves: string[];
+  why_here: string | null;
   /** Every version, the base first. */
   versions: VersionSummary[];
   block_count: number;
@@ -442,7 +445,9 @@ export type DetailField =
   | "contributors"
   | "published"
   | "license"
-  | "credits";
+  | "credits"
+  | "shelves"
+  | "why_here";
 
 export type DetailValue = string | string[] | Contributor[];
 
@@ -473,6 +478,8 @@ export interface AboutVersion {
 export interface AboutWork {
   work_id: string;
   details: Detail[];
+  /** What the reader keeps about the work: its shelves, and why it is here. */
+  yours: Detail[];
   /** The base first. */
   versions: AboutVersion[];
 }
