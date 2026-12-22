@@ -745,11 +745,25 @@ body {
 }
 
 /* Lines its text up with the column below; browsers indent a select's. */
-.shelf-filters > .plain-select {
+.shelf-which {
   margin-left: -4px;
 }
 
-.shelf-foot .tt-input {
+.shelf-which .link-btn {
+  margin: 0 0 0 0.6rem;
+}
+
+.shelf-rename {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0 1.5rem 0.8rem;
+}
+
+.shelf-rename[hidden] {
+  display: none;
+}
+
+:is(.shelf-rename, .shelf-foot) .tt-input {
   width: 15rem;
   min-width: 0;
   padding: 0.35rem 0.6rem;
@@ -920,7 +934,7 @@ body {
   gap: 0.5rem;
 }
 
-.shelf-foot .ctrl-btn {
+:is(.shelf-foot, .shelf-rename) .ctrl-btn {
   padding: 0.45rem 0.8rem;
 }
 
@@ -3531,7 +3545,7 @@ b.rail-card-title {
     padding-block: calc(0.7rem + env(safe-area-inset-top)) 0.7rem;
   }
   :is(.find-scope, .shelf-layout) button,
-  .shelf-foot :is(.ctrl-btn, .tt-input),
+  :is(.shelf-foot, .shelf-rename) :is(.ctrl-btn, .tt-input),
   .note-filters .plain-select {
     min-height: 44px;
   }
@@ -3791,6 +3805,7 @@ b.rail-card-title {
   }
   .shelf-now a,
   .shelf-filters,
+  .shelf-rename,
   .shelf-foot {
     padding-inline: var(--side);
   }

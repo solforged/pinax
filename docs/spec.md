@@ -145,7 +145,7 @@ A version read alone also returns `quoted` when other works in the library quote
 
 The files hold details as imported. A reader's corrections are `set_details` events (§7), which win over the files wherever the work is shown; restoring a field brings the imported value back, and an empty text clears a field that may be absent. A corrected field is shown with `details_from` set to `reader`. Importing again therefore never undoes a correction.
 
-The same event holds what the reader keeps about a work and no file says: `shelves`, a list of names, and `why_here`, a text. A shelf has no record of its own, and exists for as long as a work is on it. `WorkSummary` gives both, and `AboutWork` lists them apart from the details, as `yours`.
+The same event holds what the reader keeps about a work and no file says: `shelves`, a list of names, and `why_here`, a text. A shelf has no record of its own, and exists for as long as a work is on it. Renaming one is therefore an event for each work on it. `WorkSummary` gives both, and `AboutWork` lists them apart from the details, as `yours`.
 
 What a reader takes from Wikidata is a correction too, so the files keep what came with the text. Its event names the item in `from` (`wd:Q8275`), and `details_from` shows that in place of `reader`. A lookup changes nothing by itself: it finds the items that may be the work, sets what each says beside the details the work has, and leaves the choice to the reader.
 
