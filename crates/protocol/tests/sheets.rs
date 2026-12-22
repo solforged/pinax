@@ -1,0 +1,294 @@
+//! Sheets read from disk, against the fixture library.
+
+use pinax_protocol::{
+    Bearing, EntryView, LibraryState, LibraryStore, NodeId, NodeKind, Provenance, ReviewStatus,
+    describe_entry, validate_library,
+};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const PRAXIS: &str = "---\ntype: concept\ntitle: Praxis\n---\n";
+
+/// The fixture library with an overlay `by-hand` that holds the sheets given.
+struct Shelf(PathBuf);
+
+impl Shelf {
+    fn new(test: &str, sheets: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!("pinax-sheets-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/library");
+        copy_dir(&fixtures, &root);
+        let overlay = root.join("overlays/by-hand");
+        fs::create_dir_all(overlay.join("sheets")).unwrap();
+        let manifest = r#"{"schema":1,"overlay_id":"by-hand","kind":"codex","provenance":"curated","status":"draft"}"#;
+        fs::write(overlay.join("overlay.json"), manifest).unwrap();
+        let shelf = Self(root);
+        for (name, text) in sheets {
+            shelf.write(name, text);
+        }
+        shelf
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join("overlays/by-hand/sheets").join(name), text).unwrap();
+    }
+
+    fn store(&self) -> LibraryStore {
+        LibraryStore::new(self.0.clone(), None, "test-host".into())
+    }
+
+    fn load(&self) -> LibraryState {
+        self.store().load_placed().unwrap()
+    }
+}
+
+impl Drop for Shelf {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+fn entry(library: &LibraryState, id: &str) -> EntryView {
+    describe_entry(library, &id.parse::<NodeId>().unwrap()).unwrap()
+}
+
+/// What is said of each problem, after its file and line.
+fn problems(library: &LibraryState) -> Vec<String> {
+    let problems = library.sheet_problems.iter();
+    problems
+        .map(|p| format!("{}:{} {}", p.path.rsplit('/').next().unwrap(), p.line, p.message))
+        .collect()
+}
+
+#[test]
+fn a_sheet_reads_as_it_is_written() {
+    let sheet = r#"---
+type: concept
+title: Praxis
+---
+
+# Praxis
+
+## Perspectives
+
+### Marx
+dated:: Brussels, spring 1845
+source:: [Theses on Feuerbach](@marx1845 "Thesis XI")
+gist:: Knowing the world and changing it go together,
+  and neither comes *first*.
+starts_from:: Human activity
+
+The [last thesis](passage:marx-theses-on-feuerbach#11) says it
+in one line.
+
+> [!note]
+> An ordinary callout stays where it is.
+
+> [!passage] [Thesis XI](passage:marx-theses-on-feuerbach#11)
+> “...the point is to
+> *change* it.”
+>
+> es kömmt drauf an, sie zu verändern — [Thesis XI](passage:marx-theses-on-feuerbach#11)
+
+> [!against]
+> only interpreted the world ([Thesis XI](passage:marx-theses-on-feuerbach#11))
+
+> [!passage]
+> Man makes his own history ([Dietzgen](@dietzgen "p. 3"))
+
+### [Rosa Luxemburg](node:wd:Q7231)
+siglum:: ROSA
+dated:: 1899
+gist:: Reform is a means, revolution the end.
+starts_from::
+"#;
+    let shelf = Shelf::new("reads", &[("praxis.md", sheet), (".praxis.md.swp", "x"), ("a.txt", "x")]);
+    let library = shelf.load();
+    assert_eq!(problems(&library), Vec::<String>::new());
+
+    let praxis = entry(&library, "local:praxis");
+    // Two came with the fixture, one of them without a date.
+    let sigla: Vec<&str> = praxis.perspectives.iter().map(|p| p.siglum.as_str()).collect();
+    assert_eq!(sigla, ["MAR", "MAR", "ROSA", "FEU"]);
+    let marx = praxis.perspectives.iter().find(|p| p.overlay_id == "by-hand").unwrap();
+    assert_eq!(marx.holder.label, "Karl Marx");
+    assert_eq!(marx.dated.unwrap().to_string(), "1845");
+    assert_eq!(marx.gist, "Knowing the world and changing it go together, and neither comes *first*.");
+    assert_eq!(marx.source.as_deref(), Some("Theses on Feuerbach (Thesis XI)"));
+    assert_eq!(marx.criteria.len(), 1);
+    assert_eq!((marx.provenance, marx.written_by.len()), (Provenance::Curated, 0));
+    assert_eq!(
+        marx.body.as_deref(),
+        Some(
+            "The [last thesis](passage:marx-theses-on-feuerbach#11) says it\nin one line.\n\n\
+             > [!note]\n> An ordinary callout stays where it is.\n\n\
+             > Man makes his own history (Dietzgen (p. 3))"
+        )
+    );
+
+    // Each quotation is found in the version that has its words, which need not be the base.
+    let evidence: Vec<_> = marx
+        .evidence
+        .iter()
+        .map(|e| (e.bearing, e.quote.as_str(), e.place.as_ref().unwrap().edition_id.as_str()))
+        .collect();
+    assert_eq!(
+        evidence,
+        [
+            (Bearing::Supports, "the point is to change it.", "public-domain-1845"),
+            (Bearing::Supports, "es kömmt drauf an, sie zu verändern", "original-1845"),
+            (Bearing::Resists, "only interpreted the world", "public-domain-1845"),
+        ]
+    );
+
+    // A holder whose link gives an id is added when the codex does not have them.
+    let rosa = entry(&library, "wd:Q7231");
+    assert_eq!((rosa.card.label.as_str(), rosa.holds.len()), ("Rosa Luxemburg", 1));
+    assert!(rosa.holds[0].criteria.is_empty());
+
+    let report = validate_library(&shelf.store().load().unwrap());
+    let issues: Vec<&str> = report.issues.iter().map(|i| i.message.as_str()).collect();
+    assert_eq!((report.errors(), issues), (0, vec!["does not say where the holder says so"]));
+}
+
+#[test]
+fn a_sheet_with_a_description_describes_its_entry() {
+    let new = "---\ntype: concept\nstatus: reviewed\ntitle: Reification\naliases: [Verdinglichung]\n\
+        description: Relations between people take on the look of things.\n---\n\
+        Lukács built a book on it.\n\n## Perspectives\n\n### Feuerbach\ngist:: Not his word.\nsource:: None\n\n\
+        ## What I make of it\n\nStill [open](node:local:praxis).\n";
+    // Another sheet can name what the first one adds, whichever comes first.
+    let other = "---\ntype: concept\ntitle: Verdinglichung\n---\n## Perspectives\n### Hegel\n\
+        dated:: 1807\ngist:: Close to it.\nsource:: Phenomenology\n";
+    let shelf = Shelf::new("describes", &[("z.md", new), ("a.md", other)]);
+    let library = shelf.load();
+    assert_eq!(problems(&library), Vec::<String>::new());
+
+    let page = entry(&library, "local:reification");
+    assert_eq!((page.card.kind, page.card.status), (NodeKind::Concept, ReviewStatus::Reviewed));
+    assert_eq!(page.card.summary, "Relations between people take on the look of things.");
+    assert_eq!(
+        page.card.body.as_deref(),
+        Some("Lukács built a book on it.\n\n\n## What I make of it\n\nStill [open](node:local:praxis).")
+    );
+    assert_eq!(page.perspectives.len(), 2);
+    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 0);
+}
+
+#[test]
+fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
+    let sheet = format!(
+        "{PRAXIS}Lost words.\n\
+         ## Perspectives\n\
+         ### Marx\n\
+         gist:: First.\n\
+         Break Date:: 1845\n\
+         gist:: Again.\n\
+         dated:: long ago\n\
+         \n\
+         > [!passage] [XI](passage:marx-theses-on-feuerbach#11)\n\
+         > words that are not there\n\
+         \n\
+         > [!passage] [XI](passage:marx-theses-on-feuerbach#11)\n\
+         > the\n\
+         \n\
+         > [!passage] [none](passage:marx-theses-on-feuerbach#99)\n\
+         > the point\n\
+         \n\
+         > [!passage] [XI](passage:marx-theses-on-feuerbach#11)\n\
+         \n\
+         > [!passage] [bad](passage:marx-theses-on-feuerbach)\n\
+         > the point\n\
+         \n\
+         > [!passage] [away](passage:not-in-library#1)\n\
+         > kept as written\n\
+         ### Marx\n\
+         gist:: Twice.\n\
+         ### Nobody Known\n\
+         gist:: Who?\n\
+         ### Feuerbach\n\
+         source:: Somewhere\n\
+         ### [Bad](node:Q1)\n\
+         gist:: Bad id.\n"
+    );
+    let sheets = [
+        ("a.md", sheet.as_str()),
+        ("b.md", "## Perspectives\n### Marx\ngist:: No front matter.\n"),
+        ("c.md", "---\ntype: concept\ntitle: Unheard Of\n---\n## Perspectives\n### Marx\ngist:: x\n"),
+        ("d.md", ""),
+    ];
+    let shelf = Shelf::new("problems", &sheets);
+    let library = shelf.load();
+    let front = "a sheet starts with a `---` block that has a `type` and a `title`";
+    let thesis = "`marx-theses-on-feuerbach#11`";
+    assert_eq!(
+        problems(&library),
+        [
+            "a.md:5 text outside `## Perspectives` needs a `description` in the `---` block".to_owned(),
+            "a.md:9 write `Break Date::` as `break_date::`".to_owned(),
+            "a.md:10 `gist::` is already there for Marx".to_owned(),
+            "a.md:11 “long ago” has no year in it".to_owned(),
+            format!("a.md:13 {thesis} does not have the words “words that are not there”"),
+            format!("a.md:16 {thesis} has “the” more than once; quote a few more words"),
+            "a.md:19 there is no passage `marx-theses-on-feuerbach#99`".to_owned(),
+            "a.md:22 quotes no words beside its link".to_owned(),
+            "a.md:24 invalid Pinax link URI 'passage:marx-theses-on-feuerbach': expected passage:<work_id>#<locator>".to_owned(),
+            "a.md:29 Marx is already there; tell the two apart with `dated::`".to_owned(),
+            "a.md:31 no entry is called “Nobody Known”; to add one, write `### [Nobody Known](node:wd:Q…)` with its Wikidata id".to_owned(),
+            "a.md:33 Feuerbach has no `gist::`, so it is not shown".to_owned(),
+            "a.md:35 invalid Pinax link URI 'node:Q1': invalid node id 'Q1' (expected wd:Q<digits>, work:<work>/<slug>, or local:<slug>)".to_owned(),
+            format!("b.md:1 {front}"),
+            "c.md:1 no entry is called “Unheard Of”; to add one, give it a `description`".to_owned(),
+            format!("d.md:1 {front}"),
+        ]
+    );
+    let praxis: NodeId = "local:praxis".parse().unwrap();
+    assert_eq!(library.sheet_problems[0].subject.as_ref(), Some(&praxis));
+    assert!(library.sheet_problems.last().unwrap().subject.is_none());
+
+    let shown = entry(&library, "local:praxis").perspectives;
+    let marx: Vec<_> = shown.iter().filter(|p| p.overlay_id == "by-hand").collect();
+    assert_eq!((marx.len(), marx[0].gist.as_str()), (1, "First."));
+    let [away] = marx[0].evidence.as_slice() else { panic!("{:?}", marx[0].evidence) };
+    assert_eq!((away.quote.as_str(), &away.place), ("kept as written", &None));
+    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 16);
+}
+
+#[test]
+fn a_name_that_two_entries_share_is_not_guessed() {
+    let clash = "---\ntype: entity\ntitle: Groucho\nx-pinax-id: wd:Q103846\naliases: [Marx]\n\
+        description: A comedian.\n---\n";
+    let sheet = format!("{PRAXIS}## Perspectives\n### Marx\ngist:: Which?\n### Karl Marx\ngist:: This one.\n");
+    let shelf = Shelf::new("names", &[("groucho.md", clash), ("praxis.md", &sheet)]);
+    let library = shelf.load();
+    assert_eq!(
+        problems(&library),
+        ["praxis.md:6 “Marx” could be `wd:Q9061` or `wd:Q103846`"]
+    );
+    let by_hand = entry(&library, "local:praxis").perspectives;
+    assert_eq!(by_hand.iter().filter(|p| p.overlay_id == "by-hand").count(), 1);
+}
+
+#[test]
+fn a_saved_sheet_counts_as_a_change() {
+    let shelf = Shelf::new("changes", &[]);
+    let before = shelf.store().files().unwrap();
+    shelf.write("praxis.md", PRAXIS);
+    let after = shelf.store().files().unwrap();
+    assert_ne!(before, after);
+    shelf.write("praxis.md", &format!("{PRAXIS}## Perspectives\n"));
+    assert_ne!(shelf.store().files().unwrap(), after);
+}

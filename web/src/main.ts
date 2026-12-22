@@ -1068,14 +1068,25 @@ async function putBack(workId: string, removed: string): Promise<boolean> {
   return true;
 }
 
-/** Shows the codex, with the entry the URL names. */
-async function showCodex(library: LibraryOverview, nodeId: string | null): Promise<void> {
+/** What the codex page was last drawn from. */
+let codexDrawn = "";
+
+/** Shows the codex, with the entry the URL names. Looking again leaves the page alone when nothing
+ * has changed. */
+async function showCodex(
+  library: LibraryOverview,
+  nodeId: string | null,
+  isLookingAgain = false,
+): Promise<void> {
   const asked = location.hash;
   const [list, entry] = await Promise.all([
     api.getEntries(),
     nodeId ? api.getEntry(nodeId).catch(() => null) : null,
   ]);
   if (location.hash !== asked) return;
+  const drawn = JSON.stringify([asked, library, list, entry]);
+  if (isLookingAgain && drawn === codexDrawn) return;
+  codexDrawn = drawn;
   showPage("codex", asked, () => {
     renderCodex(codexEl, library, list, nodeId ? { nodeId, entry } : null, {
       tooltips,
@@ -1209,11 +1220,18 @@ function showLocation(): void {
   });
 }
 
-/** Shows books added while the reader was in another window. */
+/** Shows books added, or sheets written, while the reader was in another window. */
 async function refreshLibrary(): Promise<void> {
-  if (root.dataset.view !== "library" || !state.library) return;
+  const page = root.dataset.view;
+  const isDrawn = page === "codex" ? codexDrawn !== "" : page === "library" && state.library;
+  if (!isDrawn) return;
   const library = await api.getLibrary().catch(() => null);
-  if (!library || root.dataset.view !== "library") return;
+  if (!library || root.dataset.view !== page) return;
+  if (page === "codex") {
+    const [, nodeId] = /^#codex\/(.+)$/.exec(location.hash) ?? [];
+    await showCodex(library, nodeId ? decodeURIComponent(nodeId) : null, true).catch(() => {});
+    return;
+  }
   if (JSON.stringify(library) !== JSON.stringify(state.library)) await showLibrary(library);
 }
 

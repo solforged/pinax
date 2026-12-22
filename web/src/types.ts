@@ -134,11 +134,21 @@ export interface UnplacedAnchor {
   ambiguous: boolean;
 }
 
+/** Something in a sheet of perspectives that does not show. */
+export interface SheetProblem {
+  path: string;
+  line: number;
+  message: string;
+  /** The entry the sheet is about, when that much is known. */
+  subject: string | null;
+}
+
 export interface LibraryOverview {
   docs: WorkSummary[];
   overlays: OverlaySummary[];
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
+  sheet_problems: SheetProblem[];
   /** Why files changed since the library was loaded are not shown yet. */
   unread_changes: string | null;
 }

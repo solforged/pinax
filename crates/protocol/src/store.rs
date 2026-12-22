@@ -12,6 +12,7 @@ use crate::model::{
 use crate::places::{PlaceRow, PlacesInfo};
 use crate::reanchor::place_anchors;
 use crate::resolve::VersionSummary;
+use crate::sheets::{parse_sheet, read_sheets};
 use crate::shelf::Works;
 use crate::works::{Work, WorkError, WorkRecord};
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -138,7 +139,7 @@ impl LibraryStore {
     }
 
     /// Loads the library exactly as stored, so validation can see stale anchors. Texts are read
-    /// when they are first opened.
+    /// when they are first opened, except for those that sheets quote.
     pub fn load(&self) -> Result<LibraryState, StoreError> {
         // Taken first, so that a file written during the loading counts as changed.
         let files = self.files()?;
@@ -152,12 +153,22 @@ impl LibraryStore {
 
         // 2. Load overlays under overlays/<dir>/
         let overlays_dir = self.library_root.join("overlays");
+        let mut sheets = Vec::new();
         if overlays_dir.exists() {
             for entry in sorted_dir_entries(&overlays_dir)? {
                 if !entry.is_dir() {
                     continue;
                 }
                 let overlay = load_overlay(&entry)?;
+                for path in sheet_files(&entry)? {
+                    let text = fs::read_to_string(&path).map_err(|source| StoreError::Io {
+                        path: path.clone(),
+                        source,
+                    })?;
+                    let name = path.strip_prefix(&self.library_root).unwrap_or(&path);
+                    let sheet = parse_sheet(name.display().to_string(), &text);
+                    sheets.push((overlay.manifest.overlay_id.clone(), sheet));
+                }
                 state
                     .overlays
                     .insert(overlay.manifest.overlay_id.clone(), overlay);
@@ -178,6 +189,9 @@ impl LibraryStore {
         // 4. Load optional curated OKF wiki pages from entities/ and concepts/
         state.wiki_pages = self.load_wiki()?;
 
+        // 5. Read the sheets, which name entries from all of these.
+        read_sheets(&mut state, sheets);
+
         Ok(state)
     }
 
@@ -193,6 +207,7 @@ impl LibraryStore {
         for overlay in entries_of(&self.library_root.join("overlays"))? {
             paths.extend(entries_of(&overlay)?);
             paths.extend(entries_of(&overlay.join("bodies"))?);
+            paths.extend(sheet_files(&overlay)?);
         }
         for log in entries_of(&self.library_root.join("events"))? {
             if !self.is_own_log(&log) {
@@ -680,6 +695,16 @@ fn load_doc(dir: &Path) -> Result<CanonicalDoc, StoreError> {
     let manifest: DocManifest = read_json(&dir.join("doc.json"))?;
     let blocks: Vec<Block> = read_jsonl(&dir.join("blocks.jsonl"))?;
     Ok(CanonicalDoc { manifest, blocks })
+}
+
+/// The sheets of an overlay, without what an editor leaves beside them while they are open.
+fn sheet_files(overlay: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    let mut paths = entries_of(&overlay.join("sheets"))?;
+    paths.retain(|path| {
+        let name = path.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.ends_with(".md") && !name.starts_with(['.', '#']))
+    });
+    Ok(paths)
 }
 
 fn load_overlay(dir: &Path) -> Result<OverlayBundle, StoreError> {

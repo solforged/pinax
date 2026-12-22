@@ -3,6 +3,7 @@ use crate::model::{
 };
 use crate::notes::deleted_notes;
 use crate::resolve::in_log_order;
+use crate::works::Work;
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -246,6 +247,48 @@ fn place_anchor(anchor: &mut DualKeyAnchor, target: &AnchorTarget) -> Result<(),
     }
 }
 
+/// Anchors words quoted by hand, where `locator` says they are: in the first version of the work
+/// that has them there. Says what is wrong when none has, or has them more than once.
+pub(crate) fn anchor_words(
+    work: &Work,
+    locator: &str,
+    words: &str,
+) -> Result<DualKeyAnchor, String> {
+    let quote = TextQuoteSelector {
+        exact: words.to_owned(),
+        prefix: String::new(),
+        suffix: String::new(),
+    };
+    let (mut has_place, mut is_repeated) = (false, false);
+    for version in work.versions() {
+        let Some((first, last)) = work.locate(version, locator) else {
+            continue;
+        };
+        has_place = true;
+        let blocks: Vec<&Block> =
+            version.doc.blocks[first as usize..=last as usize].iter().collect();
+        let mut found = find_exact_candidates(&blocks, &quote);
+        if found.is_empty() {
+            let texts: Vec<_> = blocks.iter().map(|b| normalize_with_map(&b.text)).collect();
+            found = find_normalized_candidates(blocks.into_iter().zip(&texts), &quote);
+        }
+        if let [one] = found.as_slice()
+            && let Some(block) = version.block(&one.block_id)
+        {
+            return Ok(version.doc.anchor_at(block, one.start, one.end));
+        }
+        is_repeated |= !found.is_empty();
+    }
+    let place = format!("`{}#{locator}`", work.record.work_id);
+    Err(if is_repeated {
+        format!("{place} has “{words}” more than once; quote a few more words")
+    } else if has_place {
+        format!("{place} does not have the words “{words}”")
+    } else {
+        format!("there is no passage {place}")
+    })
+}
+
 /// Re-anchors one dual-key anchor onto `target` using the 4-tier deterministic cascade.
 pub fn reanchor_anchor(anchor: &DualKeyAnchor, target: &CanonicalDoc) -> ReanchorOutcome {
     reanchor_onto(anchor, &AnchorTarget::new(target))
@@ -303,7 +346,7 @@ fn reanchor_onto(anchor: &DualKeyAnchor, target: &AnchorTarget) -> ReanchorOutco
 
     // 4. Punctuation/whitespace/case-normalized quote match across the whole work.
     if let Some(outcome) = resolve_candidates(
-        find_normalized_candidates(target, &anchor.quote),
+        find_normalized_candidates(target.normalized_blocks(), &anchor.quote),
         MatchStrategy::NormalizedQuote,
     ) {
         return outcome;
@@ -416,8 +459,8 @@ fn find_exact_candidates(blocks: &[&Block], quote: &TextQuoteSelector) -> Vec<Re
     out
 }
 
-fn find_normalized_candidates(
-    target: &AnchorTarget,
+fn find_normalized_candidates<'a>(
+    texts: impl Iterator<Item = (&'a Block, &'a NormalizedText)>,
     quote: &TextQuoteSelector,
 ) -> Vec<ReanchorCandidate> {
     let (norm_quote, _) = normalize_with_map(&quote.exact);
@@ -433,7 +476,7 @@ fn find_normalized_candidates(
     };
 
     let mut out = Vec::new();
-    for (block, (norm_text, byte_map)) in target.normalized_blocks() {
+    for (block, (norm_text, byte_map)) in texts {
         let mut search_from = 0;
         while let Some(rel) = norm_text[search_from..].find(&norm_quote) {
             let n_start = search_from + rel;

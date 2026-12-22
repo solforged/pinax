@@ -12,6 +12,7 @@ pub mod quotes;
 pub mod reanchor;
 pub mod resolve;
 pub mod search;
+pub mod sheets;
 pub mod shelf;
 pub mod store;
 pub mod validate;
@@ -55,6 +56,7 @@ pub use resolve::{
     resolve_work_links, search_work,
 };
 pub use search::{SearchHitBlock, Snippet, fold_text};
+pub use sheets::SheetProblem;
 pub use shelf::Works;
 pub use store::{LibraryStore, Obstacle, RemovedBook, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

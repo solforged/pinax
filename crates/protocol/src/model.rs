@@ -686,6 +686,9 @@ pub struct Perspective {
     /// When they held it, which tells two readings by one holder apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dated: Option<HistoricalDate>,
+    /// Stands for the holder in the margin here, in place of what their entry gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub siglum: Option<String>,
     /// The reading in a sentence or two of CommonMark.
     pub gist: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -936,6 +939,8 @@ pub struct LibraryState {
     pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,
     /// The highlights and questions among those, so that the reader can still see them.
     pub set_aside: Vec<UserEvent>,
+    /// What does not show of the sheets in overlays.
+    pub sheet_problems: Vec<crate::sheets::SheetProblem>,
     /// The files all this was read from.
     pub files: crate::store::FileStamps,
     /// Why files changed since then could not be read.

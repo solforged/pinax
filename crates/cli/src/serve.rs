@@ -166,6 +166,9 @@ pub fn run_server(
     if let Some(ref wd) = web_dir {
         println!("  web assets: {}", wd.display());
     }
+    for problem in &library.sheet_problems {
+        println!("  not shown: {}:{}: {}", problem.path, problem.line, problem.message);
+    }
     for lost in &library.unplaced {
         println!(
             "  not shown: {} '{}' has {} match for “{}” in '{}'",

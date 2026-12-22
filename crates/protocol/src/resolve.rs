@@ -13,6 +13,7 @@ use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::quotes::{QuotedView, quoted_view};
 use crate::reanchor::UnplacedAnchor;
 use crate::search::{Needle, SearchHitBlock, search_text};
+use crate::sheets::SheetProblem;
 use crate::works::{Contributor, Version, Work, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -605,11 +606,7 @@ pub fn resolve_node(
 
     // Merge metadata across layers so curated wiki notes preserve dates/aliases from overlays.
     let kind = primary.map(|(n, _)| n.kind).unwrap_or_else(|| {
-        wiki.map(|w| match w.doc_type.as_str() {
-            "concept" => NodeKind::Concept,
-            _ => NodeKind::Entity,
-        })
-        .unwrap_or(NodeKind::Entity)
+        wiki.map_or(NodeKind::Entity, OkfPage::node_kind)
     });
 
     let label = wiki
@@ -665,11 +662,6 @@ pub fn resolve_node(
         } else {
             w.first_paragraph().unwrap_or_default()
         };
-        let status = match w.status.as_str() {
-            "stable" => ReviewStatus::Stable,
-            "reviewed" => ReviewStatus::Reviewed,
-            _ => ReviewStatus::Draft,
-        };
         (
             sum,
             if w.body.trim().is_empty() {
@@ -678,7 +670,7 @@ pub fn resolve_node(
                 Some(w.body.clone())
             },
             Provenance::Curated,
-            status,
+            w.review_status(),
         )
     } else {
         let (node, body_opt) = primary.unwrap();
@@ -1081,6 +1073,7 @@ pub struct LibraryOverview {
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
+    pub sheet_problems: Vec<SheetProblem>,
     /// Why files changed since the library was loaded are not shown yet.
     pub unread_changes: Option<String>,
 }
@@ -1279,6 +1272,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         overlays,
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
+        sheet_problems: library.sheet_problems.clone(),
         unread_changes: library.unread_changes.clone(),
     }
 }
