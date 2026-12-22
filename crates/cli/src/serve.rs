@@ -3,17 +3,16 @@ use crate::lookup::{Question, WorkToFind, look_up};
 use crate::replace::{ReplaceReq, put_back, replace_text};
 use chrono::Utc;
 use pinax_protocol::{
-    DetailChanges, Differences, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor,
+    AnswerError, CheckedText, DetailChanges, Differences, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor,
     LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange,
     NoteError, OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError,
-    UserEvent, check_changes, check_differences, check_note_change, check_section_changes,
-    describe_entry, describe_work,
-    find_in_library,
+    UserEvent, check_answers, check_changes, check_differences, check_note_change,
+    check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
     link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
     resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
-    resolve_work_links, search_work, validate_library,
+    resolve_work_links, review_entry, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -139,6 +138,12 @@ struct QuoteCheckReq {
     /// One the reader was shown.
     quotation: Quotation,
     answer: QuoteAnswer,
+}
+
+#[derive(Deserialize)]
+struct EntryCheckReq {
+    node_id: NodeId,
+    answers: Vec<CheckedText>,
 }
 
 #[derive(Deserialize)]
@@ -506,6 +511,18 @@ pub fn dispatch_api(
             };
             match describe_entry(library, &node_id) {
                 Some(entry) => ApiResponse::json(200, &entry),
+                None => ApiResponse::error(404, format!("node '{node_id}' not found")),
+            }
+        }
+        ("GET", p) if p.starts_with("/api/v1/review/") => {
+            let raw_id = percent_decode(&p["/api/v1/review/".len()..]);
+            let node_id = match raw_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let whole: Vec<&str> = query.get("whole").map_or("", String::as_str).split(',').collect();
+            match review_entry(library, &node_id, &whole) {
+                Some(review) => ApiResponse::json(200, &review),
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
         }
@@ -921,18 +938,38 @@ pub fn dispatch_api(
             library.events.push(event);
             ApiResponse::json(201, &serde_json::json!({ "ok": true }))
         }
+        ("POST", "/api/v1/events/entry-check") => {
+            let req: EntryCheckReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            if let Err(err) = check_answers(library, &req.node_id, &req.answers) {
+                let status = if err == AnswerError::Changed { 409 } else { 400 };
+                return ApiResponse::error(status, err.to_string());
+            }
+            for CheckedText { at, text, answer } in req.answers {
+                let event = UserEvent::EntryCheck {
+                    schema: SCHEMA_VERSION,
+                    ts: Utc::now(),
+                    host: host.to_owned(),
+                    node_id: req.node_id.clone(),
+                    at,
+                    text,
+                    answer,
+                };
+                if let Err(err) = store.append_event(&event) {
+                    return ApiResponse::error(500, format!("failed to write answer: {err}"));
+                }
+                library.events.push(event);
+            }
+            ApiResponse::json(201, &review_entry(library, &req.node_id, &[]))
+        }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let found = library.overlays.values().find_map(|ov| {
-                ov.nodes.iter().find(|n| n.id == req.node_id).map(|n| {
-                    let body = n.body_file.as_ref().and_then(|p| ov.bodies.get(p));
-                    (n.clone(), body.cloned())
-                })
-            });
-            let Some((node, body_text)) = found else {
+            let Some((node, body_text)) = entry_as_corrected(library, &req.node_id) else {
                 return ApiResponse::error(404, format!("node '{}' not found in overlays", req.node_id));
             };
             let promoted = store

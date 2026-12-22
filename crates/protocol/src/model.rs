@@ -584,7 +584,46 @@ pub enum HorizonFacet {
     },
 }
 
+/// The point that reveals one of the texts of an entry.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "axis", rename_all = "snake_case")]
+pub enum RevealPoint {
+    ReadingOrder { work_id: String, reveal_at: String },
+    HistoricalEra { at: HistoricalDate },
+}
+
+/// What an entry says at one point, in CommonMark.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryText {
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+}
+
 impl HorizonFacet {
+    pub fn point(&self) -> RevealPoint {
+        match self {
+            Self::ReadingOrder { work_id, reveal_at, .. } => RevealPoint::ReadingOrder {
+                work_id: work_id.clone(),
+                reveal_at: reveal_at.clone(),
+            },
+            Self::HistoricalEra { at, .. } => RevealPoint::HistoricalEra { at: *at },
+        }
+    }
+
+    /// What it says. The longer text of the entry itself could spoil anything, so it only stands
+    /// in for that of an era.
+    pub fn text(&self, entry_body: Option<&String>) -> EntryText {
+        let own = self.body().map(str::to_owned);
+        EntryText {
+            summary: self.summary().to_owned(),
+            body: match self {
+                Self::ReadingOrder { .. } => own,
+                Self::HistoricalEra { .. } => own.or_else(|| entry_body.cloned()),
+            },
+        }
+    }
+
     pub fn summary(&self) -> &str {
         match self {
             Self::ReadingOrder { summary, .. } | Self::HistoricalEra { summary, .. } => summary,
@@ -790,6 +829,17 @@ pub enum QuoteAnswer {
     Unsure,
 }
 
+/// What the reader made of one text of a codex entry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TextAnswer {
+    Approved,
+    /// Their own wording of it.
+    Corrected(EntryText),
+    /// Takes back an earlier answer.
+    Unsure,
+}
+
 /// What the reader did to a highlight or question saved earlier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -839,15 +889,18 @@ pub enum UserEvent {
         #[serde(default)]
         tags: Vec<String>,
     },
-    NodeOverride {
+    /// The reader checked one text of a codex entry.
+    EntryCheck {
         schema: u32,
         ts: DateTime<Utc>,
         host: String,
         node_id: NodeId,
-        summary: String,
+        /// Where that text is revealed; the summary of the entry itself when not given.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        body: Option<String>,
-        status: ReviewStatus,
+        at: Option<RevealPoint>,
+        /// What the codex said, since an approval is of those words only.
+        text: EntryText,
+        answer: TextAnswer,
     },
     Crystallize {
         schema: u32,
@@ -931,7 +984,7 @@ impl UserEvent {
             Self::Progress { ts, .. }
             | Self::SetDetails { ts, .. }
             | Self::Highlight { ts, .. }
-            | Self::NodeOverride { ts, .. }
+            | Self::EntryCheck { ts, .. }
             | Self::Crystallize { ts, .. }
             | Self::EditNote { ts, .. }
             | Self::NameMatch { ts, .. }
@@ -946,7 +999,7 @@ impl UserEvent {
             Self::Progress { host, .. }
             | Self::SetDetails { host, .. }
             | Self::Highlight { host, .. }
-            | Self::NodeOverride { host, .. }
+            | Self::EntryCheck { host, .. }
             | Self::Crystallize { host, .. }
             | Self::EditNote { host, .. }
             | Self::NameMatch { host, .. }
@@ -961,7 +1014,7 @@ impl UserEvent {
             Self::Progress { schema, .. }
             | Self::SetDetails { schema, .. }
             | Self::Highlight { schema, .. }
-            | Self::NodeOverride { schema, .. }
+            | Self::EntryCheck { schema, .. }
             | Self::Crystallize { schema, .. }
             | Self::EditNote { schema, .. }
             | Self::NameMatch { schema, .. }

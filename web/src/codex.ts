@@ -2,6 +2,7 @@ import { renderAuthorPage, renderWrote } from "./authors";
 import { hrefOf } from "./catalogue";
 import {
   hrefOfEntry,
+  hrefOfReview,
   passageLinkAttributes,
   type PassageLink,
   wirePassageLinks,
@@ -125,11 +126,18 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     return `<p class="page-note">You haven’t reached this entry yet. It opens once you’ve read far enough.</p>`;
   }
   const body = card.body?.replace(/^#\s+.*\n+/, "").trim();
+  // What a book prints is not the codex's to change.
+  const link = (words: string): string =>
+    `<a href="${hrefOfReview(card.node_id)}">${words}</a>`;
   const standing = card.wiki_path
-    ? `From your wiki, ${card.wiki_path}`
-    : card.status === "draft"
-      ? "Draft, not reviewed"
-      : "";
+    ? `From your wiki, ${escapeHtml(card.wiki_path)}`
+    : card.kind === "passage"
+      ? ""
+      : !card.summary.trim()
+        ? `Nothing written yet. ${link("Write it")}`
+        : card.status === "draft"
+          ? `Draft, not reviewed. ${link("Review it")}`
+          : link("Edit");
   const sources = card.sources.flatMap((source) => source.title ?? []);
   const books = [
     ...works.map((work) => renderMentions(library, work)),
@@ -150,7 +158,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
     ${texts.length > 0 ? `<p class="entry-about">In your library: ${texts.join(", ")}</p>` : ""}
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
-    ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
+    ${standing ? `<p class="entry-about">${standing}</p>` : ""}
     ${renderSheetProblems(library.sheet_problems.filter((p) => p.subject === card.node_id))}
     ${renderWrote(library, wrote, isThem)}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}

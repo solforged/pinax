@@ -7,6 +7,7 @@ use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::names::Names;
 use crate::notes::{NoteContent, NotePlace, list_notes};
 use crate::perspectives::{PerspectiveView, find_perspectives};
+use crate::review::Reviewer;
 use crate::resolve::{
     ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
 };
@@ -29,6 +30,8 @@ pub struct EntrySummary {
     pub summary: String,
     /// Works that mention it, or whose codex describes it.
     pub works: Vec<String>,
+    /// Whether it says something the reader has reached and nobody has checked.
+    pub to_check: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +39,8 @@ pub struct EntryList {
     pub entries: Vec<EntrySummary>,
     /// Entries the reader has not met yet, counted but never named.
     pub not_met: usize,
+    /// Entries with something to check only once the reader has read further.
+    pub to_check_later: usize,
 }
 
 /// Lists the codex of the whole library, leaving out the notes that belong to one edition.
@@ -58,9 +63,11 @@ pub fn list_entries(library: &LibraryState) -> EntryList {
         }
     }
 
+    let reviewer = Reviewer::of(library);
     let mut list = EntryList {
         entries: Vec::new(),
         not_met: 0,
+        to_check_later: 0,
     };
     for (id, works) in works_by_entry {
         if notes.contains(id) {
@@ -69,11 +76,17 @@ pub fn list_entries(library: &LibraryState) -> EntryList {
         let Some(card) = resolve_node_at_marks(library, id) else {
             continue;
         };
+        let drafts = reviewer.find_drafts(id);
+        let to_check = drafts.contains(&true);
+        if !to_check && !drafts.is_empty() {
+            list.to_check_later += 1;
+        }
         if card.spoiler_gated {
             list.not_met += 1;
             continue;
         }
         list.entries.push(EntrySummary {
+            to_check,
             node_id: card.node_id,
             kind: card.kind,
             label: card.label,
@@ -418,6 +431,6 @@ fn find_in_work(
 }
 
 /// The last block of the base version that may show with no book open.
-fn read_limit(library: &LibraryState, work_id: &str) -> u32 {
+pub(crate) fn read_limit(library: &LibraryState, work_id: &str) -> u32 {
     resolve_reading_position(library, work_id, None, None).map_or(0, |position| position.limit)
 }

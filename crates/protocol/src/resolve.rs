@@ -3,7 +3,7 @@ use crate::details::{Corrections, Differences};
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
 use crate::model::{
-    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind,
+    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind, EntryText,
     HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
     NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan,
     UnreadEvent, UserEvent,
@@ -13,6 +13,7 @@ use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::quotes::{QuotedView, quoted_view};
 use crate::reanchor::UnplacedAnchor;
+use crate::review::EntryChecks;
 use crate::search::{Needle, SearchHitBlock, search_text};
 use crate::sheets::SheetProblem;
 use crate::works::{Contributor, Version, Work, WorkRecord};
@@ -63,19 +64,11 @@ pub struct CrystallizedNote {
     pub target_node: Option<NodeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NodeOverrideState {
-    pub node_id: NodeId,
-    pub summary: String,
-    pub body: Option<String>,
-    pub status: ReviewStatus,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FoldedEvents {
     pub highlights: Vec<HighlightState>,
     pub crystallized: Vec<CrystallizedNote>,
-    pub overrides: BTreeMap<NodeId, NodeOverrideState>,
+    pub entry_checks: BTreeMap<NodeId, EntryChecks>,
     /// Standing answers by work, then node.
     pub name_answers: BTreeMap<String, BTreeMap<NodeId, NameAnswer>>,
     pub promoted_wiki: BTreeMap<NodeId, String>,
@@ -110,22 +103,9 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
                     tags: tags.clone(),
                 });
             }
-            UserEvent::NodeOverride {
-                node_id,
-                summary,
-                body,
-                status,
-                ..
-            } => {
-                state.overrides.insert(
-                    node_id.clone(),
-                    NodeOverrideState {
-                        node_id: node_id.clone(),
-                        summary: summary.clone(),
-                        body: body.clone(),
-                        status: *status,
-                    },
-                );
+            UserEvent::EntryCheck { node_id, at, text, answer, .. } => {
+                let checks = state.entry_checks.entry(node_id.clone()).or_default();
+                checks.add(at, text, answer);
             }
             UserEvent::Crystallize {
                 id,
@@ -569,20 +549,20 @@ pub fn resolve_node(
     horizon: &HorizonCursor,
 ) -> Option<ResolvedCard> {
     // A page resolves many nodes, so each looks only at what the reader did to it.
-    let folded = fold_events(library.events.iter().filter(|event| {
+    let mut folded = fold_events(library.events.iter().filter(|event| {
         matches!(
             event,
-            UserEvent::NodeOverride { node_id: id, .. } | UserEvent::PromoteWiki { node_id: id, .. }
+            UserEvent::EntryCheck { node_id: id, .. } | UserEvent::PromoteWiki { node_id: id, .. }
                 if id == node_id
         )
     }));
+    let checks = folded.entry_checks.remove(node_id).unwrap_or_default();
 
     let layers = node_layers(library, node_id);
     let primary = layers.first().copied();
     let wiki = WikiPages::of(library).about(node_id, primary.map(|(n, _)| n));
-    let user_override = folded.overrides.get(node_id);
 
-    if primary.is_none() && wiki.is_none() && user_override.is_none() {
+    if primary.is_none() && wiki.is_none() {
         return None;
     }
 
@@ -640,38 +620,18 @@ pub fn resolve_node(
         .map(|w| w.rel_path.clone())
         .or_else(|| folded.promoted_wiki.get(node_id).cloned());
 
-    // Select active summary/body/provenance. An override is the reader's own wording for this
-    // node, so it outranks a revealed facet; every other layer yields to the facet.
-    let (summary, body, provenance, status) = if let Some(ov) = user_override {
-        (
-            ov.summary.clone(),
-            ov.body.clone(),
-            Provenance::Curated,
-            ov.status,
-        )
-    } else if let ReadingGate::Revealed { node, facet } = gate {
-        (
-            facet.summary().to_owned(),
-            facet.body().map(str::to_owned),
-            node.provenance,
-            node.status,
-        )
+    // Every other layer yields to a revealed facet. The reader's wording replaces the very text it
+    // corrects, so it shows wherever that one would have.
+    let (EntryText { summary, body }, provenance, status) = if let ReadingGate::Revealed { node, facet } = gate {
+        checks.apply(node, &Some(facet.point()), facet.text(None))
     } else if let Some(w) = wiki {
         let sum = if !w.description.trim().is_empty() {
             w.description.clone()
         } else {
             w.first_paragraph().unwrap_or_default()
         };
-        (
-            sum,
-            if w.body.trim().is_empty() {
-                None
-            } else {
-                Some(w.body.clone())
-            },
-            Provenance::Curated,
-            w.review_status(),
-        )
+        let body = (!w.body.trim().is_empty()).then(|| w.body.clone());
+        (EntryText { summary: sum, body }, Provenance::Curated, w.review_status())
     } else {
         let (node, body_opt) = primary.unwrap();
         match era_facet(node, horizon) {
@@ -681,22 +641,12 @@ pub fn resolve_node(
                         sources.push(s.clone());
                     }
                 }
-                (
-                    facet.summary().to_owned(),
-                    facet
-                        .body()
-                        .map(str::to_owned)
-                        .or_else(|| body_opt.cloned()),
-                    node.provenance,
-                    node.status,
-                )
+                checks.apply(node, &Some(facet.point()), facet.text(body_opt))
             }
-            None => (
-                node.summary.clone(),
-                body_opt.cloned(),
-                node.provenance,
-                node.status,
-            ),
+            None => {
+                let text = EntryText { summary: node.summary.clone(), body: body_opt.cloned() };
+                checks.apply(node, &None, text)
+            }
         }
     };
 
