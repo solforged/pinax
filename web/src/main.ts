@@ -1,6 +1,7 @@
 import { api } from "./api";
-import { describeReadTo, renderCatalogue, renderLinks, renderRuler } from "./catalogue";
+import { describeReadTo, renderCatalogue, renderRuler } from "./catalogue";
 import { escapeHtml } from "./markdown";
+import { renderLinks } from "./names";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
@@ -71,14 +72,15 @@ const state: AppState = {
 };
 
 /** On narrow screens the side panels open as sheets over the page. */
-type Sheet = "contents" | "margin";
+type Sheet = "contents" | "margin" | "work";
 const narrow = window.matchMedia("(max-width: 1050px)");
 
 /** As wide as `.menu`, to keep it on screen. */
 const MENU_PX = 304;
 
-/** Where the reader was in each chapter left this session, by the chapter's URL hash. */
+/** Where the reader was in each chapter left this session, by its URL hash, and in the library. */
 const places = new Map<string, number>();
+const LIBRARY_HASH = "#library";
 
 const root = document.querySelector<HTMLElement>("#app")!;
 root.dataset.view = "library";
@@ -99,7 +101,7 @@ root.innerHTML = `
       <button type="button" class="narrow-only" id="find-btn">Find</button>
     </div>
   </header>
-  <main class="library" id="library"><p>Loading library…</p></main>
+  <main class="library" id="library"></main>
   <main class="desk" id="desk">
     <aside class="toc-col" id="toc-col" aria-label="Contents" tabindex="-1"></aside>
     <article class="reader-col" id="reader-col"></article>
@@ -683,7 +685,8 @@ function drawColumns(doc: DocView): void {
 }
 
 function rememberPlace(): void {
-  if (state.doc && root.dataset.view === "read") places.set(hashOf(state.doc), window.scrollY);
+  if (root.dataset.view === "library") places.set(LIBRARY_HASH, window.scrollY);
+  else if (state.doc) places.set(hashOf(state.doc), window.scrollY);
 }
 
 interface OpenOptions {
@@ -738,8 +741,9 @@ async function openWork(
   root.dataset.view = "read";
 
   const hash = hashOf(doc);
-  if (location.hash === `#read/${workId}`) {
-    // The catalogue links to a book; which chapter and versions that means is only known now.
+  const asked = parseHash(location.hash);
+  if (asked?.workId === workId && !asked.section) {
+    // The catalogue links to a book; which chapter that means is only known now.
     history.replaceState(null, "", hash);
   } else if (location.hash !== hash) {
     history.pushState(null, "", hash);
@@ -804,13 +808,13 @@ async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
     return;
   }
   if (state.doc?.manifest.work_id === match.doc_id) state.docIsStale = true;
-  const picker = libraryEl.querySelector<HTMLSelectElement>(".name-checks select");
-  if (state.library && picker?.value === match.doc_id) {
-    const results = libraryEl.querySelector<HTMLElement>(".name-results")!;
+  const results = libraryEl.querySelector<HTMLElement>(".name-results");
+  if (state.library && results?.dataset.work === match.doc_id) {
     renderLinks(results, state.library, links, answerNameFromList);
-    (results.querySelector<HTMLElement>(".name-answers button") ?? picker).focus({
-      preventScroll: true,
-    });
+    const next =
+      results.querySelector<HTMLElement>(".name-answers button") ??
+      libraryEl.querySelector<HTMLElement>("[data-find-names]");
+    next?.focus({ preventScroll: true });
   }
   if (answer === "unsure") return;
   showNotice(
@@ -824,15 +828,11 @@ function answerNameFromList(match: NameMatch, answer: NameAnswer): void {
 }
 
 async function findNames(workId: string, results: HTMLElement): Promise<void> {
-  results.textContent = "";
-  if (!workId || !state.library) return;
+  if (!state.library) return;
   results.innerHTML = "<p>Searching…</p>";
-  const picker = libraryEl.querySelector<HTMLSelectElement>(".name-checks select");
   try {
     const links = await api.getLinks(workId);
-    if (picker?.value === workId) {
-      renderLinks(results, state.library, links, answerNameFromList);
-    }
+    renderLinks(results, state.library, links, answerNameFromList);
   } catch (err) {
     results.innerHTML = `<p>Could not search: ${escapeHtml(String(err))}</p>`;
   }
@@ -845,9 +845,16 @@ function showLibrary(library: LibraryOverview): void {
   hideNotice();
   selectionBar.hidden = true;
   state.library = library;
-  renderCatalogue(libraryEl, library, (workId, results) => void findNames(workId, results));
+  renderCatalogue(libraryEl, library, {
+    onFindNames: (workId, results) => void findNames(workId, results),
+    onSelect: () => {
+      if (!narrow.matches) return;
+      showSheet("work");
+      document.getElementById("work-panel")!.focus({ preventScroll: true });
+    },
+  });
   root.dataset.view = "library";
-  window.scrollTo({ top: 0 });
+  window.scrollTo({ top: places.get(LIBRARY_HASH) ?? 0 });
 }
 
 /** Shows the work, versions, and section the URL names, or else the library. */
@@ -869,18 +876,19 @@ async function route(): Promise<void> {
   if (open?.manifest.work_id !== workId) {
     state.searchQuery = "";
     state.searchResults = null;
-  } else if (sameVersions(open) && (!section || section === open.active_section)) {
+  } else if (!section || (sameVersions(open) && section === open.active_section)) {
     // Still loaded, so coming back from the library picks up where the reader left off.
     rememberPlace();
     hideNotice();
     state.endFinishesChapter = true;
-    if (state.docIsStale) {
+    if (state.docIsStale && sameVersions(open)) {
       await refreshCurrentDoc();
       return;
     }
     root.dataset.view = "read";
-    history.replaceState(null, "", hashOf(open));
     window.scrollTo({ top: places.get(hashOf(open)) ?? 0 });
+    if (sameVersions(open)) history.replaceState(null, "", hashOf(open));
+    else await showVersions(versions);
     return;
   }
   await openWork(workId, section, {
@@ -892,7 +900,7 @@ async function route(): Promise<void> {
 function showLocation(): void {
   route().catch((err: unknown) => {
     root.dataset.view = "library";
-    libraryEl.innerHTML = `<h1>Library</h1><p>Could not reach the pinax server: ${escapeHtml(String(err))}</p>`;
+    libraryEl.innerHTML = `<div class="shelf"><header class="shelf-bar"><h1>Library</h1></header><p class="shelf-note">Could not open the library: ${escapeHtml(String(err))}</p></div>`;
   });
 }
 
@@ -950,9 +958,12 @@ backdrop.addEventListener("click", () => showSheet(null));
 // Keyboard shortcuts: `[` previous chapter, `]` next chapter when not typing in an input.
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && root.dataset.sheet && !versionMenu.matches(":popover-open")) {
-    const opener = [...openers].find(
-      (btn) => btn.getAttribute("aria-expanded") === "true" && btn.checkVisibility(),
-    );
+    const opener =
+      root.dataset.sheet === "work"
+        ? libraryEl.querySelector<HTMLElement>(".is-selected .row-select")
+        : [...openers].find(
+            (btn) => btn.getAttribute("aria-expanded") === "true" && btn.checkVisibility(),
+          );
     showSheet(null);
     opener?.focus();
   }

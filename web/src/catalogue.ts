@@ -1,16 +1,27 @@
 import { escapeHtml } from "./markdown";
 import type {
   LibraryOverview,
-  NameAnswer,
-  NameMatch,
   OutlineEntry,
   ReadMark,
-  WorkLinks,
+  VersionSummary,
   WorkSummary,
 } from "./types";
+import {
+  groupVersions,
+  isSameLanguage,
+  languageName,
+  linkTo,
+  READER_LANGUAGE,
+  saveVersions,
+  savedVersions,
+  translationName,
+  versionDetails,
+  versionName,
+} from "./versions";
 
 /** More parts than this would crowd the bar, so it is drawn plain. */
 const MAX_RULER_PARTS = 24;
+const MAX_READING_NOW = 3;
 
 /** The whole book as a bar, ticked at its parts and filled as far as it has been read. */
 export function renderRuler(
@@ -30,101 +41,271 @@ export function renderRuler(
   return `<div class="ruler" aria-hidden="true"><span style="width:${read.toFixed(2)}%"></span>${ticks}</div>`;
 }
 
+type Progress = "unread" | "reading" | "finished";
+
+function progressOf(blockCount: number, readTo: ReadMark | null): Progress {
+  if (!readTo?.section_id) return "unread";
+  return readTo.ord + 1 >= blockCount ? "finished" : "reading";
+}
+
+function sectionLabel(outline: OutlineEntry[], readTo: ReadMark): string {
+  return outline.find((entry) => entry.id === readTo.section_id)?.label ?? readTo.section_id!;
+}
+
 export function describeReadTo(
   outline: OutlineEntry[],
   blockCount: number,
   readTo: ReadMark | null,
 ): string {
-  if (!readTo?.section_id) return "Not started";
-  if (readTo.ord + 1 >= blockCount) return "Finished";
-  const section = outline.find((entry) => entry.id === readTo.section_id);
-  return `Read to ${section?.label ?? readTo.section_id}`;
+  const progress = progressOf(blockCount, readTo);
+  if (progress === "unread") return "Not started";
+  if (progress === "finished") return "Finished";
+  return `Read to ${sectionLabel(outline, readTo!)}`;
+}
+
+function workProgress(work: WorkSummary): Progress {
+  return progressOf(work.block_count, work.read_to);
+}
+
+/** Which of a work's versions the library holds, as far as its details can tell. */
+interface Holdings {
+  originals: VersionSummary[];
+  translations: VersionSummary[];
+}
+
+/** Where the original language is not recorded, only a translator's name shows a translation. */
+function holdingsOf({ language, versions }: WorkSummary): Holdings {
+  const isTranslation = (version: VersionSummary): boolean =>
+    language
+      ? !isSameLanguage(version.language, language)
+      : version.contributors.some((person) => person.role === "translator");
+  return {
+    originals: language ? versions.filter((v) => !isTranslation(v)) : [],
+    translations: versions.filter(isTranslation),
+  };
+}
+
+type HeldFilter = "any" | "both" | "original" | "translation";
+type Sorting = "author" | "title" | "read";
+
+/** What the library page shows, kept while the reader is away in a book. */
+const view = {
+  query: "",
+  progress: "any" as "any" | Progress,
+  language: "any",
+  held: "any" as HeldFilter,
+  sorting: "author" as Sorting,
+  selected: null as string | null,
+};
+
+/** Lowercase without accents, so that a plain keyboard finds any name. */
+function fold(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function searchText(work: WorkSummary): string {
+  const versions = work.versions.flatMap((v) => [
+    v.title,
+    v.name ?? "",
+    ...v.contributors.map((person) => person.name),
+  ]);
+  return fold([work.title, work.original_title ?? "", ...work.authors, ...versions].join("\n"));
+}
+
+function isListed(work: WorkSummary, text: string): boolean {
+  const { originals, translations } = holdingsOf(work);
+  const held: Record<HeldFilter, boolean> = {
+    any: true,
+    both: originals.length > 0 && translations.length > 0,
+    original: originals.length > 0 && translations.length === 0,
+    translation: originals.length === 0 && translations.length > 0,
+  };
+  return (
+    held[view.held] &&
+    (view.progress === "any" || workProgress(work) === view.progress) &&
+    (view.language === "any" || (work.language ?? "") === view.language) &&
+    fold(view.query)
+      .split(/\s+/)
+      .every((word) => text.includes(word))
+  );
+}
+
+const collator = new Intl.Collator("en");
+
+/** By last name, or by first for someone known by it, such as Apollonius of Rhodes. */
+function authorKey(work: WorkSummary): string {
+  const name = work.authors[0] ?? "";
+  if (/^\S+ (of|the) /.test(name)) return name;
+  return `${name.slice(name.lastIndexOf(" ") + 1)} ${name}`;
+}
+
+function titleKey(work: WorkSummary): string {
+  return work.title.replace(/^(the|an?) /i, "");
+}
+
+function readAt(work: WorkSummary): number {
+  return work.read_to?.section_id ? Date.parse(work.read_to.marked_at) : 0;
+}
+
+function compareWorks(sorting: Sorting, a: WorkSummary, b: WorkSummary): number {
+  const first = {
+    author: () => collator.compare(authorKey(a), authorKey(b)),
+    title: () => 0,
+    read: () => readAt(b) - readAt(a),
+  }[sorting]();
+  return first || collator.compare(titleKey(a), titleKey(b));
+}
+
+/** The versions a work opens in: the reader's last choice, or else its base version. */
+function versionsToOpen(work: WorkSummary): string[] {
+  const held = savedVersions(work.work_id).filter((id) =>
+    work.versions.some((v) => v.edition_id === id),
+  );
+  return held.length > 0 ? held : [work.versions[0]!.edition_id];
+}
+
+function hrefOf(work: WorkSummary): string {
+  return escapeHtml(linkTo(work.work_id, work.versions.length > 1 ? versionsToOpen(work) : []));
+}
+
+function nameOf(work: WorkSummary, editionId: string): string {
+  return versionName(work.versions.find((v) => v.edition_id === editionId)!);
 }
 
 function countOf(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function titleOf(library: LibraryOverview, workId: string): string {
-  return library.docs.find((work) => work.work_id === workId)?.title ?? workId;
-}
+const absent = (text: string): string => `<span class="is-absent">${escapeHtml(text)}</span>`;
 
-/** What this book has in common with each other one, by name where the reader has met it. */
-function renderShared(library: LibraryOverview, links: WorkLinks): string {
-  return links.shares_with
-    .map(({ work_id, labels, not_met }) => {
-      const later = not_met > 0 ? [`${not_met} you haven’t met yet`] : [];
-      return `<p>Shares with <cite>${escapeHtml(titleOf(library, work_id))}</cite>: ${escapeHtml([...labels, ...later].join(", "))}</p>`;
-    })
-    .join("");
-}
-
-function renderNameMatch(library: LibraryOverview, match: NameMatch, index: number): string {
-  const known = match.known_from.map((id) => `<cite>${escapeHtml(titleOf(library, id))}</cite>`);
-  const spellings = match.spellings.map((spelling) => `“${escapeHtml(spelling)}”`).join(", ");
-  return `
-    <li>
-      <div>
-        <h3 id="name-${index}">${escapeHtml(match.label)}</h3>
-        <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${spellings}, ${countOf(match.mentions, "time", "times")}.</p>
-        ${match.quote ? `<blockquote>${escapeHtml(match.quote)}</blockquote>` : ""}
-      </div>
-      <div class="name-answers" role="group" aria-labelledby="name-${index}">
-        <button type="button" class="ctrl-btn" data-name="${index}" data-answer="same">Same</button>
-        <button type="button" class="ctrl-btn" data-name="${index}" data-answer="different">Different</button>
-      </div>
-    </li>`;
-}
-
-/** Finding shared names searches a whole book, so it waits until a book is picked. */
-function renderNamePicker(works: WorkSummary[]): string {
-  if (works.length < 2) return "";
-  const options = works.map(
-    (work) => `<option value="${escapeHtml(work.work_id)}">${escapeHtml(work.title)}</option>`,
-  );
-  return `
-    <section class="name-checks">
-      <h2>Names in more than one book</h2>
-      <label>Find names in <select class="ctrl-select"><option value="">Choose a book</option>${options.join("")}</select></label>
-      <div class="name-results" aria-live="polite"></div>
-    </section>`;
-}
-
-/** Fills in what the picked book shares with the others, and the names still to be answered. */
-export function renderLinks(
-  container: HTMLElement,
-  library: LibraryOverview,
-  links: WorkLinks,
-  onAnswerName: (match: NameMatch, answer: NameAnswer) => void,
-): void {
-  const items = links.names_to_check.map((match, i) => renderNameMatch(library, match, i));
-  const shared = renderShared(library, links);
-  container.innerHTML =
-    items.length > 0
-      ? `${shared}
-        <p>If a name means the same thing in both, its codex entry will open from either book.</p>
-        <ul>${items.join("")}</ul>`
-      : shared || "<p>No names in common with other books.</p>";
-  for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-answer]")) {
-    btn.addEventListener("click", () => {
-      onAnswerName(
-        links.names_to_check[Number(btn.dataset.name)]!,
-        btn.dataset.answer as NameAnswer,
-      );
-    });
+/** Says only what the library holds: that a work has no translation at all it cannot know. */
+function renderOriginal(work: WorkSummary, { originals, translations }: Holdings): string {
+  if (!work.language) {
+    const text = languageName(work.versions[0]!.language);
+    return absent(translations.length > 0 ? "Not recorded" : `${text} text, original not recorded`);
   }
+  const language = languageName(work.language);
+  return originals.length > 0 ? escapeHtml(language) : absent(`${language}, not here`);
 }
 
-/** Books being read come first, latest first; the rest follow by title. */
-function byLastRead(a: WorkSummary, b: WorkSummary): number {
-  const readAt = (work: WorkSummary): number =>
-    work.read_to?.section_id ? Date.parse(work.read_to.marked_at) : 0;
-  return readAt(b) - readAt(a) || a.title.localeCompare(b.title);
+function renderTranslations(work: WorkSummary, { translations }: Holdings): string {
+  if (translations.length === 0) {
+    const needsNone = !work.language || isSameLanguage(work.language, READER_LANGUAGE);
+    return needsNone ? "" : absent("None here");
+  }
+  const languages = new Set(translations.map((v) => languageName(v.language)));
+  const readable = languageName(READER_LANGUAGE);
+  const list = (language: string): string => {
+    const versions = translations.filter((v) => languageName(v.language) === language);
+    return `${language}: ${versions.map(translationName).join(", ")}`;
+  };
+  const others = [...languages].filter((language) => language !== readable);
+  const lines = [
+    ...(languages.has(readable) ? [list(readable)] : []),
+    ...(others.length > 1 ? [`${others.length} other languages`] : others.map(list)),
+  ];
+  return lines.map(escapeHtml).join("<br>");
+}
+
+function renderRow(work: WorkSummary, isSameAuthor: boolean): string {
+  const id = escapeHtml(work.work_id);
+  const title = escapeHtml(work.title);
+  const authors = escapeHtml(work.authors.join(", "));
+  const held = holdingsOf(work);
+  const progress = workProgress(work);
+  const status =
+    progress === "reading"
+      ? sectionLabel(work.outline, work.read_to!)
+      : describeReadTo(work.outline, work.block_count, work.read_to);
+  const ruler =
+    progress === "unread" ? "" : renderRuler(work.outline, work.block_count, work.read_to);
+  // Roles are spelled out because the narrow layout turns rows into blocks, which drops them.
+  return `
+    <tr role="row" data-work="${id}" class="${isSameAuthor ? "is-same-author" : ""}">
+      <td role="cell" class="cat-author"><span>${authors}</span></td>
+      <td role="cell"><a class="cat-title" href="${hrefOf(work)}">${title}</a>${work.written ? `<span class="cat-written">${escapeHtml(work.written)}</span>` : ""}</td>
+      <td role="cell" class="cat-original">${renderOriginal(work, held)}</td>
+      <td role="cell" class="cat-translations">${renderTranslations(work, held)}</td>
+      <td role="cell" class="cat-read">${ruler}<span>${escapeHtml(status)}</span><button type="button" class="row-select" aria-label="Details of ${title}" aria-controls="work-panel"><span>Details</span></button></td>
+    </tr>`;
+}
+
+function renderNow(works: WorkSummary[]): string {
+  const now = works
+    .filter((work) => workProgress(work) === "reading")
+    .sort((a, b) => readAt(b) - readAt(a))
+    .slice(0, MAX_READING_NOW)
+    .map((work) => {
+      const versions = versionsToOpen(work).map((id) => nameOf(work, id));
+      return `
+        <a href="${hrefOf(work)}">
+          <b>${escapeHtml(work.title)}</b>
+          ${renderRuler(work.outline, work.block_count, work.read_to)}
+          <span class="read-to">${escapeHtml(describeReadTo(work.outline, work.block_count, work.read_to))}</span>
+          <span>${escapeHtml(versions.join(" beside "))}</span>
+        </a>`;
+    });
+  return now.length > 0
+    ? `<nav class="shelf-now" aria-label="Continue reading">${now.join("")}</nav>`
+    : "";
+}
+
+function renderSelect(
+  name: string,
+  value: string,
+  options: [string, string][],
+  label?: string,
+): string {
+  const items = options.map(
+    ([key, label]) =>
+      `<option value="${escapeHtml(key)}"${key === value ? " selected" : ""}>${escapeHtml(label)}</option>`,
+  );
+  return `<select class="plain-select" data-filter="${name}"${label ? ` aria-label="${label}"` : ""}>${items.join("")}</select>`;
+}
+
+function renderFilters(works: WorkSummary[]): string {
+  const languages = [...new Set(works.map((work) => work.language ?? ""))]
+    .map((tag): [string, string] => [tag, tag ? languageName(tag) : "a language not recorded"])
+    .sort(([a, nameA], [b, nameB]) => Number(!a) - Number(!b) || collator.compare(nameA, nameB));
+  if (!languages.some(([tag]) => tag === view.language)) view.language = "any";
+  const progress = renderSelect(
+    "progress",
+    view.progress,
+    [
+      ["any", "All works"],
+      ["reading", "Reading"],
+      ["unread", "Not started"],
+      ["finished", "Finished"],
+    ],
+    "Which works",
+  );
+  const language = renderSelect("language", view.language, [
+    ["any", "any language"],
+    ...languages,
+  ]);
+  const held = renderSelect("held", view.held, [
+    ["any", "any version"],
+    ["both", "the original and a translation"],
+    ["original", "only the original"],
+    ["translation", "only a translation"],
+  ]);
+  const sorting = renderSelect("sorting", view.sorting, [
+    ["author", "author"],
+    ["title", "title"],
+    ["read", "last read"],
+  ]);
+  return `
+    <div class="shelf-filters">
+      ${progress}
+      <label>Written in ${language}</label>
+      <label>I have ${held}</label>
+      <label class="shelf-sorting">By ${sorting}</label>
+    </div>`;
 }
 
 function renderUnread(library: LibraryOverview): string {
   if (library.unread_changes === null) return "";
-  return `<p class="library-unread" role="status">Something in the library has changed but can’t be read yet: ${escapeHtml(library.unread_changes)}</p>`;
+  return `<p class="shelf-note" role="status">Something in the library has changed but can’t be read yet: ${escapeHtml(library.unread_changes)}</p>`;
 }
 
 function renderUnplaced(library: LibraryOverview): string {
@@ -137,71 +318,206 @@ function renderUnplaced(library: LibraryOverview): string {
     .join("");
   const count = library.unplaced.length;
   return `
-    <details class="library-unplaced">
+    <details class="shelf-note">
       <summary>${count} ${count === 1 ? "link or highlight no longer matches its book" : "links or highlights no longer match their books"}</summary>
       <ul>${items}</ul>
     </details>`;
 }
 
+/** Whether a version can go beside others; one that cannot is read on its own. */
+function isLinedUp(version: VersionSummary): boolean {
+  return version.places !== null;
+}
+
+/** The versions to open once the reader has ticked or cleared one, originals first. */
+function chooseVersion(work: WorkSummary, chosen: string[], id: string, isOn: boolean): string[] {
+  const ordered = groupVersions(work.versions, work.language).flatMap((group) => group.versions);
+  const together = ordered.filter((v) =>
+    v.edition_id === id ? isOn : chosen.includes(v.edition_id),
+  );
+  const canCompare = together.every(isLinedUp);
+  return canCompare || !isOn ? together.map((v) => v.edition_id) : [id];
+}
+
+function renderVersions(work: WorkSummary, chosen: string[]): string {
+  const canCompare = work.versions.filter(isLinedUp).length > 1;
+  const renderVersion = (version: VersionSummary, withLanguage: boolean): string => {
+    const isChosen = chosen.includes(version.edition_id);
+    const details = [
+      versionDetails(version, withLanguage),
+      canCompare && !isLinedUp(version) ? "opens on its own" : "",
+    ];
+    const about = `<span><b>${escapeHtml(versionName(version))}</b><small>${escapeHtml(details.filter(Boolean).join("; "))}</small></span>`;
+    if (work.versions.length === 1) return `<div class="version-choice">${about}</div>`;
+    // One version always stays chosen.
+    const isFixed = canCompare && isChosen && chosen.length === 1;
+    return `<label class="version-choice"><input type="${canCompare ? "checkbox" : "radio"}" name="version" value="${escapeHtml(version.edition_id)}"${isChosen ? " checked" : ""}${isFixed ? " disabled" : ""} />${about}</label>`;
+  };
+
+  const groups = groupVersions(work.versions, work.language).map(
+    ({ label, namesLanguage, versions }) =>
+      `<section><h3>${escapeHtml(label)}</h3>${versions.map((v) => renderVersion(v, !namesLanguage)).join("")}</section>`,
+  );
+  if (work.language && holdingsOf(work).originals.length === 0) {
+    groups.unshift(
+      `<section><h3>Original</h3><p>${escapeHtml(languageName(work.language))}. Not in your library.</p></section>`,
+    );
+  }
+  return groups.join("");
+}
+
+function renderPanel(work: WorkSummary, workCount: number): string {
+  const chosen = versionsToOpen(work);
+  const progress = workProgress(work);
+  const verb = { unread: "Start reading", reading: "Continue reading", finished: "Open again" }[
+    progress
+  ];
+  const beside = chosen.length > 1 ? `, ${chosen.length} side by side` : "";
+  const about = [work.authors.join(", "), work.written].filter(Boolean).join(", ");
+  return `
+    <h2>${escapeHtml(work.title)}</h2>
+    ${work.original_title ? `<p lang="${escapeHtml(work.language ?? "")}">${escapeHtml(work.original_title)}</p>` : ""}
+    <p>${escapeHtml(about)}</p>
+    ${progress === "unread" ? "" : `<div class="panel-read">${renderRuler(work.outline, work.block_count, work.read_to)}<span class="read-to">${escapeHtml(describeReadTo(work.outline, work.block_count, work.read_to))}</span></div>`}
+    <a class="read-btn" href="${hrefOf(work)}">${verb}${beside}</a>
+    <div class="panel-versions">${renderVersions(work, chosen)}</div>
+    <section>
+      <h3>Codex</h3>
+      <p>${work.codex_count > 0 ? countOf(work.codex_count, "entry", "entries") : "No entries yet"}</p>
+      ${workCount > 1 ? `<button type="button" class="link-btn" data-find-names>Find names shared with other books</button>` : ""}
+      <div class="name-results" data-work="${escapeHtml(work.work_id)}" aria-live="polite"></div>
+    </section>`;
+}
+
+export interface CatalogueCallbacks {
+  /** Searches the book's whole text, so it waits until the reader asks. */
+  onFindNames: (workId: string, results: HTMLElement) => void;
+  /** The reader asked for the details of a work. */
+  onSelect: () => void;
+}
+
 export function renderCatalogue(
   container: HTMLElement,
   library: LibraryOverview,
-  onFindNames: (workId: string, results: HTMLElement) => void,
+  cb: CatalogueCallbacks,
 ): void {
-  if (library.docs.length === 0) {
+  const works = library.docs;
+  if (works.length === 0) {
     container.innerHTML = `
-      <h1>Library</h1>
-      ${renderUnread(library)}
-      <p>No books yet. Add an EPUB from the command line:</p>
-      <pre>pinax ingest book.epub --work-id my-book</pre>`;
+      <div class="shelf">
+        <header class="shelf-bar"><h1>Library</h1></header>
+        ${renderUnread(library)}
+        <p class="shelf-note">No books yet. Add an EPUB from the command line:</p>
+        <pre class="shelf-note">pinax ingest book.epub --work-id my-book</pre>
+      </div>`;
     return;
   }
 
-  const works = [...library.docs].sort(byLastRead);
-  const rows = works
-    .map((work, i) => {
-      const status = describeReadTo(work.outline, work.block_count, work.read_to);
-      const started = status !== "Not started";
-      const isCurrent = i === 0 && started && status !== "Finished";
-      return `
-        <tr role="row" class="${isCurrent ? "is-current" : ""}">
-          <td role="cell">
-            ${isCurrent ? `<span class="catalogue-continue">Continue</span>` : ""}
-            <a class="catalogue-title" href="#read/${escapeHtml(work.work_id)}">${escapeHtml(work.title)}</a>
-            <span class="catalogue-author">${escapeHtml(work.authors.join(", "))}</span>
-          </td>
-          <td role="cell" class="catalogue-progress">
-            ${renderRuler(work.outline, work.block_count, work.read_to)}
-            <span class="${started ? "read-to" : ""}">${escapeHtml(status)}</span>
-          </td>
-          <td role="cell" class="catalogue-codex">
-            <span>Codex: </span>${work.codex_count > 0 ? countOf(work.codex_count, "entry", "entries") : "None"}
-          </td>
-        </tr>`;
-    })
-    .join("");
-
-  const books = countOf(library.docs.length, "book", "books");
-  // Roles are spelled out because the narrow layout turns rows into blocks, which drops them.
   container.innerHTML = `
-    <h1>Library</h1>
-    <p>${books}</p>
-    ${renderUnread(library)}
-    ${renderUnplaced(library)}
-    <table class="catalogue" role="table">
-      <thead role="rowgroup">
-        <tr role="row">
-          <th role="columnheader">Book</th>
-          <th role="columnheader">Progress</th>
-          <th role="columnheader">Codex</th>
-        </tr>
-      </thead>
-      <tbody role="rowgroup">${rows}</tbody>
-    </table>
-    ${renderNamePicker(works)}`;
+    <div class="shelf">
+      <header class="shelf-bar">
+        <h1>Library</h1>
+        <span class="shelf-count" role="status"></span>
+        <input type="search" class="tt-input" placeholder="Title, author or translator" aria-label="Find a work" value="${escapeHtml(view.query)}" />
+      </header>
+      ${renderUnread(library)}
+      <div class="shelf-now-slot"></div>
+      ${renderFilters(works)}
+      <table class="catalogue" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th role="columnheader">Author</th>
+            <th role="columnheader">Work</th>
+            <th role="columnheader">Original</th>
+            <th role="columnheader">Translations</th>
+            <th role="columnheader">Read to</th>
+          </tr>
+        </thead>
+        <tbody role="rowgroup"></tbody>
+      </table>
+      ${renderUnplaced(library)}
+    </div>
+    <aside class="work-panel" id="work-panel" aria-label="Selected work" tabindex="-1"></aside>`;
 
-  const picker = container.querySelector<HTMLSelectElement>(".name-checks select");
-  picker?.addEventListener("change", () => {
-    onFindNames(picker.value, container.querySelector<HTMLElement>(".name-results")!);
+  const find = <T extends HTMLElement>(selector: string): T =>
+    container.querySelector<T>(selector)!;
+  const body = find("tbody");
+  const count = find(".shelf-count");
+  const now = find(".shelf-now-slot");
+  const panel = find(".work-panel");
+  const searchTexts = new Map(works.map((work) => [work, searchText(work)]));
+
+  const markSelected = (): void => {
+    for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {
+      const isSelected = row.dataset.work === view.selected;
+      row.classList.toggle("is-selected", isSelected);
+      row.querySelector(".row-select")!.setAttribute("aria-pressed", String(isSelected));
+    }
+  };
+
+  const drawList = (): void => {
+    const listed = works
+      .filter((work) => isListed(work, searchTexts.get(work)!))
+      .sort((a, b) => compareWorks(view.sorting, a, b));
+    const authors = listed.map((work) => work.authors.join(", "));
+    body.innerHTML =
+      listed
+        .map((work, i) =>
+          renderRow(work, view.sorting === "author" && i > 0 && authors[i] === authors[i - 1]),
+        )
+        .join("") ||
+      `<tr role="row"><td role="cell" colspan="5" class="is-absent">No works match.</td></tr>`;
+    const all = countOf(works.length, "work", "works");
+    count.textContent = listed.length < works.length ? `${listed.length} of ${all}` : all;
+    markSelected();
+  };
+
+  const drawPanel = (): void => {
+    const work = works.find((w) => w.work_id === view.selected)!;
+    panel.innerHTML = renderPanel(work, works.length);
+    for (const box of panel.querySelectorAll<HTMLInputElement>(".version-choice input")) {
+      box.addEventListener("change", () => {
+        const chosen = chooseVersion(work, versionsToOpen(work), box.value, box.checked);
+        saveVersions(work.work_id, chosen);
+        drawPanel();
+        panel.querySelector<HTMLElement>(`input[value="${CSS.escape(box.value)}"]`)?.focus();
+        now.innerHTML = renderNow(works);
+        body
+          .querySelector(`[data-work="${CSS.escape(work.work_id)}"] .cat-title`)
+          ?.setAttribute("href", linkTo(work.work_id, chosen));
+      });
+    }
+    panel.querySelector("[data-find-names]")?.addEventListener("click", () => {
+      cb.onFindNames(work.work_id, panel.querySelector<HTMLElement>(".name-results")!);
+    });
+  };
+
+  find<HTMLInputElement>(".shelf-bar input").addEventListener("input", (ev) => {
+    view.query = (ev.target as HTMLInputElement).value;
+    drawList();
   });
+  for (const select of container.querySelectorAll<HTMLSelectElement>("[data-filter]")) {
+    select.addEventListener("change", () => {
+      Object.assign(view, { [select.dataset.filter!]: select.value });
+      drawList();
+    });
+  }
+  body.addEventListener("click", (ev) => {
+    const button = (ev.target as HTMLElement).closest(".row-select");
+    if (!button) return;
+    view.selected = button.closest<HTMLElement>("[data-work]")!.dataset.work!;
+    markSelected();
+    drawPanel();
+    panel.scrollTop = 0;
+    cb.onSelect();
+  });
+
+  if (!works.some((work) => work.work_id === view.selected)) {
+    const [latest] = [...works].sort((a, b) => compareWorks("read", a, b));
+    const [first] = [...works].sort((a, b) => compareWorks(view.sorting, a, b));
+    view.selected = (workProgress(latest!) === "unread" ? first! : latest!).work_id;
+  }
+  now.innerHTML = renderNow(works);
+  drawList();
+  drawPanel();
 }
