@@ -5,8 +5,10 @@ import { api } from "./api";
 import {
   type Aftermath,
   describeReadTo,
+  drawWorksInView,
   renderCatalogue,
   renderRuler,
+  rowOf,
   selectWork,
 } from "./catalogue";
 import { type OpenInCodex, renderCodex } from "./codex";
@@ -1150,7 +1152,7 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
       onPutBack: async (book) => {
         selectWork(book.work_id);
         if (!(await putBack(book.work_id, book.id))) return;
-        const row = libraryRow(book.work_id);
+        const row = rowOf(book.work_id);
         row?.querySelector<HTMLElement>(".row-select, input")!.focus({ preventScroll: true });
         row?.scrollIntoView({ block: "nearest" });
         const part = book.is_replaced ? "the earlier text of " : "a version of ";
@@ -1158,6 +1160,7 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
       },
     });
   });
+  drawWorksInView();
 }
 
 /** Gets every detail of some works, or tells the reader that it could not. */
@@ -1183,17 +1186,15 @@ async function lookUp(workIds: string[], after?: Aftermath): Promise<void> {
   });
 }
 
-function libraryRow(workId: string): HTMLElement | null {
-  return libraryEl.querySelector(`tr[data-work="${CSS.escape(workId)}"]`);
-}
-
 /** Points out a book that was just added, if the reader is still where they added it. */
 async function showAdded(added: AddedBook): Promise<void> {
   if (state.doc?.manifest.work_id === added.work_id) state.docIsStale = true;
   if (root.dataset.view !== "library" && root.dataset.view !== "about") return;
   selectWork(added.work_id);
   await route();
-  libraryRow(added.work_id)?.scrollIntoView({ block: "nearest" });
+  if (root.dataset.view === "library") {
+    rowOf(added.work_id)?.scrollIntoView({ block: "nearest" });
+  }
   const apart = added.apart_because ? `. It opens on its own, because ${added.apart_because}` : "";
   showNotice(`Added ${titleOf(await api.getLibrary(), added.work_id)}${apart}`);
 }

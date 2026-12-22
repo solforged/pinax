@@ -821,9 +821,14 @@ body {
   margin: 0;
 }
 
+/* Only the rows near the screen are drawn (long-table.ts), so neither the columns nor where the page
+   is scrolled to can go by which ones those are. */
 .catalogue {
   width: calc(100% - 3rem);
   margin: 0 1.5rem;
+  table-layout: fixed;
+  overflow-wrap: break-word;
+  overflow-anchor: none;
   border-collapse: collapse;
   line-height: 1.45;
 }
