@@ -181,6 +181,42 @@ test("a draft is approved, put into the reader's words, and taken back", async (
   await pinax.see(".review .shelf-count", "2 drafts");
 });
 
+test("an entry is renamed, removed and put back", async () => {
+  const marx = "#codex/wd:Q9061";
+  const linked = (): boolean => document.querySelector('.entry [data-node-id="wd:Q133132"]') !== null;
+  await using pinax = await Pinax.open("#codex/wd:Q133132");
+  await pinax.see(".entry-name", "Paris Commune");
+  await pinax.click('a[href^="#review/"]');
+  await pinax.click("[data-review=edit]");
+  await pinax.fill(".review-names [name=label]", "The Commune of Paris");
+  await pinax.click("[data-review=save]");
+  // The old name still leads to it.
+  await pinax.see(".review-entry .entry-name", "The Commune of Paris");
+  await pinax.see(".review-entry .entry-about", "Paris Commune");
+  await pinax.go("#find/Paris Commune");
+  await pinax.see(".found-entry", "The Commune of Paris");
+  await pinax.go("#review/wd:Q133132");
+  await pinax.click("[data-put-back-names]");
+  await pinax.see(".review-entry .entry-name", "Paris Commune");
+
+  await pinax.go(marx);
+  await pinax.see(".entry-text", "Paris Commune");
+  expect(await pinax.ask(linked)).toBe(true);
+  await pinax.go("#review/wd:Q133132");
+  await pinax.click("[data-review=remove]");
+  await pinax.see(".notice", "Removed Paris Commune");
+  await pinax.see(".entry-list", "Paris Commune", true);
+  // What others say of it stays, without a link that leads nowhere.
+  await pinax.go(marx);
+  await pinax.see(".entry-text", "Paris Commune");
+  expect(await pinax.ask(linked)).toBe(false);
+
+  await pinax.click(".removed-entries summary");
+  await pinax.click(".removed-entries [data-put-back]");
+  await pinax.see(".entry-name", "Paris Commune");
+  await pinax.see(".entry-list", "Paris Commune");
+});
+
 test("what a newer Pinax logged elsewhere is told of, and the rest still shows", async () => {
   await using pinax = await Pinax.open("#library", {
     prepare: (library) => log(library, { op: "read_aloud", schema: 1, host: "phone" }),

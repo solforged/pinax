@@ -18,6 +18,7 @@ import type { TooltipStack } from "./tooltips";
 import type {
   CheckedText,
   EntryList,
+  EntryNames,
   EntryReview,
   EntrySummary,
   EntryText,
@@ -153,9 +154,34 @@ function nameOfText(shown: ReviewedText, count: number): string {
   return count > 1 ? "<h3>The entry as a whole</h3>" : "";
 }
 
+/** What an entry is called, to read or to change. A wiki page has the last word on that. */
+function renderNames(review: EntryReview, isEditing: boolean): string {
+  const { label, aliases, names_in_codex: own, wiki_path, time_span } = review;
+  if (isEditing && !wiki_path) {
+    return `
+      <div class="note-form review-names">
+        <label>Name<input class="tt-input" name="label" value="${escapeHtml(label)}" /></label>
+        <label>Also known as, with “;” between<input class="tt-input" name="aliases" value="${escapeHtml(aliases.join("; "))}" /></label>
+        <p class="entry-about">If you change the name, the old one stays as another name.</p>
+      </div>`;
+  }
+  const others = own && own.aliases.length > 0 ? ` (${own.aliases.join(", ")})` : "";
+  const lines = [
+    aliases.join(", "),
+    time_span?.display ?? "",
+    own ? `The codex calls it ${own.label}${others}.` : "",
+  ];
+  return `
+    <h2 class="entry-name">${escapeHtml(label)}</h2>
+    ${lines
+      .filter(Boolean)
+      .map((line) => `<p class="entry-about">${escapeHtml(line)}</p>`)
+      .join("")}
+    ${own ? `<button type="button" class="link-btn" data-put-back-names>Put back the codex’s</button>` : ""}`;
+}
+
 function renderEntry(library: LibraryOverview, review: EntryReview, isEditing: boolean): string {
   const { texts, later } = review;
-  const about = [review.aliases.join(", "), review.time_span?.display ?? ""].filter(Boolean);
   const rows = texts.map(
     (shown, i) => `
       <section class="review-text">
@@ -175,10 +201,7 @@ function renderEntry(library: LibraryOverview, review: EntryReview, isEditing: b
       ? `<p class="page-note">The codex has no text of its own here to check.</p>`
       : "";
   return `
-    <header>
-      <h2 class="entry-name">${escapeHtml(review.label)}</h2>
-      ${about.map((line) => `<p class="entry-about">${escapeHtml(line)}</p>`).join("")}
-    </header>
+    <header>${renderNames(review, isEditing)}</header>
     ${rows.join("")}${ahead}${none}`;
 }
 
@@ -194,9 +217,17 @@ function renderButtons({ texts }: EntryReview, canSkip: boolean, isEditing: bool
   const canApprove = drafts.length > 0 && drafts.every(({ text }) => text.summary.trim());
   return `
     <span>${drafts.length > 1 ? `Approving covers ${drafts.length === 2 ? "both" : `all ${drafts.length}`} texts.` : ""}</span>
+    ${button("remove", "Remove", "r")}
     ${canSkip ? button("skip", "Skip", "s") : ""}
     ${texts.length > 0 ? button("edit", "Edit", "e", !canApprove) : ""}
     ${canApprove ? button("approve", "Approve", "a", true) : ""}`;
+}
+
+/** What the reader changes in an entry at once. */
+export interface EntryEdit {
+  answers: CheckedText[];
+  /** New names, or null for the codex's own again. Left out when they stay as they are. */
+  names?: EntryNames | null;
 }
 
 export interface ReviewCallbacks {
@@ -205,8 +236,9 @@ export interface ReviewCallbacks {
   onSkip: (nodeId: string) => void;
   /** Gets the open entry again, after a change to what may be quoted. */
   onQuoteWhole: () => void;
-  /** Saves answers, and says what they come to. */
-  onAnswer: (review: EntryReview, answers: CheckedText[], said: string) => void;
+  /** Saves an edit, and says what it comes to. */
+  onEdit: (review: EntryReview, edit: EntryEdit, said: string) => void;
+  onRemove: (review: EntryReview) => void;
 }
 
 /** An entry to check, if there is one by that id. */
@@ -332,48 +364,75 @@ function drawEntry(
   for (const btn of article.querySelectorAll<HTMLElement>("[data-put-back]")) {
     btn.addEventListener("click", () => {
       const { at, text } = texts[Number(btn.dataset.putBack)]!;
-      cb.onAnswer(review, [{ at, text, answer: { kind: "unsure" } }], "Put back the codex’s text");
+      const answers: CheckedText[] = [{ at, text, answer: { kind: "unsure" } }];
+      cb.onEdit(review, { answers }, "Put back the codex’s text");
     });
   }
+  article.querySelector("[data-put-back-names]")?.addEventListener("click", () => {
+    cb.onEdit(review, { answers: [], names: null }, "Put back the codex’s name");
+  });
+
+  /** The names as typed, or none when they are as they were. */
+  const typedNames = (): EntryNames | undefined => {
+    const typed = (name: string): string | undefined =>
+      article.querySelector<HTMLInputElement>(`[name="${name}"]`)?.value;
+    const name = typed("label")?.trim();
+    if (name === undefined) return undefined;
+    const aliases = typed("aliases")!
+      .split(";")
+      .map((alias) => alias.trim())
+      .filter(Boolean);
+    if (name === label && aliases.join(";") === review.aliases.join(";")) return undefined;
+    // Authors and sheets may use the old name.
+    if (name !== label && !aliases.includes(label)) aliases.push(label);
+    return { label: name, aliases };
+  };
 
   const save = (): void => {
     const typed = (name: string, i: number): string | undefined =>
       article.querySelector<HTMLTextAreaElement>(`[name="${name}-${i}"]`)?.value.trim();
+    const names = typedNames();
     const answers = texts.flatMap((shown, i): CheckedText[] => {
       const { at, text } = shown;
       const body = typed("body", i);
       const own: EntryText = { summary: typed("summary", i)!, ...(body ? { body } : {}) };
       const isSame = (other: EntryText): boolean =>
         own.summary === other.summary.trim() && (own.body ?? "") === (other.body ?? "").trim();
-      if (isSame(wordingOf(shown)) && !isDraft(shown)) return [];
+      // A new name says nothing of a text that was left as it is.
+      if (isSame(wordingOf(shown)) && (names || !isDraft(shown))) return [];
       const answer: TextAnswer = isSame(text)
         ? { kind: "approved" }
         : { kind: "corrected", ...own };
       return [{ at, text, answer }];
     });
-    if (answers.length > 0) cb.onAnswer(review, answers, `Saved ${label}`);
-    else redraw(false);
+    if (names || answers.length > 0) {
+      cb.onEdit(review, { answers, ...(names ? { names } : {}) }, `Saved ${names?.label ?? label}`);
+    } else {
+      redraw(false);
+    }
   };
   const actions: Record<string, () => void> = {
     skip: () => cb.onSkip(node_id),
     edit: () => redraw(true),
     cancel: () => redraw(false),
+    remove: () => cb.onRemove(review),
     save,
     approve: () => {
       const answers = texts
         .filter(isDraft)
         .map(({ at, text }): CheckedText => ({ at, text, answer: { kind: "approved" } }));
-      cb.onAnswer(review, answers, `Approved ${label}`);
+      cb.onEdit(review, { answers }, `Approved ${label}`);
     },
   };
   for (const btn of bar.querySelectorAll<HTMLElement>("[data-review]")) {
     btn.addEventListener("click", actions[btn.dataset.review!]!);
   }
-  const fields = article.querySelectorAll("textarea");
+  const fields = article.querySelectorAll<HTMLElement>("textarea, .review-names input");
   for (const field of fields) {
     field.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) save();
+      const isDone = field.tagName === "INPUT" || ev.metaKey || ev.ctrlKey;
+      if (ev.key === "Enter" && isDone && !ev.isComposing) save();
     });
   }
-  fields[0]?.focus();
+  article.querySelector("textarea")?.focus({ preventScroll: true });
 }

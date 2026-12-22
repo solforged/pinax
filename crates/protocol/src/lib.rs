@@ -2,6 +2,7 @@ pub mod about;
 pub mod across;
 pub mod authors;
 pub mod details;
+pub mod entries;
 pub mod interop;
 pub mod links;
 pub mod matches;
@@ -32,6 +33,7 @@ pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
     Sourced, check_changes, check_differences, check_section_changes,
 };
+pub use entries::{EntryChangeError, RemovedEntry, read_entry_change};
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
     parse_okf_page, render_promoted_okf_page,

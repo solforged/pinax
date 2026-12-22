@@ -371,7 +371,7 @@ gist:: …
 
 ### 5.10 Names
 
-An author in `work.json`, a holder in a sheet, and a wiki page without `x-pinax-id` say which entry they mean by name alone. An entry goes by its label, its aliases, the title and aliases of its wiki page, and the slug of a `local:` id. Case and accents make no difference. A name that several entries go by means none of them. An author is a `person` or a `group`, and never an entry of one work (`work:`), so a novelist is not taken for a character of the same name.
+An author in `work.json`, a holder in a sheet, and a wiki page without `x-pinax-id` say which entry they mean by name alone. An entry goes by its label and aliases, or those the reader has given it instead (§7.5), the title and aliases of its wiki page, and the slug of a `local:` id. Case and accents make no difference. A name that several entries go by means none of them. An author is a `person` or a `group`, and never an entry of one work (`work:`), so a novelist is not taken for a character of the same name.
 
 ## 6. Epistemic cascade, `~/wiki`, and Mneme interop
 
@@ -411,6 +411,7 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `set_details` (`doc_id`, `edition_id?`, `section_id?`, `changes`, `from?`, `differs?`): corrections to the fields of `work.json`, or of that version's `doc.json`, or to who wrote that section of it, and the reader's `shelves`, `why_here` and `wikidata` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, the rest of `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `entry_check` (`node_id`, `at?`, `text`, `answer`): what the reader made of one text of a codex entry (§7.4)
+- `edit_entry` (`node_id`, `change`): a new name for a codex entry, or its removal (§7.5)
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
 - `edit_note` (`id`, `change`): what the reader did to a highlight or crystallized note. `change.kind` is `highlight` (new `note?` and `tags`), `question` (new `question` and `answer`), `deleted`, or `restored`. These apply after all notes have been added, so a clock that runs ahead on another device cannot undo them.
 - `name_match` (`doc_id`, `node_id`, `answer`): whether a name in `doc_id` means that codex entry (§7.2)
@@ -463,6 +464,15 @@ An entry has a text for each of its facets (§5.4) and its own `summary` with th
 - `unsure`: withdraws the earlier answer.
 
 Only texts within the reader's `limit` can be checked (§7.1). The entry's own text could spoil anything, so it comes last, once every facet has been revealed. A text that a wiki page stands in for is not asked about, nor is a `passage` node, whose words are those of an edition, nor a blank `summary`, though a reader may write one. Overlays are never changed.
+
+### 7.5 Renaming and removing entries
+
+The latest `edit_entry.change` of each sort stands, by its `kind`:
+- `named` (`names?`): `names` has the `label` and `aliases` that the entry goes by in place of those of every overlay, in all that is looked up by name (§5.10, §7.2). Without `names`, it goes by the codex's own again. A client that changes the label adds the old one to the aliases, for the reader to take out if it was wrong, since authors and sheets may use it. A wiki page names its entry itself, so an entry that has one cannot be renamed here.
+- `removed`: the entry is left out, with every anchor and edge that leads to it. A link to it in a text shows as plain words. An entry that holds a perspective, or has one on it (§5.8), stays until that is gone.
+- `restored`: puts it back, with its names and the answers given for it.
+
+Overlays are never changed, and `pinax validate` reads them as they are stored, removed entries included. `LibraryOverview.removed_entries` lists what can be put back.
 
 ## 8. Query protocol (3 lenses)
 

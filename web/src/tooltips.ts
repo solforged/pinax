@@ -16,6 +16,7 @@ export interface TooltipCallbacks {
   getContext: () => { docId: string | null; docTitle: string; horizon: HorizonParam };
   onJumpToPassage: (workId: string, locator: string) => void;
   onLibraryMutated: () => Promise<void>;
+  isRemoved: (nodeId: string) => boolean;
 }
 
 /** A note has the paragraphs and tables its text has; what an entry says is one paragraph. */
@@ -96,6 +97,11 @@ export class TooltipStack {
       window.clearTimeout(this.openTimer);
       this.openTimer = null;
     }
+  }
+
+  /** Whether the reader has removed an entry, so that links to it are plain words. */
+  isRemoved(nodeId: string): boolean {
+    return this.callbacks.isRemoved(nodeId);
   }
 
   clearAll(): void {
@@ -410,6 +416,10 @@ export class TooltipStack {
       const scheme = btn.dataset.scheme;
       if (scheme === "node" && btn.dataset.nodeId) {
         const targetId = btn.dataset.nodeId;
+        if (this.isRemoved(targetId)) {
+          btn.replaceWith(...btn.childNodes);
+          return;
+        }
         btn.addEventListener("mouseenter", () => this.scheduleOpenNode(targetId, btn, depth + 1));
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();

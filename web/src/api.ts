@@ -8,6 +8,7 @@ import type {
   DetailChanges,
   Differences,
   DocView,
+  EntryChange,
   EntryList,
   EntryReview,
   EntryView,
@@ -127,6 +128,15 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ node_id: nodeId, answers }),
+    });
+  },
+
+  /** Renames an entry, removes it, or puts it back. */
+  editEntry(nodeId: string, change: EntryChange): Promise<unknown> {
+    return fetchJson("/api/v1/events/edit-entry", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ node_id: nodeId, change }),
     });
   },
 

@@ -33,6 +33,7 @@ import type {
   LibraryOverview,
   NameAnswer,
   NameMatch,
+  RemovedEntry,
 } from "./types";
 import { fold } from "./versions";
 
@@ -169,8 +170,18 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     ${sources.length > 0 ? `<section><h2>Sources</h2><ul class="ties">${[...new Set(sources)].map((title) => `<li>${escapeHtml(title)}</li>`).join("")}</ul></section>` : ""}`;
 }
 
+function renderRemoved(removed: RemovedEntry[]): string {
+  if (removed.length === 0) return "";
+  const items = removed.map(
+    ({ label }, i) =>
+      `<li><span>${escapeHtml(label)}</span><button type="button" class="link-btn" data-put-back="${i}">Put back</button></li>`,
+  );
+  return `<details class="removed-entries"><summary>Removed, ${removed.length}</summary><ul>${items.join("")}</ul></details>`;
+}
+
 export interface CodexCallbacks {
   tooltips: TooltipStack;
+  onPutBack: (entry: RemovedEntry) => void;
   onOpenPassage: (link: PassageLink) => void;
   onAnswerName: (match: NameMatch, answer: NameAnswer) => void;
 }
@@ -218,6 +229,7 @@ export function renderCodex(
       </div>
       <ul class="entry-list"></ul>
       ${not_met > 0 ? `<p class="further-on">${not_met} more you haven’t met yet</p>` : ""}
+      ${renderRemoved(library.removed_entries)}
     </div>
     <div class="entry-page">
       <header class="page-bar narrow-only"><a href="#codex">‹ Codex</a></header>
@@ -252,6 +264,11 @@ export function renderCodex(
       Object.assign(view, { [select.dataset.filter!]: select.value });
       drawList();
     });
+  }
+
+  for (const btn of container.querySelectorAll<HTMLElement>(".removed-entries [data-put-back]")) {
+    const entry = library.removed_entries[Number(btn.dataset.putBack)]!;
+    btn.addEventListener("click", () => cb.onPutBack(entry));
   }
 
   const article = container.querySelector<HTMLElement>(".entry")!;
