@@ -8,6 +8,7 @@ import {
   renameShelf,
   type ShelfChange,
   shelvesOf,
+  takeOffShelf,
 } from "./shelves";
 import type {
   LibraryOverview,
@@ -405,17 +406,24 @@ function renderRename(shelf: string): string {
     <button type="button" class="ctrl-btn" data-cancel>Cancel</button>`;
 }
 
-function renderAddToShelf(shelves: string[]): string {
+/** What the bar under the details asks a shelf for. */
+type ShelfForm = "add" | "take";
+
+/** Lists the shelves to choose from; one to add to may also be new. */
+function renderShelfForm(kind: ShelfForm, shelves: string[]): string {
   const choices = shelves.map(
     (shelf) =>
       `<button type="button" class="ctrl-btn" data-shelf="${escapeHtml(shelf)}">${escapeHtml(shelf)}</button>`,
   );
   const hint = shelves.length > 0 ? "New shelf" : "Name a shelf, such as Petersburg";
+  const naming = `
+    ${renderShelfInput("New shelf", "", hint)}
+    <button type="submit" class="ctrl-btn is-main">Add</button>`;
   return `
     <form>
+      <span>${kind === "add" ? "Add to" : "Take off"}</span>
       ${choices.join("")}
-      ${renderShelfInput("New shelf", "", hint)}
-      <button type="submit" class="ctrl-btn is-main">Add</button>
+      ${kind === "add" ? naming : ""}
       <button type="button" class="ctrl-btn" data-cancel>Cancel</button>
     </form>`;
 }
@@ -676,7 +684,9 @@ export function renderCatalogue(
     all.indeterminate = shown > 0 && shown < listed.length;
     const total = works.filter(isTicked).length;
     const foot = find(".shelf-foot");
-    if (total === 0 || foot.hidden) drawActions(false);
+    if (total === 0 || foot.hidden) drawActions(null);
+    // A name being typed stays, but what works can be taken off goes by which are ticked.
+    else if (openForm !== "add") drawActions(openForm);
     foot.hidden = total === 0;
     const others = shown > 0 ? `, ${total - shown} of them not listed` : ", not listed";
     foot.querySelector("b")!.textContent = `${total} selected${total > shown ? others : ""}`;
@@ -695,21 +705,64 @@ export function renderCatalogue(
     };
   };
 
-  const drawActions = (isAdding: boolean): void => {
+  /** Puts the ticked works on a shelf, or takes them off it. */
+  const shelve = async (kind: ShelfForm, shelf: string): Promise<void> => {
+    const ticked = works.filter(isTicked);
+    const changes = kind === "add" ? addToShelf(ticked, shelf) : takeOffShelf(ticked, shelf);
+    const title = works.find((work) => work.work_id === changes[0]?.workId)?.title;
+    const what = changes.length === 1 ? title! : `${changes.length} works`;
+    const isLeftEmpty = works.every((work) => isTicked(work) || !work.shelves.includes(shelf));
+    const gone = isLeftEmpty ? ". Nothing is on it now, so the shelf is gone" : "";
+    let said = kind === "add" ? `Added ${what} to ${shelf}` : `Took ${what} off ${shelf}${gone}`;
+    if (changes.length === 0) said = `Already on ${shelf}`;
+    const { onDone, onUndone } = letGo();
+    const wasShown = shownShelf() === shelf;
+    await cb.onShelve({
+      changes,
+      said,
+      onDone,
+      onUndone: () => {
+        onUndone();
+        // The list went over to all works when the shelf was gone.
+        if (wasShown && view.which === "any") view.which = `${SHELF}${shelf}`;
+      },
+    });
+    focusLost(".tick-all");
+  };
+
+  /** The shelves the ticked works can be taken off: the one shown, or else any they are on. */
+  const shelvesToLeave = (): string[] => {
+    const on = shelvesOf(works.filter(isTicked));
+    const shown = shownShelf();
+    return shown !== null && on.includes(shown) ? [shown] : on;
+  };
+
+  let openForm: ShelfForm | null = null;
+  const drawActions = (kind: ShelfForm | null): void => {
     const actions = find(".foot-actions");
     const focusOn = (selector: string): void => actions.querySelector<HTMLElement>(selector)?.focus();
-    if (!isAdding) {
+    const toLeave = shelvesToLeave();
+    openForm = kind === "take" && toLeave.length < 2 ? null : kind;
+    if (openForm === null) {
+      const [only] = toLeave;
+      const from = toLeave.length === 1 ? escapeHtml(only!) : "shelf";
       actions.innerHTML = `
         <button type="button" class="ctrl-btn" data-clear>Clear</button>
+        ${only ? `<button type="button" class="ctrl-btn" data-take-off>Take off ${from}</button>` : ""}
         <button type="button" class="ctrl-btn" data-add-to-shelf>Add to shelf</button>
         <button type="button" class="ctrl-btn is-main" data-look-up>Look up on Wikidata</button>`;
       actions.querySelector("[data-clear]")!.addEventListener("click", () => {
         view.ticked.clear();
         markTicked();
       });
-      actions.querySelector("[data-add-to-shelf]")!.addEventListener("click", () => {
-        drawActions(true);
-        focusOn("form > *");
+      const open = (form: ShelfForm): void => {
+        drawActions(form);
+        focusOn("form :is(button, input)");
+      };
+      actions.querySelector("[data-add-to-shelf]")!.addEventListener("click", () => open("add"));
+      actions.querySelector("[data-take-off]")?.addEventListener("click", () => {
+        if (toLeave.length === 1) void shelve("take", only!);
+        else open("take");
       });
       actions.querySelector("[data-look-up]")!.addEventListener("click", () => {
         const ticked = works
@@ -719,31 +772,20 @@ export function renderCatalogue(
       });
       return;
     }
-    actions.innerHTML = renderAddToShelf(shelves);
+    const asked = openForm;
+    actions.innerHTML = renderShelfForm(asked, asked === "add" ? shelves : toLeave);
     const form = actions.querySelector("form")!;
-    const add = async (shelf: string): Promise<void> => {
-      const changes = addToShelf(works.filter(isTicked), shelf);
-      const [first] = changes;
-      const title = works.find((work) => work.work_id === first?.workId)?.title;
-      const what = changes.length === 1 ? title! : `${changes.length} works`;
-      await cb.onShelve({
-        changes,
-        said: first ? `Added ${what} to ${shelf}` : `Already on ${shelf}`,
-        ...letGo(),
-      });
-      focusLost(".tick-all");
-    };
     const close = (): void => {
-      drawActions(false);
-      focusOn("[data-add-to-shelf]");
+      drawActions(null);
+      focusOn(asked === "add" ? "[data-add-to-shelf]" : "[data-take-off]");
     };
     for (const btn of form.querySelectorAll<HTMLElement>("[data-shelf]")) {
-      btn.addEventListener("click", () => void add(btn.dataset.shelf!));
+      btn.addEventListener("click", () => void shelve(asked, btn.dataset.shelf!));
     }
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
       const typed = readShelf(form);
-      if (typed) void add(matchShelf(typed, shelves));
+      if (typed) void shelve("add", matchShelf(typed, shelves));
     });
     form.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") close();

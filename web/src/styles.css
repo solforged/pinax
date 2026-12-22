@@ -946,7 +946,13 @@ body {
 :is(.foot-actions, .foot-actions form) {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
+}
+
+.foot-actions span {
+  margin-right: 0.2rem;
+  color: var(--ink-muted);
 }
 
 :is(.shelf-foot, .shelf-rename) .ctrl-btn {
@@ -3187,6 +3193,11 @@ b.rail-card-title {
   display: none;
 }
 
+/* Clear of the bar for the works ticked. */
+#app[data-view="library"]:has(.shelf-foot:not([hidden])) .notice {
+  bottom: 4.5rem;
+}
+
 /* Selection quick-annotate bar */
 .selection-bar {
   position: fixed;
@@ -3844,6 +3855,9 @@ b.rail-card-title {
   .selection-bar {
     bottom: calc(var(--bar) + 0.75rem);
   }
+  #app[data-view="library"]:has(.shelf-foot:not([hidden])) .notice {
+    bottom: calc(var(--bar) + 5.25rem);
+  }
 
   .desk,
   .desk.has-toc {
@@ -4084,6 +4098,9 @@ b.rail-card-title {
   }
   .foot-actions form {
     flex: 1;
+  }
+  #app[data-view="library"]:has(.shelf-foot:not([hidden])) .notice {
+    bottom: calc(var(--bar) + 9.75rem);
   }
   .foot-actions .tt-input {
     flex: 1 1 8rem;
