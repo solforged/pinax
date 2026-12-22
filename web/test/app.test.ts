@@ -67,6 +67,64 @@ test("a person leads to whom they write about, and to what each writer says", as
   await pinax.see(".thread q", "Belinsky", true);
 });
 
+test("lives are set side by side, with lines to whoever writes about the one chosen", async () => {
+  const lifetimes: Record<string, [start: string, end: string]> = {
+    "wd:Q9235": ["1770", "1831"],
+    "wd:Q76422": ["1804", "1872"],
+    "wd:Q9061": ["1818", "1883"],
+  };
+  await using pinax = await Pinax.open("#codex", {
+    prepare: async (library) => {
+      const path = join(library, "overlays/kolakowski-v1-codex/nodes.jsonl");
+      const lines = (await Bun.file(path).text()).trim().split("\n");
+      const nodes = lines.map((line) => {
+        const node = JSON.parse(line);
+        const [start, end] = lifetimes[node.id] ?? [];
+        const time_span = { start, end, precision: "year", display: `${start}–${end}` };
+        return JSON.stringify(start ? { ...node, time_span } : node);
+      });
+      await Bun.write(path, `${nodes.join("\n")}\n`);
+    },
+  });
+  await pinax.click(".lives-link");
+  await pinax.see(".lives-rows li > a", "Hegel, 1770–1831 | Feuerbach, 1804–1872 | Marx, 1818–1883");
+  await pinax.see(".lives-undated", "Vissarion Belinsky");
+  await pinax.see(".lives-side", "Choose someone");
+
+  await pinax.click(".lives-rows li:nth-child(2) a");
+  await pinax.see(".lives-side", "Ludwig Feuerbach 1804–1872");
+  await pinax.see(".lives-side .around", "Karl Marx 1845");
+  const drawn = await pinax.ask(() => {
+    const middleOf = (selector: string): [number, number] => {
+      const box = document.querySelector(selector)!.getBoundingClientRect();
+      return [Math.round(box.x + box.width / 2), Math.round(box.y + box.height / 2)];
+    };
+    const line = document.querySelector(".tie")!.getBoundingClientRect();
+    return {
+      ring: middleOf("li:nth-child(2) .named-ring"),
+      dot: middleOf("li:nth-child(3) .work-dot.is-tied"),
+      line: [Math.round(line.x), Math.round(line.top), Math.round(line.bottom)] as const,
+      far: document.querySelector(".is-far > a")!.textContent,
+    };
+  });
+  // The line goes from the ring on his row down to the work on Marx's, in the year it was written.
+  const [x, top, bottom] = drawn.line;
+  for (const [mark, y] of [
+    [drawn.ring, top],
+    [drawn.dot, bottom],
+  ] as const) {
+    expect(Math.abs(mark[0] - x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(mark[1] - y)).toBeLessThanOrEqual(1);
+  }
+  expect(drawn.far).toContain("Hegel");
+
+  // A mark is part of its row, and the one that is chosen can be let go.
+  await pinax.click(".lives-rows li:nth-child(3) .work-dot");
+  await pinax.see(".lives-side", "Karl Marx 1818–1883");
+  await pinax.click(".lives-rows [aria-current]");
+  await pinax.see(".lives-side", "Choose someone");
+});
+
 test("the codex keeps back what is ahead until it has been read", async () => {
   const zosima = `#codex/${encodeURIComponent(`work:${NOVEL}/zosima`)}`;
   await using pinax = await Pinax.open(zosima);
@@ -313,6 +371,7 @@ test("every page fits the window it is in", async () => {
     ["#author/Fyodor Dostoyevsky", ".entry-name", "Fyodor Dostoyevsky"],
     ["#codex/local:praxis", ".entry-name", "Revolutionary praxis"],
     ["#words/wd:Q76422", ".entry-name", "2 writers on Ludwig Feuerbach"],
+    ["#lives/wd:Q9061", ".lives-side", "Karl Marx"],
     ["#notes", ".note-list", "contemplative materialism"],
     ["#find/praxis", ".found-work", "praxis"],
     ["#review/wd:Q9235", ".review-entry", "Hegel"],

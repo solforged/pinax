@@ -15,6 +15,7 @@ import type {
   EntryView,
   FindResults,
   HorizonParam,
+  KnownPerson,
   LibraryOverview,
   MarkMove,
   MnemeCardKind,
@@ -126,6 +127,11 @@ export const api = {
     if (options.prefer.length > 0) params.set("prefer", options.prefer.join(","));
     if (options.whole.length > 0) params.set("whole", options.whole.join(","));
     return fetchJson(`/api/v1/words/${encodeURIComponent(nodeId)}?${params.toString()}`);
+  },
+
+  /** Everyone in the codex and every author, by when they were born. */
+  getPeople(): Promise<KnownPerson[]> {
+    return fetchJson("/api/v1/people");
   },
 
   /** Whom an author without a codex entry writes about, and who quotes them. */

@@ -19,6 +19,7 @@ import {
   type PassageLink,
   wordsIn,
 } from "./links";
+import { type ChosenLife, renderLives } from "./lives";
 import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
@@ -137,7 +138,7 @@ const LIBRARY_HASH = "#library";
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
-type Page = "library" | "about" | "codex" | "notes" | "find" | "review";
+type Page = "library" | "about" | "codex" | "lives" | "notes" | "find" | "review";
 
 /** The hash of the page on screen when it is not the reader. */
 let pageHash = LIBRARY_HASH;
@@ -172,6 +173,7 @@ root.innerHTML = `
   <main class="library" id="library"></main>
   <main class="about" id="about"></main>
   <main class="codex" id="codex"></main>
+  <main class="lives" id="lives"></main>
   <main class="notes" id="notes"></main>
   <main class="find" id="find"></main>
   <main class="review" id="review"></main>
@@ -200,6 +202,7 @@ const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
 const aboutEl = document.querySelector<HTMLElement>("#about")!;
 const codexEl = document.querySelector<HTMLElement>("#codex")!;
+const livesEl = document.querySelector<HTMLElement>("#lives")!;
 const notesEl = document.querySelector<HTMLElement>("#notes")!;
 const findEl = document.querySelector<HTMLElement>("#find")!;
 const reviewEl = document.querySelector<HTMLElement>("#review")!;
@@ -837,7 +840,8 @@ function rememberPlace(): void {
 
 /** Shows in the menu which page this is, and links Read to the last chapter opened. */
 function drawMenu(): void {
-  const page = root.dataset.view === "about" ? "library" : root.dataset.view;
+  const view = root.dataset.view!;
+  const page = { about: "library", lives: "codex" }[view] ?? view;
   for (const link of mainMenu.querySelectorAll<HTMLAnchorElement>("a")) {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -1353,6 +1357,24 @@ async function showCodex(library: LibraryOverview, isLookingAgain = false): Prom
   });
 }
 
+/** Shows everyone by when they lived, and what ties the one that the URL names to the others. */
+async function showLives(library: LibraryOverview, named: string | null): Promise<void> {
+  const asked = location.hash;
+  const people = await api.getPeople();
+  const person = people.find(({ entry, name }) => named !== null && (entry ?? name) === named);
+  let chosen: ChosenLife | null = null;
+  if (person?.entry) {
+    const { around, names_to_check } = await api.getEntry(person.entry);
+    chosen = { person, around, booksToCheck: names_to_check.length };
+  } else if (person) {
+    chosen = { person, around: await api.getAround(person.name), booksToCheck: 0 };
+  }
+  if (location.hash !== asked) return;
+  // Choosing someone else leaves the rows where they are.
+  if (root.dataset.view === "lives") places.set(asked, window.scrollY);
+  showPage("lives", asked, () => renderLives(livesEl, library, people, chosen));
+}
+
 /** Saves what the reader did to a note, wherever they are by then. */
 async function changeNote(
   note: NoteView,
@@ -1556,7 +1578,7 @@ function focusReview(): void {
 
 /** The page a hash is of, and what it names there; null for the reader and the library. */
 function pageOf(hash: string): { page: string; named: string | null } | null {
-  const [, page, named] = /^#(about|author|codex|words|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
+  const [, page, named] = /^#(about|author|codex|words|lives|notes|find|review)(?:\/(.+))?$/.exec(hash) ?? [];
   return page ? { page, named: named === undefined ? null : decodeURIComponent(named) } : null;
 }
 
@@ -1574,6 +1596,10 @@ async function route(): Promise<void> {
   }
   if (page === "codex" || ((page === "author" || page === "words") && named)) {
     await showCodex(library);
+    return;
+  }
+  if (page === "lives") {
+    await showLives(library, named);
     return;
   }
   if (page === "notes") {

@@ -2,6 +2,7 @@ import { renderAuthorPage, renderWrote } from "./authors";
 import { hrefOf } from "./catalogue";
 import {
   hrefOfEntry,
+  hrefOfLives,
   hrefOfReview,
   passageLinkAttributes,
   type PassageLink,
@@ -251,7 +252,7 @@ export function renderCodex(
   container.classList.toggle("has-entry", open !== null);
   container.innerHTML = `
     <div class="entry-column">
-      <header class="page-bar"><h1>Codex</h1><span class="shelf-count" role="status"></span></header>
+      <header class="page-bar"><h1>Codex</h1><span class="shelf-count" role="status"></span><a class="lives-link" href="${hrefOfLives()}">Lives</a></header>
       <div class="entry-filters">
         <input type="search" class="tt-input" placeholder="Filter by name" aria-label="Filter by name" value="${escapeHtml(view.query)}" />
         <div>${filters}</div>

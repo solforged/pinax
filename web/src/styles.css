@@ -82,6 +82,7 @@ body {
 #app:not([data-view="library"]) .library,
 #app:not([data-view="about"]) .about,
 #app:not([data-view="codex"]) .codex,
+#app:not([data-view="lives"]) .lives,
 #app:not([data-view="notes"]) .notes,
 #app:not([data-view="find"]) .find,
 #app:not([data-view="review"]) .review {
@@ -2093,6 +2094,242 @@ body {
 
 :is(.around p, .to-check) a {
   color: var(--lapis);
+}
+
+/* Everyone against the years they lived in. */
+.lives {
+  --names: 11rem;
+  --row: 30px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  font-family: var(--ui);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.lives-page {
+  padding: 0 1.5rem 3rem;
+}
+
+.lives-page .chart-key {
+  --mark: 10px;
+  margin: 0.8rem 0 0.4rem;
+}
+
+.lives-link {
+  margin-left: auto;
+  color: var(--lapis);
+}
+
+.lives-axis {
+  position: sticky;
+  top: var(--topbar);
+  z-index: 4;
+  padding-left: var(--names);
+  background: var(--paper);
+}
+
+.lives-axis .track {
+  container-type: inline-size;
+  height: 2.2rem;
+}
+
+/* A year has no width at all on an axis narrower than it needs. */
+.lives-axis span {
+  max-width: clamp(0px, (100cqw - var(--needs)) * 999, 5rem);
+  overflow: hidden;
+}
+
+.lives .track {
+  background: none;
+  color: var(--ink-muted);
+}
+
+/* The lines run over the rows, and the marks over the lines. */
+.lives-rows {
+  position: relative;
+  isolation: isolate;
+}
+
+.lives-rows ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lives-rows li {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr);
+  height: var(--row);
+  border-bottom: 1px solid var(--rule);
+}
+
+.lives-rows li > a {
+  overflow: hidden;
+  padding: 0 0.6rem 0 0.4rem;
+  font-family: var(--serif);
+  font-size: 1.04rem;
+  line-height: calc(var(--row) - 1px);
+  color: var(--ink);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* All of the row is the link. */
+.lives-rows li > a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.lives-rows li:hover {
+  background: var(--paper-elev);
+}
+
+.lives-rows .is-chosen,
+.lives-rows .is-chosen:hover {
+  background: var(--lapis-soft);
+}
+
+.is-chosen > a {
+  font-weight: 700;
+}
+
+.is-far > * {
+  opacity: 0.45;
+}
+
+.lives .track {
+  min-height: 0;
+}
+
+.lives .track > i {
+  z-index: 2;
+}
+
+.life-bar {
+  height: 9px;
+  background: var(--rule);
+}
+
+.life-bar.is-open {
+  background: linear-gradient(to right, var(--rule) 40%, transparent);
+}
+
+.work-dot,
+.named-ring {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.work-dot {
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--paper);
+}
+
+.work-dot.is-tied {
+  width: 10px;
+  height: 10px;
+  background: var(--lapis);
+}
+
+.named-ring {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--lapis);
+  background: var(--paper);
+}
+
+.lives .track > .work-dot {
+  margin-left: -4px;
+  cursor: pointer;
+}
+
+.lives .track > .work-dot.is-tied {
+  margin-left: -5px;
+}
+
+.lives .track > .named-ring {
+  margin-left: -6px;
+}
+
+.chart-key .life-bar {
+  width: 20px;
+}
+
+.lives-over {
+  position: absolute;
+  inset: 0 0 0 var(--names);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.lives-over > * {
+  position: absolute;
+}
+
+.tie {
+  top: calc((var(--from) + 0.5) * var(--row));
+  height: calc(var(--rows) * var(--row));
+  border-left: 1.5px solid var(--lapis);
+  opacity: 0.6;
+  transform: translateX(-50%);
+}
+
+/* Centuries left out. */
+.cut {
+  inset-block: 0;
+  background: var(--paper);
+}
+
+.cut::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 4px);
+  border-inline: 2px dotted var(--rule);
+}
+
+.lives-undated {
+  margin: 1rem 0 0;
+  color: var(--ink-muted);
+}
+
+:is(.lives-undated, .lives-sum) a {
+  color: var(--lapis);
+}
+
+.lives-side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  padding: 1.1rem 1.5rem 2rem;
+  overflow-y: auto;
+  border-left: 1px solid var(--rule);
+}
+
+.lives-side .entry-name {
+  font-size: 1.5rem;
+}
+
+.lives-side .entry-name a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.lives-side .entry-name a:hover {
+  text-decoration: underline;
+}
+
+.lives-side .around h2 {
+  margin: 1.6rem 0 0.3rem;
+  font-size: 0.84rem;
+}
+
+.lives-sum {
+  display: none;
 }
 
 /* Someone in the words of others, down the years. */
@@ -4358,6 +4595,46 @@ b.rail-card-title {
   }
   .chart .axis {
     top: var(--topbar);
+  }
+  .lives {
+    --names: 7.2rem;
+    --row: 36px;
+    display: block;
+    padding-bottom: var(--bar);
+  }
+  .lives-page {
+    padding-inline: var(--side);
+    padding-bottom: 1.5rem;
+  }
+  .lives-rows li > a {
+    align-content: center;
+    font-size: 0.98rem;
+    line-height: 1.05;
+    white-space: normal;
+  }
+  /* Whoever is chosen stays in view, and their lists are on their own page. */
+  .lives-side {
+    top: auto;
+    bottom: var(--bar);
+    z-index: 5;
+    height: auto;
+    padding: 0.7rem var(--side);
+    border: none;
+    border-top: 1px solid var(--rule);
+    background: var(--paper);
+  }
+  .lives-side > .around {
+    display: none;
+  }
+  .lives-side > .page-note {
+    margin: 0;
+  }
+  .lives-sum {
+    display: block;
+    margin: 0.2rem 0 0;
+  }
+  .lives-link {
+    min-height: 44px;
   }
   .people a,
   .writers a {
