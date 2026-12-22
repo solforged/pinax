@@ -81,9 +81,18 @@ function appendHorizon(params: URLSearchParams, docId: string | null, horizon: H
   }
 }
 
+/** The library as last fetched. It was asked for after its revision, so it is that or newer. */
+let latest: { revision: string; library: LibraryOverview } | null = null;
+
 export const api = {
-  getLibrary(): Promise<LibraryOverview> {
-    return fetchJson("/api/v1/library");
+  /** Gives the same object for as long as nothing has changed, since every page asks for it and it
+   * is long. */
+  async getLibrary(): Promise<LibraryOverview> {
+    const { revision } = await fetchJson<{ revision: string }>("/api/v1/library/revision");
+    if (latest?.revision !== revision) {
+      latest = { revision, library: await fetchJson<LibraryOverview>("/api/v1/library") };
+    }
+    return latest.library;
   },
 
   /** Searches the book's whole text, so it is asked for one book at a time. */
@@ -326,7 +335,7 @@ export const api = {
     changes: DetailChanges;
     /** What Wikidata says otherwise, when the work was just looked up. */
     differs: Differences | null;
-  }): Promise<LibraryOverview> {
+  }): Promise<unknown> {
     return fetchJson("/api/v1/events/details", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
