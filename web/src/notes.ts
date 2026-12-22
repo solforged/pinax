@@ -7,7 +7,7 @@ import { fold, versionName } from "./versions";
 /** What the page shows, kept while the reader is away in a book. */
 const view = { query: "", work: "any", tag: "any", order: "book" };
 
-const dates = new Intl.DateTimeFormat("en", { dateStyle: "long" });
+export const dates = new Intl.DateTimeFormat("en", { dateStyle: "long" });
 
 export function hrefOfNote(id: string): string {
   return `#notes/${encodeURIComponent(id)}`;

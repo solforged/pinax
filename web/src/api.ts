@@ -18,6 +18,7 @@ import type {
   PassageView,
   RailView,
   ReadingPosition,
+  RemovedBook,
   ResolvedCard,
   SearchResults,
   WorkLinks,
@@ -226,6 +227,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ work_id, edition_id }),
     });
+  },
+
+  /** What was removed, the latest first. */
+  getRemoved(): Promise<RemovedBook[]> {
+    return fetchJson("/api/v1/books/removed");
   },
 
   putBack(removed: string): Promise<unknown> {

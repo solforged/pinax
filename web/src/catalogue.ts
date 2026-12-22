@@ -1,9 +1,11 @@
 import { hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
+import { dates } from "./notes";
 import type {
   LibraryOverview,
   OutlineEntry,
   ReadMark,
+  RemovedBook,
   VersionSummary,
   WorkSummary,
 } from "./types";
@@ -98,6 +100,7 @@ const view = {
   held: "any" as HeldFilter,
   sorting: "author" as Sorting,
   selected: null as string | null,
+  showsRemoved: false,
 };
 
 function searchText(work: WorkSummary): string {
@@ -321,6 +324,41 @@ function renderUnplaced(library: LibraryOverview): string {
     </details>`;
 }
 
+/** Lists what was removed; null when it could not be read. */
+function renderRemoved(removed: RemovedBook[] | null): string {
+  if (removed === null) return `<p class="shelf-note">Could not list the books you removed.</p>`;
+  if (removed.length === 0) return "";
+  const nameOfVia = (book: RemovedBook, id: string): string => {
+    const versions = removed.filter((b) => b.work_id === book.work_id).flatMap((b) => b.versions);
+    const via = versions.find((version) => version.edition_id === id);
+    return via ? versionName(via) : id;
+  };
+  const items = removed.map((book) => {
+    const { id, authors, versions, obstacle } = book;
+    // A version whose work is gone as well only knows its own title.
+    const work = removed.find((b) => b.is_whole && b.work_id === book.work_id);
+    const title = obstacle === "no_work" && work ? work.title : book.title;
+    const what = book.is_whole
+      ? [authors.join(", "), versions.length > 1 ? `${versions.length} versions` : ""]
+      : versions.flatMap((version) => [`Only ${versionName(version)}`, versionDetails(version)]);
+    let back = `<button type="button" class="link-btn" data-put-back="${escapeHtml(id)}" aria-label="Put back ${escapeHtml(title)}">Put back</button>`;
+    if (obstacle === "in_library") back = "In your library again";
+    else if (obstacle === "no_work") back = "Can go back after the work";
+    else if (obstacle) back = `Can go back after ${escapeHtml(nameOfVia(book, obstacle.no_version))}`;
+    return `
+      <li>
+        <span><b>${escapeHtml(title)}</b> ${escapeHtml(what.filter(Boolean).join(", "))}</span>
+        <span>Removed ${dates.format(new Date(book.removed_at))}</span>
+        <span>${back}</span>
+      </li>`;
+  });
+  return `
+    <details class="shelf-note removed-books"${view.showsRemoved ? " open" : ""}>
+      <summary>Removed, ${removed.length}</summary>
+      <ul>${items.join("")}</ul>
+    </details>`;
+}
+
 /** Whether a version can go beside others; one that cannot is read on its own. */
 function isLinedUp(version: VersionSummary): boolean {
   return version.places !== null;
@@ -399,14 +437,26 @@ export interface CatalogueCallbacks {
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
   onSelect: () => void;
+  onPutBack: (book: RemovedBook) => void;
 }
 
 export function renderCatalogue(
   container: HTMLElement,
   library: LibraryOverview,
+  removed: RemovedBook[] | null,
   cb: CatalogueCallbacks,
 ): void {
   const works = library.docs;
+  const wireRemoved = (): void => {
+    const list = container.querySelector<HTMLDetailsElement>("details.removed-books");
+    list?.addEventListener("toggle", () => {
+      view.showsRemoved = list.open;
+    });
+    for (const btn of container.querySelectorAll<HTMLElement>("[data-put-back]")) {
+      const book = removed!.find(({ id }) => id === btn.dataset.putBack)!;
+      btn.addEventListener("click", () => cb.onPutBack(book));
+    }
+  };
   const addButton = `<button type="button" class="ctrl-btn" data-add-book>Add a book</button>`;
   if (works.length === 0) {
     container.innerHTML = `
@@ -414,8 +464,10 @@ export function renderCatalogue(
         <header class="shelf-bar"><h1>Library</h1>${addButton}</header>
         ${renderUnread(library)}
         <p class="shelf-note">No books yet.</p>
+        ${renderRemoved(removed)}
       </div>`;
     container.querySelector("[data-add-book]")!.addEventListener("click", cb.onAddBook);
+    wireRemoved();
     return;
   }
 
@@ -443,6 +495,7 @@ export function renderCatalogue(
         <tbody role="rowgroup"></tbody>
       </table>
       ${renderUnplaced(library)}
+      ${renderRemoved(removed)}
     </div>
     <aside class="work-panel" id="work-panel" aria-label="Selected work" tabindex="-1"></aside>`;
 
@@ -528,4 +581,5 @@ export function renderCatalogue(
   now.innerHTML = renderNow(works);
   drawList();
   drawPanel();
+  wireRemoved();
 }

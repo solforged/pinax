@@ -1,4 +1,5 @@
 use crate::about::versions_needing;
+use crate::details::Corrections;
 use crate::interop::{
     InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, check_deck_id,
     parse_okf_page, render_promoted_okf_page,
@@ -8,11 +9,12 @@ use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
     OverlayManifest, SCHEMA_VERSION, SpanAnchor, UserEvent,
 };
-use crate::places::PlaceRow;
+use crate::places::{PlaceRow, PlacesInfo};
 use crate::reanchor::place_anchors;
+use crate::resolve::VersionSummary;
 use crate::shelf::Works;
 use crate::works::{Work, WorkError, WorkRecord};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -65,7 +67,38 @@ pub enum StoreError {
     NoSuchBook,
     #[error("other versions are lined up with this one: {}", .0.join(", "))]
     Needed(Vec<String>),
+    #[error(transparent)]
+    CannotGoBack(#[from] Obstacle),
 }
+
+/// What `remove` took out of the library, for `put_back` to return.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RemovedBook {
+    pub id: String,
+    pub removed_at: DateTime<Utc>,
+    pub work_id: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    /// Whether the whole work was removed, or only one version of it.
+    pub is_whole: bool,
+    pub versions: Vec<VersionSummary>,
+    /// Why it cannot go back as the library is now.
+    pub obstacle: Option<Obstacle>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Error)]
+#[serde(rename_all = "snake_case")]
+pub enum Obstacle {
+    #[error("it is in the library again")]
+    InLibrary,
+    #[error("its work is not in the library")]
+    NoWork,
+    #[error("it is lined up with version '{0}', which is not in the library")]
+    NoVersion(String),
+}
+
+/// How a removal's id begins.
+const REMOVED_AT: &str = "%Y%m%dt%H%M%S";
 
 /// Thin filesystem boundary over a Pinax library directory and optional OKF/Mneme wiki vault.
 #[derive(Clone, Debug)]
@@ -256,7 +289,7 @@ impl LibraryStore {
             .find(|(record, _)| record.work_id == work_id)
             .ok_or(StoreError::NoSuchBook)?;
         let mut book = Path::new("docs").join(work_id);
-        let mut id = format!("{}-{work_id}", now.format("%Y%m%dt%H%M%S"));
+        let mut id = format!("{}-{work_id}", now.format(REMOVED_AT));
         if let Some(edition_id) = edition_id {
             if !versions.iter().any(|version| version.edition_id == edition_id) {
                 return Err(StoreError::NoSuchBook);
@@ -290,26 +323,43 @@ impl LibraryStore {
         Ok(id)
     }
 
-    /// Undoes a `remove`.
-    pub fn put_back(&self, id: &str) -> Result<(), StoreError> {
-        let aside = entries_of(&self.library_root.join("removed"))?
-            .into_iter()
-            .find(|dir| dir.file_name().is_some_and(|name| name == id))
-            .ok_or(StoreError::NoSuchBook)?;
-        let mut moves = Vec::new();
-        for work in entries_of(&aside.join("docs"))? {
-            let to = self.moved(&work, &aside);
-            if work.join("work.json").exists() {
-                moves.push((work, to));
-            } else if to.join("work.json").exists() {
-                let versions = entries_of(&work)?.into_iter();
-                moves.extend(versions.map(|version| (version.clone(), self.moved(&version, &aside))));
-            } else {
-                return Err(StoreError::NoSuchBook);
+    /// Lists what was removed, the latest first.
+    pub fn removed(&self, library: &LibraryState) -> Result<Vec<RemovedBook>, StoreError> {
+        let mut books = Vec::new();
+        for aside in dirs_of(&self.library_root.join("removed"))? {
+            // Anything else in there is not from `remove`.
+            let id = aside.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+            let removed_at = id
+                .split_once('-')
+                .and_then(|(at, _)| NaiveDateTime::parse_from_str(at, REMOVED_AT).ok());
+            let docs = dirs_of(&aside.join("docs"))?;
+            if let (Some(removed_at), [dir]) = (removed_at, docs.as_slice()) {
+                books.push(read_removed(library, id, removed_at.and_utc(), dir)?);
             }
         }
-        let footnotes = entries_of(&aside.join("overlays"))?.into_iter();
-        moves.extend(footnotes.map(|dir| (dir.clone(), self.moved(&dir, &aside))));
+        books.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(books)
+    }
+
+    /// Undoes a `remove`.
+    pub fn put_back(&self, library: &LibraryState, id: &str) -> Result<(), StoreError> {
+        let book = self
+            .removed(library)?
+            .into_iter()
+            .find(|book| book.id == id)
+            .ok_or(StoreError::NoSuchBook)?;
+        if let Some(obstacle) = book.obstacle {
+            return Err(obstacle.into());
+        }
+        let aside = self.library_root.join("removed").join(id);
+        let work = aside.join("docs").join(&book.work_id);
+        let texts = if book.is_whole { vec![work] } else { dirs_of(&work)? };
+        let footnotes = dirs_of(&aside.join("overlays"))?;
+        let moves: Vec<_> = texts
+            .into_iter()
+            .chain(footnotes)
+            .map(|dir| (dir.clone(), self.moved(&dir, &aside)))
+            .collect();
         move_all(&moves)?;
         fs::remove_dir_all(&aside).map_err(|source| StoreError::Io {
             path: aside,
@@ -687,9 +737,76 @@ fn load_wiki_pages(wiki_root: &Path) -> Result<Vec<OkfPage>, StoreError> {
     Ok(pages)
 }
 
+/// Describes a removed work, or the version of one, from its directory under `docs`.
+fn read_removed(
+    library: &LibraryState,
+    id: &str,
+    removed_at: DateTime<Utc>,
+    dir: &Path,
+) -> Result<RemovedBook, StoreError> {
+    let work_id = dir.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    let held = library.works.details().find(|(record, _)| record.work_id == work_id);
+    let record_path = dir.join("work.json");
+    let is_whole = record_path.exists();
+    let record: Option<WorkRecord> = if is_whole {
+        Some(read_json(&record_path)?)
+    } else {
+        held.map(|(record, _)| record.clone())
+    };
+    let manifests = dirs_of(dir)?
+        .iter()
+        .map(|version| read_json(&version.join("doc.json")))
+        .collect::<Result<Vec<DocManifest>, _>>()?;
+
+    let has = |edition_id: &str| {
+        held.is_some_and(|(_, versions)| versions.iter().any(|v| v.edition_id == edition_id))
+    };
+    let obstacle = if is_whole {
+        held.map(|_| Obstacle::InLibrary)
+    } else if held.is_none() {
+        Some(Obstacle::NoWork)
+    } else {
+        manifests.iter().find_map(|manifest| match &manifest.places {
+            _ if has(&manifest.edition_id) => Some(Obstacle::InLibrary),
+            Some(PlacesInfo::Aligned { via, .. }) if !has(via) => {
+                Some(Obstacle::NoVersion(via.clone()))
+            }
+            _ => None,
+        })
+    };
+
+    let corrections = Corrections::new(&library.events);
+    let record = record.map(|record| corrections.work(&record));
+    let title = match (&record, manifests.first()) {
+        (Some(record), _) => record.title.clone(),
+        (None, Some(manifest)) => manifest.title.clone(),
+        (None, None) => work_id.to_owned(),
+    };
+    Ok(RemovedBook {
+        id: id.to_owned(),
+        removed_at,
+        work_id: work_id.to_owned(),
+        title,
+        versions: manifests
+            .iter()
+            .map(|manifest| VersionSummary::new(record.as_ref(), corrections.version(manifest)))
+            .collect(),
+        authors: record.map(|record| record.authors).unwrap_or_default(),
+        is_whole,
+        obstacle,
+    })
+}
+
 /// What a folder holds; nothing for one that is not there.
 fn entries_of(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
     if dir.is_dir() { sorted_dir_entries(dir) } else { Ok(Vec::new()) }
+}
+
+/// Leaves out loose files, such as the ones Finder keeps in folders it has shown.
+fn dirs_of(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    let mut entries = entries_of(dir)?;
+    entries.retain(|entry| entry.is_dir());
+    Ok(entries)
 }
 
 fn sorted_dir_entries(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {

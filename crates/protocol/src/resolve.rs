@@ -1215,7 +1215,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
             let base = &manifests[0];
             let versions = manifests
                 .iter()
-                .map(|manifest| VersionSummary::new(record, corrections.version(manifest)))
+                .map(|manifest| VersionSummary::new(Some(record), corrections.version(manifest)))
                 .collect();
             let record = corrections.work(record);
             WorkSummary {
@@ -1265,9 +1265,12 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
 }
 
 impl VersionSummary {
-    fn new(record: &WorkRecord, manifest: DocManifest) -> Self {
+    /// `record` is the work's, which a removed version may have lost.
+    pub(crate) fn new(record: Option<&WorkRecord>, manifest: DocManifest) -> Self {
         // The paragraphs of the base version are the addresses of a work without numbering.
-        let gives_addresses = record.levels.is_empty() && record.base == manifest.edition_id;
+        let gives_addresses = record.is_some_and(|record| {
+            record.levels.is_empty() && record.base == manifest.edition_id
+        });
         Self {
             edition_id: manifest.edition_id,
             title: manifest.title,
@@ -1471,7 +1474,7 @@ pub fn open_work(
             .versions()
             .map(|version| VersionLink {
                 summary: VersionSummary::new(
-                    &work.record,
+                    Some(&work.record),
                     corrections.version(&version.doc.manifest),
                 ),
                 is_lined_up: !version.places.is_empty(),

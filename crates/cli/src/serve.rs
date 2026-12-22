@@ -674,6 +674,10 @@ pub fn dispatch_api(
             Ok(check) => ApiResponse::json(200, &check),
             Err(refusal) => refusal,
         },
+        ("GET", "/api/v1/books/removed") => match store.removed(library) {
+            Ok(books) => ApiResponse::json(200, &books),
+            Err(err) => ApiResponse::error(500, err.to_string()),
+        },
         ("POST", "/api/v1/books/remove") => {
             let req: RemoveReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
@@ -692,7 +696,7 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let back = store.put_back(&req.removed).and_then(|()| {
+            let back = store.put_back(library, &req.removed).and_then(|()| {
                 *library = store.load_placed()?;
                 Ok(serde_json::json!({ "ok": true }))
             });
@@ -833,9 +837,11 @@ fn answer_move(done: Result<serde_json::Value, StoreError>) -> ApiResponse {
     match done {
         Ok(answer) => ApiResponse::json(200, &answer),
         Err(err @ StoreError::NoSuchBook) => ApiResponse::error(404, err.to_string()),
-        Err(err @ (StoreError::Needed(_) | StoreError::AlreadyExists(_))) => {
-            ApiResponse::error(409, err.to_string())
-        }
+        Err(
+            err @ (StoreError::Needed(_)
+            | StoreError::CannotGoBack(_)
+            | StoreError::AlreadyExists(_)),
+        ) => ApiResponse::error(409, err.to_string()),
         Err(err) => ApiResponse::error(500, err.to_string()),
     }
 }
@@ -1232,13 +1238,40 @@ mod tests {
         // A version takes its own footnotes with it.
         let (status, german) = post(&mut lib, "remove", book(Some("original-1845")));
         assert_eq!((status, held(&lib)), (200, (3, 3, false)));
+        let removed = |lib: &mut LibraryState| {
+            let resp = dispatch_api(lib, &store, "test-host", "GET", "/api/v1/books/removed", b"");
+            let books: Vec<serde_json::Value> = serde_json::from_slice(&resp.body).unwrap();
+            books
+                .into_iter()
+                .map(|book| (book["id"].clone(), book["is_whole"] == true, book["obstacle"].clone()))
+                .collect::<Vec<_>>()
+        };
+        let german_id = german["removed"].clone();
+        assert_eq!(removed(&mut lib), [(german_id.clone(), false, serde_json::Value::Null)]);
+
+        // A version waits for the one it was lined up with, without which its work cannot be read.
+        let doc = temp.join("removed").join(german_id.as_str().unwrap());
+        let doc = doc.join("docs").join(MARX).join("original-1845/doc.json");
+        let as_it_was = fs::read_to_string(&doc).unwrap();
+        let mut manifest: serde_json::Value = serde_json::from_str(&as_it_was).unwrap();
+        manifest["places"] = serde_json::json!({ "source": "aligned", "via": "gone", "within": 1 });
+        fs::write(&doc, manifest.to_string()).unwrap();
+        assert_eq!(removed(&mut lib)[0].2, serde_json::json!({ "no_version": "gone" }));
+        assert_eq!(post(&mut lib, "put-back", german.clone()).0, 409);
+        fs::write(&doc, as_it_was).unwrap();
+
         // With the work gone as well, there is nothing to put the version back into.
         let (status, work) = post(&mut lib, "remove", book(None));
         assert_eq!((status, held(&lib)), (200, (2, 2, false)));
-        assert_eq!(post(&mut lib, "put-back", german.clone()).0, 404);
+        assert_eq!(removed(&mut lib).len(), 2);
+        assert_eq!(post(&mut lib, "put-back", german.clone()).0, 409);
+        // Finder leaves such files in folders it has shown.
+        let docs = temp.join("removed").join(work["removed"].as_str().unwrap()).join("docs");
+        fs::write(docs.join(".DS_Store"), "").unwrap();
         assert_eq!(post(&mut lib, "put-back", work.clone()).0, 200);
         assert_eq!(post(&mut lib, "put-back", german).0, 200);
         assert_eq!(held(&lib), (3, 4, true));
+        assert_eq!(removed(&mut lib), []);
         assert_eq!(validate_library(&store.load().unwrap()).errors(), 0);
         assert_eq!(fs::read_dir(temp.join("removed")).unwrap().count(), 0);
 

@@ -744,6 +744,33 @@ body {
   color: var(--ink-muted);
 }
 
+.removed-books ul {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 0 1.2rem;
+  margin: 0.4rem 0 1.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.removed-books li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.removed-books b {
+  margin-right: 0.4rem;
+  color: var(--ink);
+}
+
+.removed-books .link-btn {
+  margin: 0;
+}
+
 .catalogue {
   width: calc(100% - 3rem);
   margin: 0 1.5rem;
@@ -3295,6 +3322,15 @@ b.rail-card-title {
   }
   .shelf-note {
     margin-inline: var(--side);
+  }
+  .removed-books li {
+    display: block;
+  }
+  .removed-books li > :first-child {
+    display: block;
+  }
+  .removed-books li > :last-child {
+    margin-left: 0.8rem;
   }
   /* The details are in a sheet, so the row says how to open it. */
   .catalogue tbody tr.is-selected {

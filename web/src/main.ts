@@ -952,16 +952,27 @@ async function findNames(workId: string, results: HTMLElement): Promise<void> {
   }
 }
 
-function showLibrary(library: LibraryOverview): void {
+async function showLibrary(library: LibraryOverview): Promise<void> {
+  const asked = location.hash;
+  const removed = await api.getRemoved().catch(() => null);
+  if (location.hash !== asked) return;
   state.library = library;
   showPage("library", LIBRARY_HASH, () => {
-    renderCatalogue(libraryEl, library, {
+    renderCatalogue(libraryEl, library, removed, {
       onAddBook: () => openAddBook(library, null, (added) => void showAdded(added)),
       onFindNames: (workId, results) => void findNames(workId, results),
       onSelect: () => {
         if (!narrow.matches) return;
         showSheet("work");
         document.getElementById("work-panel")!.focus({ preventScroll: true });
+      },
+      onPutBack: async (book) => {
+        selectWork(book.work_id);
+        if (!(await putBack(book.work_id, book.id))) return;
+        const row = libraryEl.querySelector<HTMLElement>(".is-selected .row-select");
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView({ block: "nearest" });
+        showNotice(`Put back ${book.is_whole ? "" : "a version of "}${book.title}`);
       },
     });
   });
@@ -1033,15 +1044,23 @@ async function removeBook(workId: string, editionId: string | null): Promise<voi
   }
   if (!editionId) history.replaceState(null, "", LIBRARY_HASH);
   await route();
-  showNotice(editionId ? `Removed a version of ${title}` : `Removed ${title}`, async () => {
-    try {
-      await api.putBack(removed);
-      if (parseHash(lastRead)?.workId === workId) localStorage.setItem(LAST_READ_KEY, lastRead);
-      await route();
-    } catch (err) {
-      showNotice(`Could not put it back: ${err instanceof Error ? err.message : String(err)}`);
-    }
+  showNotice(editionId ? `Removed a version of ${title}` : `Removed ${title}`, () => {
+    if (parseHash(lastRead)?.workId === workId) localStorage.setItem(LAST_READ_KEY, lastRead);
+    void putBack(workId, removed);
   });
+}
+
+/** Returns a removed work or version to the library, and says whether that worked. */
+async function putBack(workId: string, removed: string): Promise<boolean> {
+  try {
+    await api.putBack(removed);
+  } catch (err) {
+    showNotice(`Could not put it back: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+  if (state.doc?.manifest.work_id === workId) state.docIsStale = true;
+  await route();
+  return true;
 }
 
 /** Shows the codex, with the entry the URL names. */
@@ -1145,7 +1164,7 @@ async function route(): Promise<void> {
 
   const place = parseHash(asked);
   if (!place || !library.docs.some((doc) => doc.work_id === place.workId)) {
-    showLibrary(library);
+    await showLibrary(library);
     return;
   }
 
@@ -1190,7 +1209,7 @@ async function refreshLibrary(): Promise<void> {
   if (root.dataset.view !== "library" || !state.library) return;
   const library = await api.getLibrary().catch(() => null);
   if (!library || root.dataset.view !== "library") return;
-  if (JSON.stringify(library) !== JSON.stringify(state.library)) showLibrary(library);
+  if (JSON.stringify(library) !== JSON.stringify(state.library)) await showLibrary(library);
 }
 
 for (const btn of openers) {
