@@ -148,7 +148,8 @@ pub fn place_anchors(library: &mut LibraryState) {
         let passages = overlay.perspectives.iter_mut().flat_map(move |perspective| {
             let id = perspective.id.as_str();
             let evidence = perspective.evidence.iter_mut().map(|piece| &mut piece.anchor);
-            let passages = perspective.says.iter_mut().chain(evidence);
+            let says = perspective.says.iter_mut().map(|words| &mut words.anchor);
+            let passages = says.chain(evidence);
             passages.map(move |anchor| (overlay_id, id, anchor))
         });
         spans.chain(quotes).chain(passages)

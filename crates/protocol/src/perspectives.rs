@@ -1,9 +1,10 @@
 //! What people make of a codex entry, and what one person holds. Each reading keeps its holder's
 //! name, and the account of it keeps that of the model that wrote it, if one did.
 
+use crate::authors::People;
 use crate::details::Corrections;
 use crate::model::{
-    Bearing, HistoricalDate, LibraryState, NodeId, OverlayBundle, Perspective,
+    Bearing, DualKeyAnchor, HistoricalDate, LibraryState, NodeId, OverlayBundle, Perspective,
     Provenance,
 };
 use crate::notes::{NotePlace, find_place};
@@ -30,7 +31,7 @@ pub struct PerspectiveView {
     pub dated: Option<HistoricalDate>,
     pub gist: String,
     /// The holder's own words for it.
-    pub says: Vec<QuotedPassage>,
+    pub says: Vec<OwnWordsView>,
     pub body: Option<String>,
     pub source: Option<String>,
     pub criteria: BTreeMap<String, String>,
@@ -53,6 +54,16 @@ pub struct QuotedPassage {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnWordsView {
+    #[serde(flatten)]
+    pub passage: QuotedPassage,
+    /// How they come to be in a text by someone else.
+    pub via: Option<String>,
+    /// Who wrote the text they are in, when that is not the holder and `via` does not explain it.
+    pub by_others: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceView {
     pub bearing: Bearing,
     #[serde(flatten)]
@@ -70,7 +81,11 @@ pub(crate) struct FoundPerspectives {
 
 /// Finds the perspectives on an entry and those it holds, oldest first. Nothing says how far into a
 /// book a perspective gives away, so it shows once all of its holder and subject does.
-pub(crate) fn find_perspectives(library: &LibraryState, node_id: &NodeId) -> FoundPerspectives {
+pub(crate) fn find_perspectives(
+    library: &LibraryState,
+    people: &People,
+    node_id: &NodeId,
+) -> FoundPerspectives {
     let mut found = FoundPerspectives::default();
     let corrections = Corrections::new(&library.events);
     for overlay in library.overlays.values() {
@@ -79,7 +94,7 @@ pub(crate) fn find_perspectives(library: &LibraryState, node_id: &NodeId) -> Fou
             if !is_on_it && &perspective.holder != node_id {
                 continue;
             }
-            match view(library, &corrections, overlay, perspective) {
+            match view(library, &corrections, people, overlay, perspective) {
                 Some(view) if is_on_it => found.on_it.push(view),
                 Some(view) => found.held.push(view),
                 None => found.ahead += 1,
@@ -101,6 +116,7 @@ pub(crate) fn find_perspectives(library: &LibraryState, node_id: &NodeId) -> Fou
 fn view(
     library: &LibraryState,
     corrections: &Corrections,
+    people: &People,
     overlay: &OverlayBundle,
     perspective: &Perspective,
 ) -> Option<PerspectiveView> {
@@ -119,12 +135,23 @@ fn view(
         let printed = HistoricalDate::first_in(&record.first_printed?)?.year;
         (printed > perspective.dated?.year).then_some(printed)
     };
-    let quoted = |anchor: &crate::model::DualKeyAnchor| QuotedPassage {
+    let quoted = |anchor: &DualKeyAnchor| QuotedPassage {
         work_id: anchor.doc_id.clone(),
         quote: anchor.quote.exact.clone(),
         place: find_place(library, anchor).map(|(_, place)| place),
         in_print_from: in_print_from(&anchor.doc_id),
     };
+    let says = perspective.says.iter().map(|words| OwnWordsView {
+        passage: quoted(&words.anchor),
+        via: words.via.clone(),
+        by_others: match words.via {
+            Some(_) => Vec::new(),
+            None => {
+                let holder = &perspective.holder;
+                people.others_who_wrote(library, corrections, &words.anchor, holder)
+            }
+        },
+    });
     let evidence = perspective.evidence.iter().map(|piece| EvidenceView {
         bearing: piece.bearing,
         passage: quoted(&piece.anchor),
@@ -142,7 +169,7 @@ fn view(
         subject: name(&perspective.subject)?,
         dated: perspective.dated,
         gist: perspective.gist.clone(),
-        says: perspective.says.iter().map(quoted).collect(),
+        says: says.collect(),
         body: body.and_then(|path| overlay.bodies.get(path).cloned()),
         source: perspective.source.clone(),
         criteria: perspective.criteria.clone(),

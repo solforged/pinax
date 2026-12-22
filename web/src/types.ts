@@ -17,6 +17,8 @@ export interface OutlineEntry {
   label: string;
   title: string;
   start_ord: number;
+  /** Who wrote the section, where the authors of the work did not all write all of it. */
+  authors?: string[];
 }
 
 export interface ReadMark {
@@ -420,6 +422,14 @@ export interface QuotedPassage {
   in_print_from: number | null;
 }
 
+/** The holder's own words. */
+export interface OwnWordsView extends QuotedPassage {
+  /** How they come to be in a text by someone else. */
+  via: string | null;
+  /** Who wrote that text, when it is not the holder and `via` does not explain it. */
+  by_others: string[];
+}
+
 /** A passage that bears on a perspective. */
 export interface EvidenceView extends QuotedPassage {
   bearing: "supports" | "resists";
@@ -439,7 +449,7 @@ export interface PerspectiveView {
   dated: string | null;
   gist: string;
   /** The holder's own words for it. */
-  says: QuotedPassage[];
+  says: OwnWordsView[];
   body: string | null;
   source: string | null;
   criteria: Record<string, string>;

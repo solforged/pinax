@@ -273,6 +273,9 @@ pub struct OutlineEntry {
     pub label: String,
     pub title: String,
     pub start_ord: u32,
+    /// Who wrote the section, where the authors of the work did not all write all of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,10 +374,11 @@ impl CanonicalDoc {
 
     /// The title of the section a block is in, or the section's ID when the outline lacks it.
     pub fn section_title<'a>(&'a self, block: &'a Block) -> &'a str {
-        let mut sections = self.manifest.outline.iter();
-        sections
-            .find(|section| section.id == block.section_id)
-            .map_or(&block.section_id, |section| &section.title)
+        self.section(block).map_or(&block.section_id, |section| &section.title)
+    }
+
+    pub fn section(&self, block: &Block) -> Option<&OutlineEntry> {
+        self.manifest.outline.iter().find(|section| section.id == block.section_id)
     }
 
     /// Anchors `[start, end)` of one of this document's blocks; both must be character boundaries.
@@ -698,7 +702,7 @@ pub struct Perspective {
     pub body_file: Option<String>,
     /// The holder's own words for it, which show whether the gist is fair to them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub says: Vec<DualKeyAnchor>,
+    pub says: Vec<OwnWords>,
     /// Where the holder says so when `says` cannot show it, in CommonMark: a title, a page, or a
     /// `passage:` link.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -709,6 +713,15 @@ pub struct Perspective {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
     pub provenance: Provenance,
+}
+
+/// Words of a perspective's holder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnWords {
+    pub anchor: DualKeyAnchor,
+    /// How they come to be in a text by someone else, such as who quotes them, in CommonMark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// Words of a text that bear on a perspective.

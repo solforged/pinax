@@ -1,12 +1,12 @@
 //! Which codex entries the authors of the library are, and the works themselves.
 
 use crate::details::Corrections;
-use crate::model::{HistoricalDate, LibraryState, Node, NodeId, NodeKind};
+use crate::model::{DualKeyAnchor, HistoricalDate, LibraryState, Node, NodeId, NodeKind};
 use crate::resolve::{WorkSummary, find_matching_wiki, resolve_node_at_marks};
 use crate::search::fold_text;
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A name that works in the library are under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,10 +19,10 @@ pub struct Author {
 }
 
 /// The people of the codex by the names they go by. A name that several have is no one's.
-struct People(HashMap<String, Option<NodeId>>);
+pub(crate) struct People(HashMap<String, Option<NodeId>>);
 
 impl People {
-    fn of(library: &LibraryState) -> Self {
+    pub(crate) fn of(library: &LibraryState) -> Self {
         let is_person = |id: &NodeId, kind: NodeKind| {
             kind == NodeKind::Entity && !matches!(id, NodeId::WorkScoped { .. })
         };
@@ -63,6 +63,40 @@ impl People {
     fn find(&self, name: &str) -> Option<&NodeId> {
         self.0.get(&fold_text(name))?.as_ref()
     }
+
+    /// Who wrote the words at an anchor, when `holder` is none of them: the authors of the section,
+    /// or else of the work. Empty when that is not known.
+    pub(crate) fn others_who_wrote(
+        &self,
+        library: &LibraryState,
+        corrections: &Corrections,
+        anchor: &DualKeyAnchor,
+        holder: &NodeId,
+    ) -> Vec<String> {
+        let Some(work) = library.works.get(&anchor.doc_id) else {
+            return Vec::new();
+        };
+        let doc = &work.version_or_base(&anchor.edition_id).doc;
+        let section = doc.block_by_id(&anchor.block_id).and_then(|block| doc.section(block));
+        let mut authors = match section {
+            Some(section) if !section.authors.is_empty() => section.authors.clone(),
+            _ => corrections.work(&work.record).authors,
+        };
+        // An ebook that names no author is imported as by "Unknown".
+        authors.retain(|name| name != "Unknown");
+
+        // Two who write together may be one holder, "Derek Sayer and Philip Corrigan".
+        let names: HashSet<String> = authors.iter().map(|name| fold_text(name)).collect();
+        let is_among_them = |name: &str| {
+            let mut each = name.split(" and ").flat_map(|part| part.split(", "));
+            names.contains(name) || each.all(|name| names.contains(name))
+        };
+        let may_be_holder = |id: &Option<NodeId>| id.as_ref().is_none_or(|id| id == holder);
+        if self.0.iter().any(|(name, id)| may_be_holder(id) && is_among_them(name)) {
+            authors.clear();
+        }
+        authors
+    }
 }
 
 /// Puts works in the order they were written, those without a date last.
@@ -99,8 +133,7 @@ pub(crate) fn list_authors(library: &LibraryState, works: &[WorkSummary]) -> Vec
 }
 
 /// Ids of the works that this entry is the author of, under any of its names, oldest first.
-pub(crate) fn works_by(library: &LibraryState, id: &NodeId) -> Vec<String> {
-    let people = People::of(library);
+pub(crate) fn works_by(library: &LibraryState, people: &People, id: &NodeId) -> Vec<String> {
     let corrections = Corrections::new(&library.events);
     let mut wrote: Vec<_> = library
         .works

@@ -1,3 +1,5 @@
+use crate::authors::People;
+use crate::details::Corrections;
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
     CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
@@ -111,6 +113,9 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             report.error(format!("doc:{}", record.work_id), problem);
         }
     }
+
+    let people = People::of(library);
+    let corrections = Corrections::new(&library.events);
 
     // Collect known canonical NodeIds across overlays and wiki pages for cross-reference checks.
     let mut known_nodes: BTreeSet<NodeId> = BTreeSet::new();
@@ -277,6 +282,7 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             let texts = std::iter::once(&perspective.gist)
                 .chain(&perspective.source)
                 .chain(perspective.criteria.values())
+                .chain(perspective.says.iter().filter_map(|words| words.via.as_ref()))
                 .chain(perspective.evidence.iter().filter_map(|piece| piece.cited.as_ref()))
                 .chain(body);
             for text in texts {
@@ -289,9 +295,26 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
                     &mut report,
                 );
             }
+            let says = perspective.says.iter().map(|words| &words.anchor);
             let evidence = perspective.evidence.iter().map(|piece| &piece.anchor);
-            for anchor in perspective.says.iter().chain(evidence) {
+            for anchor in says.chain(evidence) {
                 validate_anchor(&scope, anchor, library, &mut report);
+            }
+            for words in perspective.says.iter().filter(|words| words.via.is_none()) {
+                let anchor = &words.anchor;
+                let others =
+                    people.others_who_wrote(library, &corrections, anchor, &perspective.holder);
+                if !others.is_empty() {
+                    report.warn(
+                        &scope,
+                        format!(
+                            "gives the words of {} in `{}#{}` as the holder's own; if they are, say in `via` how they got there",
+                            others.join(", "),
+                            anchor.doc_id,
+                            anchor.block_id
+                        ),
+                    );
+                }
             }
         }
 

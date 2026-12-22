@@ -167,8 +167,8 @@ starts_from::
 
     // His own words are kept apart from the evidence.
     let [says] = marx.says.as_slice() else { panic!("{:?}", marx.says) };
-    assert_eq!(says.quote, "The philosophers have only interpreted the world");
-    assert_eq!(says.place.as_ref().unwrap().block_id, "th11");
+    assert_eq!(says.passage.quote, "The philosophers have only interpreted the world");
+    assert_eq!(says.passage.place.as_ref().unwrap().block_id, "th11");
 
     let cited: Vec<_> = marx.evidence.iter().map(|e| e.cited.as_deref()).collect();
     let place = "[Thesis I](passage:marx-theses-on-feuerbach#1), and his notes (p. 3)";
@@ -272,7 +272,7 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
             "a.md:19 there is no passage `marx-theses-on-feuerbach#99`".to_owned(),
             "a.md:22 quotes no words beside its link".to_owned(),
             "a.md:24 invalid Pinax link URI 'passage:marx-theses-on-feuerbach': expected passage:<work_id>#<locator>".to_owned(),
-            "a.md:31 `cited::` is for evidence, and these are the holder's own words".to_owned(),
+            "a.md:31 write `cited::` with evidence, and `via::` with the holder's own words".to_owned(),
             "a.md:32 Marx is already there; tell the two apart with `dated::`".to_owned(),
             "a.md:34 no entry is called “Nobody Known”; to add one, write `### [Nobody Known](node:wd:Q…)` with its Wikidata id".to_owned(),
             "a.md:36 Feuerbach has no `gist::`, so it is not shown".to_owned(),
@@ -293,6 +293,44 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
     assert_eq!((away.passage.quote.as_str(), &away.passage.place), ("kept as written", &None));
     assert_eq!(marx[0].says.len(), 1);
     assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 17);
+}
+
+#[test]
+fn own_words_are_held_against_who_wrote_the_section() {
+    let says = "> [!says] [XI](passage:marx-theses-on-feuerbach#11)\n> the point is to change it\n";
+    let sheet = format!(
+        "{PRAXIS}## Perspectives\n\
+         ### Marx\ngist:: a\n{says}\
+         ### Feuerbach\ngist:: b\n{says}\
+         ### Hegel\ngist:: c\n{says}> via:: [Marx](node:wd:Q9061)\n\
+         ### [Karl Marx and Friedrich Engels](node:local:marx-and-engels)\ngist:: d\n{says}"
+    );
+    let shelf = Shelf::new("own-words", &[("praxis.md", &sheet)]);
+    let path = shelf.0.join("docs/marx-theses-on-feuerbach/public-domain-1845/doc.json");
+    // What is said of each holder's words, when the section is by these authors.
+    let told = |authors: &[&str]| {
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        manifest["outline"][0]["authors"] = serde_json::json!(authors);
+        fs::write(&path, manifest.to_string()).unwrap();
+        let library = shelf.load();
+        assert_eq!(problems(&library), Vec::<String>::new());
+        let warnings = validate_library(&library).warnings();
+        let shown = entry(&library, "local:praxis").perspectives;
+        let mut by_hand: Vec<_> = shown.iter().filter(|p| p.overlay_id == "by-hand").collect();
+        by_hand.sort_by(|a, b| a.gist.cmp(&b.gist));
+        let others: Vec<String> = by_hand.iter().map(|p| p.says[0].by_others.join(", ")).collect();
+        assert_eq!(by_hand[2].says[0].via.as_deref(), Some("[Marx](node:wd:Q9061)"));
+        assert_eq!(warnings, others.iter().filter(|names| !names.is_empty()).count());
+        others
+    };
+
+    // Without authors of its own, a section is by those of the work.
+    assert_eq!(told(&[]), ["", "Karl Marx", "", "Karl Marx"]);
+    assert_eq!(told(&["Ludwig Feuerbach"]), ["Ludwig Feuerbach", "", "", "Ludwig Feuerbach"]);
+    // Two of those who wrote it may be one holder, and so may each of them.
+    let three = ["Karl Marx", "Moses Hess", "Friedrich Engels"];
+    assert_eq!(told(&three), ["", three.join(", ").as_str(), "", ""]);
 }
 
 #[test]

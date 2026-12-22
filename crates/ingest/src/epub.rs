@@ -314,6 +314,7 @@ fn read_epub<R: Read + Seek>(
             label,
             title,
             start_ord,
+            authors: Vec::new(),
         });
 
         for raw_block in parsed.blocks {
