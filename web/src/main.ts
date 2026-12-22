@@ -1,7 +1,13 @@
-import { type DetailEdit, renderAbout, type WorkEdit } from "./about";
+import { type DetailEdit, renderAbout, undoOf, type WorkEdit } from "./about";
 import { openAddBook, openReplaceFile } from "./add-book";
 import { api } from "./api";
-import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./catalogue";
+import {
+  type Aftermath,
+  describeReadTo,
+  renderCatalogue,
+  renderRuler,
+  selectWork,
+} from "./catalogue";
 import { renderCodex } from "./codex";
 import { renderFind } from "./find";
 import type { PassageLink } from "./links";
@@ -25,6 +31,7 @@ import {
   versionsOnScreen,
 } from "./versions";
 import type {
+  AboutWork,
   AddedBook,
   DocView,
   HorizonParam,
@@ -1052,7 +1059,24 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
         const shelved = { edits: editsTo("after"), said, onSaved: onDone };
         return saveDetails(shelved, changes.length > 0 ? undo : null);
       },
-      onLookUp: (workIds, ticks) => void lookUp(workIds, ticks),
+      onSetAuthors: async (workIds, authors, said, after) => {
+        const works = await describeWorks(workIds);
+        if (!works) return;
+        const edits = works.map(({ work_id }) => ({
+          workId: work_id,
+          editionId: null,
+          changes: { authors },
+        }));
+        const undo = works.map(({ work_id, details }) => ({
+          workId: work_id,
+          ...undoOf(null, details.find(({ field }) => field === "authors")!),
+        }));
+        await saveDetails(
+          { edits, said, onSaved: after.onDone },
+          edits.length > 0 ? { edits: undo, said: "Undone", onSaved: after.onUndone } : null,
+        );
+      },
+      onLookUp: (workIds, after) => void lookUp(workIds, after),
       onSelect: () => {
         if (!narrow.matches) return;
         showSheet("work");
@@ -1071,23 +1095,24 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
   });
 }
 
-/** Looks works up on Wikidata. `ticks` has the library page let go of those it had ticked. */
-async function lookUp(
-  workIds: string[],
-  ticks?: { onDone: () => void; onUndone: () => void },
-): Promise<void> {
-  let works;
+/** Gets every detail of some works, or tells the reader that it could not. */
+async function describeWorks(workIds: string[]): Promise<AboutWork[] | null> {
   try {
-    works = await Promise.all(workIds.map((id) => api.getWork(id)));
+    return await Promise.all(workIds.map((id) => api.getWork(id)));
   } catch (err) {
-    showNotice(`Could not look that up: ${err instanceof Error ? err.message : String(err)}`);
-    return;
+    showNotice(`Could not get the details: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
   }
+}
+
+async function lookUp(workIds: string[], after?: Aftermath): Promise<void> {
+  const works = await describeWorks(workIds);
+  if (!works) return;
   openLookup(works, (edits, undo) => {
     const said = edits.length === 1 ? "Saved" : `Saved ${edits.length} works`;
     void saveDetails(
-      { edits, said, onSaved: ticks?.onDone },
-      { edits: undo, said: "Undone", onSaved: ticks?.onUndone },
+      { edits, said, onSaved: after?.onDone },
+      { edits: undo, said: "Undone", onSaved: after?.onUndone },
     );
   });
 }

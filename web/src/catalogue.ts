@@ -23,11 +23,13 @@ import {
   givenName,
   groupVersions,
   isSameLanguage,
+  joinNames,
   languageName,
   linkTo,
   READER_LANGUAGE,
   saveVersions,
   savedVersions,
+  splitNames,
   translationName,
   versionDetails,
   versionName,
@@ -406,11 +408,11 @@ function renderRename(shelf: string): string {
     <button type="button" class="ctrl-btn" data-cancel>Cancel</button>`;
 }
 
-/** What the bar under the details asks a shelf for. */
-type ShelfForm = "add" | "take";
+/** What the bar under the details asks for: a shelf to add to or take off, or an author. */
+type FootForm = "add" | "take" | "author";
 
 /** Lists the shelves to choose from; one to add to may also be new. */
-function renderShelfForm(kind: ShelfForm, shelves: string[]): string {
+function renderShelfForm(kind: "add" | "take", shelves: string[]): string {
   const choices = shelves.map(
     (shelf) =>
       `<button type="button" class="ctrl-btn" data-shelf="${escapeHtml(shelf)}">${escapeHtml(shelf)}</button>`,
@@ -428,9 +430,32 @@ function renderShelfForm(kind: ShelfForm, shelves: string[]): string {
     </form>`;
 }
 
+/** Offers the names the ticked works are under, to settle on one, and every other in the library. */
+function renderAuthorForm(ticked: WorkSummary[], works: WorkSummary[]): string {
+  const namesIn = (some: WorkSummary[]): string[] =>
+    [...new Set(some.map((work) => joinNames(work.authors)).filter(Boolean))].sort(
+      collator.compare,
+    );
+  const now = namesIn(ticked);
+  const choices = now.map(
+    (name) =>
+      `<button type="button" class="ctrl-btn" data-author="${escapeHtml(name)}">${escapeHtml(name)}</button>`,
+  );
+  const all = namesIn(works).map((name) => `<option value="${escapeHtml(name)}"></option>`);
+  return `
+    <form>
+      <span>Set author to</span>
+      ${now.length > 1 ? choices.join("") : ""}
+      <input class="tt-input" name="author" aria-label="Author" value="${now.length === 1 ? escapeHtml(now[0]!) : ""}" placeholder="${now.length > 1 ? "Another name" : "Name"}" pattern=".*[^;\\s].*" title="Put a semicolon between several people" list="library-authors" autocomplete="off" required />
+      <datalist id="library-authors">${all.join("")}</datalist>
+      <button type="submit" class="ctrl-btn is-main">Set</button>
+      <button type="button" class="ctrl-btn" data-cancel>Cancel</button>
+    </form>`;
+}
+
 /** Gives the name typed in a form, or null when it will not do. */
-function readShelf(form: HTMLFormElement): string | null {
-  const input = form.querySelector<HTMLInputElement>("[name=shelf]")!;
+function readName(form: HTMLFormElement): string | null {
+  const input = form.querySelector("input")!;
   input.value = input.value.trim();
   return form.reportValidity() ? input.value : null;
 }
@@ -566,22 +591,31 @@ export function selectWork(workId: string): void {
   view.mustList = true;
 }
 
+/** Brings the page into line with what was done, or undone, before it is drawn again. */
+export interface Aftermath {
+  onDone: () => void;
+  onUndone: () => void;
+}
+
 /** Works changing shelves together. */
-export interface Shelving {
+export interface Shelving extends Aftermath {
   changes: ShelfChange[];
   /** What to tell the reader once it is done. */
   said: string;
-  /** These bring the page into line, before it is drawn again. */
-  onDone: () => void;
-  onUndone: () => void;
 }
 
 export interface CatalogueCallbacks {
   onAddBook: () => void;
   /** Saves the change and draws the page again. */
   onShelve: (shelving: Shelving) => Promise<void>;
-  /** Looks works up on Wikidata; `ticks` is for those that were ticked. */
-  onLookUp: (workIds: string[], ticks?: Pick<Shelving, "onDone" | "onUndone">) => void;
+  /** Gives works the same authors, tells the reader so, and draws the page again. */
+  onSetAuthors: (
+    workIds: string[],
+    authors: string[],
+    said: string,
+    after: Aftermath,
+  ) => Promise<void>;
+  onLookUp: (workIds: string[], after?: Aftermath) => void;
   /** Searches the book's whole text, so it waits until the reader asks. */
   onFindNames: (workId: string, results: HTMLElement) => void;
   /** The reader asked for the details of a work. */
@@ -686,14 +720,14 @@ export function renderCatalogue(
     const foot = find(".shelf-foot");
     if (total === 0 || foot.hidden) drawActions(null);
     // A name being typed stays, but what works can be taken off goes by which are ticked.
-    else if (openForm !== "add") drawActions(openForm);
+    else if (openForm === null || openForm === "take") drawActions(openForm);
     foot.hidden = total === 0;
     const others = shown > 0 ? `, ${total - shown} of them not listed` : ", not listed";
     foot.querySelector("b")!.textContent = `${total} selected${total > shown ? others : ""}`;
   };
 
   /** Lets go of the ticked works once something was done with them, until that is undone. */
-  const letGo = (): Pick<Shelving, "onDone" | "onUndone"> => {
+  const letGo = (): Aftermath => {
     const { ticked } = view;
     return {
       onDone: () => {
@@ -705,12 +739,32 @@ export function renderCatalogue(
     };
   };
 
+  /** What to call works in a notice: by title when there is only one. */
+  const nameWorks = (workIds: string[]): string =>
+    workIds.length === 1
+      ? works.find((work) => work.work_id === workIds[0])!.title
+      : `${workIds.length} works`;
+
+  const setAuthors = async (typed: string): Promise<void> => {
+    const authors = splitNames(typed);
+    const name = joinNames(authors);
+    const changing = works
+      .filter((work) => isTicked(work) && joinNames(work.authors) !== name)
+      .map((work) => work.work_id);
+    const role = authors.length === 1 ? "author" : "authors";
+    const said =
+      changing.length > 0
+        ? `Set the ${role} of ${nameWorks(changing)} to ${name}`
+        : `Already by ${name}`;
+    await cb.onSetAuthors(changing, authors, said, letGo());
+    focusLost(".tick-all");
+  };
+
   /** Puts the ticked works on a shelf, or takes them off it. */
-  const shelve = async (kind: ShelfForm, shelf: string): Promise<void> => {
+  const shelve = async (kind: "add" | "take", shelf: string): Promise<void> => {
     const ticked = works.filter(isTicked);
     const changes = kind === "add" ? addToShelf(ticked, shelf) : takeOffShelf(ticked, shelf);
-    const title = works.find((work) => work.work_id === changes[0]?.workId)?.title;
-    const what = changes.length === 1 ? title! : `${changes.length} works`;
+    const what = nameWorks(changes.map((change) => change.workId));
     const isLeftEmpty = works.every((work) => isTicked(work) || !work.shelves.includes(shelf));
     const gone = isLeftEmpty ? ". Nothing is on it now, so the shelf is gone" : "";
     let said = kind === "add" ? `Added ${what} to ${shelf}` : `Took ${what} off ${shelf}${gone}`;
@@ -737,8 +791,8 @@ export function renderCatalogue(
     return shown !== null && on.includes(shown) ? [shown] : on;
   };
 
-  let openForm: ShelfForm | null = null;
-  const drawActions = (kind: ShelfForm | null): void => {
+  let openForm: FootForm | null = null;
+  const drawActions = (kind: FootForm | null): void => {
     const actions = find(".foot-actions");
     const focusOn = (selector: string): void => actions.querySelector<HTMLElement>(selector)?.focus();
     const toLeave = shelvesToLeave();
@@ -750,16 +804,18 @@ export function renderCatalogue(
         <button type="button" class="ctrl-btn" data-clear>Clear</button>
         ${only ? `<button type="button" class="ctrl-btn" data-take-off>Take off ${from}</button>` : ""}
         <button type="button" class="ctrl-btn" data-add-to-shelf>Add to shelf</button>
+        <button type="button" class="ctrl-btn" data-set-author>Set author</button>
         <button type="button" class="ctrl-btn is-main" data-look-up>Look up on Wikidata</button>`;
       actions.querySelector("[data-clear]")!.addEventListener("click", () => {
         view.ticked.clear();
         markTicked();
       });
-      const open = (form: ShelfForm): void => {
+      const open = (form: FootForm): void => {
         drawActions(form);
         focusOn("form :is(button, input)");
       };
       actions.querySelector("[data-add-to-shelf]")!.addEventListener("click", () => open("add"));
+      actions.querySelector("[data-set-author]")!.addEventListener("click", () => open("author"));
       actions.querySelector("[data-take-off]")?.addEventListener("click", () => {
         if (toLeave.length === 1) void shelve("take", only!);
         else open("take");
@@ -773,19 +829,27 @@ export function renderCatalogue(
       return;
     }
     const asked = openForm;
-    actions.innerHTML = renderShelfForm(asked, asked === "add" ? shelves : toLeave);
+    actions.innerHTML =
+      asked === "author"
+        ? renderAuthorForm(works.filter(isTicked), works)
+        : renderShelfForm(asked, asked === "add" ? shelves : toLeave);
     const form = actions.querySelector("form")!;
+    const openers = { add: "add-to-shelf", take: "take-off", author: "set-author" };
     const close = (): void => {
       drawActions(null);
-      focusOn(asked === "add" ? "[data-add-to-shelf]" : "[data-take-off]");
+      focusOn(`[data-${openers[asked]}]`);
     };
-    for (const btn of form.querySelectorAll<HTMLElement>("[data-shelf]")) {
-      btn.addEventListener("click", () => void shelve(asked, btn.dataset.shelf!));
-    }
+    form.addEventListener("click", (ev) => {
+      const { shelf, author } = (ev.target as HTMLElement).dataset;
+      if (shelf !== undefined && asked !== "author") void shelve(asked, shelf);
+      if (author !== undefined) void setAuthors(author);
+    });
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
-      const typed = readShelf(form);
-      if (typed) void shelve("add", matchShelf(typed, shelves));
+      const typed = readName(form);
+      if (typed === null) return;
+      if (asked === "author") void setAuthors(typed);
+      else void shelve("add", matchShelf(typed, shelves));
     });
     form.addEventListener("keydown", (ev) => {
       if (ev.key === "Escape") close();
@@ -898,7 +962,7 @@ export function renderCatalogue(
   const renaming = find<HTMLFormElement>(".shelf-rename");
   renaming.addEventListener("submit", (ev) => {
     ev.preventDefault();
-    const typed = readShelf(renaming);
+    const typed = readName(renaming);
     if (typed) void rename(shownShelf()!, typed);
   });
   renaming.addEventListener("keydown", (ev) => {
