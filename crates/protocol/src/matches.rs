@@ -84,21 +84,36 @@ impl<'a> Mention<'a> {
     }
 }
 
+/// The first letters of a name or text, which narrow down the names that can start there.
+type Opening = [char; 4];
+
+/// Reads the opening of `key`, and how many letters of it there are.
+fn opening(key: impl Iterator<Item = char>) -> (Opening, usize) {
+    let mut letters = Opening::default();
+    let mut len = 0;
+    for (slot, c) in letters.iter_mut().zip(key) {
+        *slot = c;
+        len += 1;
+    }
+    (letters, len)
+}
+
 /// Finds every place `doc` uses one of the names, in reading order. Where one name of a node
 /// contains another, as in "Saint Petersburg", the longest wins.
 fn find_mentions<'n, 'd>(
     doc: &'d CanonicalDoc,
     names: &BTreeMap<&'n NodeId, BTreeSet<&str>>,
 ) -> BTreeMap<&'n NodeId, Vec<Mention<'d>>> {
-    let mut by_first: HashMap<char, Vec<(&'n NodeId, Name)>> = HashMap::new();
+    let mut by_opening: HashMap<Opening, Vec<(&'n NodeId, Name)>> = HashMap::new();
     for (&id, spellings) in names {
         for name in spellings.iter().map(|raw| Name::new(raw)) {
-            if let Some(&first) = name.key.first() {
-                by_first.entry(first).or_default().push((id, name));
+            let (letters, len) = opening(name.key.iter().copied());
+            if len > 0 {
+                by_opening.entry(letters).or_default().push((id, name));
             }
         }
     }
-    for bucket in by_first.values_mut() {
+    for bucket in by_opening.values_mut() {
         bucket.sort_by_key(|(_, name)| std::cmp::Reverse(name.key.len()));
     }
 
@@ -111,8 +126,14 @@ fn find_mentions<'n, 'd>(
             if !starts_word {
                 continue;
             }
-            let bucket = key_char(c).and_then(|first| by_first.get(&first));
-            for (id, name) in bucket.into_iter().flatten() {
+            // A name shorter than an opening is under all its letters, so longer ones come first.
+            let (letters, len) = opening(block.text[start..].chars().filter_map(key_char));
+            let candidates = (1..=len).rev().filter_map(|len| {
+                let mut letters = letters;
+                letters[len..].fill('\0');
+                by_opening.get(&letters)
+            });
+            for (id, name) in candidates.flatten() {
                 let Some(len) = name.match_len(&block.text[start..]) else {
                     continue;
                 };
@@ -264,6 +285,38 @@ fn works_describing(library: &LibraryState, node_id: &NodeId) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_of_any_length_are_found_and_the_longest_wins() {
+        let doc = CanonicalDoc {
+            manifest: serde_json::from_str(
+                r#"{"schema":1,"work_id":"w","edition_id":"e","title":"T","language":"en",
+                    "source_format":"plain","source_sha256":"","block_count":1}"#,
+            )
+            .unwrap(),
+            blocks: vec![
+                serde_json::from_str(
+                    r#"{"id":"p1","ord":0,"section_id":"s","kind":"paragraph",
+                        "text":"Io and St Petersburg; Hay-Market, St. Hay"}"#,
+                )
+                .unwrap(),
+            ],
+        };
+        let ids: Vec<NodeId> = (1..=3).map(NodeId::Wikidata).collect();
+        let names = BTreeMap::from([
+            (&ids[0], BTreeSet::from(["Io"])),
+            (&ids[1], BTreeSet::from(["St", "St Petersburg"])),
+            (&ids[2], BTreeSet::from(["Haymarket", "Hay"])),
+        ]);
+        let found: Vec<Vec<&str>> = find_mentions(&doc, &names)
+            .values()
+            .map(|mentions| mentions.iter().map(Mention::text).collect())
+            .collect();
+        assert_eq!(
+            found,
+            [vec!["Io"], vec!["St Petersburg", "St"], vec!["Hay-Market", "Hay"]]
+        );
+    }
 
     #[test]
     fn names_match_whole_words_across_spacing_and_case() {
