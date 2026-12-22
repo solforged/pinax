@@ -139,6 +139,14 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
     for problem in &library.sheet_problems {
         report.error(format!("{}:{}", problem.path, problem.line), &problem.message);
     }
+    for unread in &library.unread_events {
+        let scope = format!("{}:{}", unread.path, unread.line);
+        if unread.is_damaged {
+            report.error(scope, &unread.message);
+        } else {
+            report.warn(scope, format!("not known to this version of Pinax: {}", unread.message));
+        }
+    }
 
     // 2. Validate overlays.
     for (key, overlay) in &library.overlays {

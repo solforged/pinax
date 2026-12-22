@@ -182,6 +182,9 @@ pub fn run_server(
     for problem in &library.sheet_problems {
         println!("  not shown: {}:{}: {}", problem.path, problem.line, problem.message);
     }
+    for unread in &library.unread_events {
+        println!("  not read: {}:{}: {}", unread.path, unread.line, unread.message);
+    }
     for lost in &library.unplaced {
         println!(
             "  not shown: {} '{}' has {} match for “{}” in '{}'",

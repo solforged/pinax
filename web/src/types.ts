@@ -155,6 +155,15 @@ export interface SheetProblem {
   subject: string | null;
 }
 
+/** A line of an event log that this version of Pinax cannot read, and leaves as it is. */
+export interface UnreadEvent {
+  path: string;
+  line: number;
+  message: string;
+  /** Whether the line is broken, rather than written by a newer Pinax. */
+  is_damaged: boolean;
+}
+
 /** A name that works in the library are under. */
 export interface Author {
   name: string;
@@ -172,6 +181,7 @@ export interface LibraryOverview {
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
   sheet_problems: SheetProblem[];
+  unread_events: UnreadEvent[];
   /** Why files changed since the library was loaded are not shown yet. */
   unread_changes: string | null;
 }

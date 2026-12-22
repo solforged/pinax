@@ -400,6 +400,8 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 
 Folding all logs in `(ts, host, line_order)` order yields deterministic state across hosts with zero database merge conflicts.
 
+Devices may run different versions of Pinax, so a reader must not fail on a line it cannot read. It leaves the line in the log, reads the rest, and says what it left out (`LibraryOverview.unread_events`): an event it does not know, or a line cut short by a crash (`is_damaged`). A new event after such a line starts on a line of its own.
+
 ### 7.1 Read-to mark
 
 Each work has one mark: the last block read, whichever version it was read in. Marks made in different versions are compared by the position of their addresses in the base version. The end of a chapter reaches everything before the next address, so a book finished in a translation is finished in the original. A section that comes before all addresses, such as a translator's preface, or one in a version without places, cannot be marked. The mark is separate from the page on screen, so turning back does not move it. `progress.mark` says how an event moves it:
