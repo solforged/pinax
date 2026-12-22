@@ -274,6 +274,12 @@ impl Places {
         self.points.is_empty()
     }
 
+    /// The places in blocks `range`, in text order.
+    pub fn points_in(&self, range: &Range<u32>) -> &[Place] {
+        let index = |ord| self.points.partition_point(|p| p.at < (ord, 0));
+        &self.points[index(range.start)..index(range.end)]
+    }
+
     /// The place whose text `at` falls in; none before the first.
     pub fn at(&self, at: Position) -> Option<&Place> {
         let after = self.points.partition_point(|p| p.at <= at);
@@ -430,8 +436,9 @@ impl<'a> Breaks<'a> {
             .filter_map(|place| {
                 let (mut ord, offset) = place.at;
                 if offset > 0 {
+                    // A place that may be off could split a sentence from its passage.
                     let text = &blocks[ord as usize].text;
-                    if !text[..offset].ends_with('\n') {
+                    if places.within > 0 || !text[..offset].ends_with('\n') {
                         return None;
                     }
                 } else {
@@ -451,15 +458,16 @@ impl<'a> Breaks<'a> {
         }
     }
 
-    /// The break closest to `key`, if it is no more than `within` steps away.
+    /// The break that best matches `key`, no more than `within` steps away. A place that may be off
+    /// by that much more likely belongs at the start of a paragraph than at the line it names.
     fn nearest(&self, key: &AddressKey, within: u32) -> Option<&Break> {
-        let after = self.by_key.partition_point(|b| b.key < *key);
-        let steps = |b: &Break| b.key.steps_to(key).filter(|steps| *steps <= within);
-        self.by_key[after.saturating_sub(1)..self.by_key.len().min(after + 1)]
+        let from = self.by_key.partition_point(|b| b.key < key.back(within));
+        self.by_key[from..]
             .iter()
-            .filter_map(|b| Some((steps(b)?, b)))
-            .min_by_key(|(steps, _)| *steps)
-            .map(|(_, b)| b)
+            .take_while(|b| b.key <= key.forward(within))
+            .filter_map(|b| Some((b.at.1 > 0, b.key.steps_to(key)?, b)))
+            .min_by_key(|(is_mid_block, steps, _)| (*is_mid_block, *steps))
+            .map(|(_, _, b)| b)
     }
 
     /// Where the text after `key` starts, for a version without `key` itself.
@@ -572,12 +580,18 @@ pub fn parallel_rows(versions: &[(&[Block], &Places)], section: Range<u32>) -> V
             })
             .collect();
         let Some(cut) = cut else { continue };
+        // The row is named by the leading version, where it has this passage.
+        let named = lead
+            .by_key
+            .iter()
+            .find(|b| b.at == cut[0] && !lead.places.is_missing(key))
+            .or_else(|| own.nearest(key, 0));
         let starts = std::mem::replace(&mut from, cut.clone());
         rows.push(ParallelRow {
             address: address.take(),
             cells: starts.into_iter().zip(cut).collect(),
         });
-        address = own.nearest(key, 0).map(|b| b.address.clone());
+        address = named.map(|b| b.address.clone());
         skipped = all.iter().map(|v| v.places.is_missing(key)).collect();
     }
     rows.push(ParallelRow {
@@ -705,8 +719,8 @@ mod tests {
         );
     }
 
-    /// Ten verse lines in two blocks, and a prose translation whose places may be 2 lines off.
-    fn verse_and_prose() -> ((Vec<Block>, Places), (Vec<Block>, Places)) {
+    /// Verse lines in two blocks, and a prose translation whose places may be `within` lines off.
+    fn verse_and_prose(within: u32) -> ((Vec<Block>, Places), (Vec<Block>, Places)) {
         let lines = |range: Range<u32>| {
             let lines: Vec<String> = range.map(|n| format!("l{n}")).collect();
             lines.join("\n")
@@ -749,7 +763,7 @@ mod tests {
         ];
         let info = PlacesInfo::Aligned {
             via: "murray".into(),
-            within: 2,
+            within,
         };
         let prose_places = Places::new(&rows, &info, &prose, key).unwrap();
         ((greek, greek_places), (prose, prose_places))
@@ -757,7 +771,16 @@ mod tests {
 
     #[test]
     fn verse_is_cut_at_the_line_a_prose_paragraph_starts_with() {
-        let (greek, prose) = verse_and_prose();
+        // Two lines off reaches the verse paragraph at 1.7, a likelier start than 1.5.
+        let (greek, prose) = verse_and_prose(2);
+        assert_eq!(
+            row_texts(&[&greek, &prose], 0..3)[1],
+            ["l7\nl8\nl9", "He spoke."]
+        );
+        let texts = [(&greek.0[..], &greek.1), (&prose.0[..], &prose.1)];
+        assert_eq!(parallel_rows(&texts, 0..3)[1].address.as_deref(), Some("1.7"));
+
+        let (greek, prose) = verse_and_prose(1);
         assert_eq!(
             row_texts(&[&greek, &prose], 0..3),
             [
@@ -784,7 +807,7 @@ mod tests {
 
     #[test]
     fn the_end_of_a_book_is_reached_before_the_heading_of_the_next() {
-        let (greek, prose) = verse_and_prose();
+        let (greek, prose) = verse_and_prose(2);
         let greek_at = |ord| greek.1.block_reached(&greek.0, &prose.1, ord);
         let prose_at = |ord| prose.1.block_reached(&prose.0, &greek.1, ord);
         assert_eq!(greek_at(0), None, "the preface is not in the poem");
@@ -798,7 +821,7 @@ mod tests {
 
     #[test]
     fn a_mark_in_one_version_covers_the_same_addresses_in_another() {
-        let (greek, prose) = verse_and_prose();
+        let (greek, prose) = verse_and_prose(2);
         // "l6" in the Greek: two lines either side reach 1.4 to 1.8, so text from 1.3 on.
         assert_eq!(
             prose.1.matching(&greek.1, (1, 15), (1, 17)),

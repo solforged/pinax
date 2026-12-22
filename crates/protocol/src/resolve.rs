@@ -972,6 +972,7 @@ pub struct WorkSummary {
 pub struct VersionSummary {
     pub edition_id: String,
     pub title: String,
+    pub name: Option<String>,
     pub contributors: Vec<Contributor>,
     pub language: String,
     pub published: Option<String>,
@@ -1043,6 +1044,8 @@ pub struct InlineMarkView {
 pub struct TextView {
     pub manifest: DocManifest,
     pub blocks: Vec<Block>,
+    /// The first address in each block that has one, for a work with numbering.
+    pub addresses: BTreeMap<String, String>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
@@ -1210,6 +1213,7 @@ impl VersionSummary {
         Self {
             edition_id: manifest.edition_id,
             title: manifest.title,
+            name: manifest.name,
             contributors: manifest.contributors,
             language: manifest.language,
             published: manifest.published,
@@ -1464,6 +1468,15 @@ fn text_view(
 ) -> TextView {
     let doc = &version.doc;
     let blocks = doc.blocks[range.start as usize..range.end as usize].to_vec();
+    let mut addresses: BTreeMap<String, String> = BTreeMap::new();
+    if !work.record.levels.is_empty() {
+        for place in version.places.points_in(&range) {
+            let block = &doc.blocks[place.at.0 as usize];
+            addresses
+                .entry(block.id.clone())
+                .or_insert_with(|| place.address.clone());
+        }
+    }
     let visible = |anchor: &DualKeyAnchor| {
         doc.holds(anchor)
             .then(|| version.block(&anchor.block_id))
@@ -1561,6 +1574,7 @@ fn text_view(
     TextView {
         manifest,
         blocks,
+        addresses,
         spans_by_block,
         inline_marks_by_block,
         highlights_by_block,

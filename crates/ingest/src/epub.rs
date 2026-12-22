@@ -368,6 +368,7 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         work_id: opts.work_id.clone(),
         edition_id: opts.edition_id.clone(),
         title,
+        name: None,
         contributors: Vec::new(),
         language: opf.language.unwrap_or_else(|| "en".to_owned()),
         published: None,

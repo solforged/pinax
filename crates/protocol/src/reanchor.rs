@@ -481,6 +481,7 @@ mod tests {
                 work_id: "brothers-karamazov".into(),
                 edition_id: "alt-ed".into(),
                 title: "The Brothers Karamazov".into(),
+                name: None,
                 contributors: vec![],
                 language: "en".into(),
                 published: None,

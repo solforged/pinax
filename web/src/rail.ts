@@ -16,6 +16,8 @@ export interface RailCallbacks {
 export interface RailRenderState {
   activeTab: RailTab;
   rail: RailView | null;
+  /** Where a block is in the work, for one that is numbered. */
+  addressOf: (blockId: string) => string | undefined;
   codex: ResolvedCard[];
   codexFilter: "all" | NodeKind;
   onCodexFilterChange: (filter: "all" | NodeKind) => void;
@@ -41,7 +43,7 @@ export function renderRailPanel(
 
   let bodyHtml = "";
   if (state.activeTab === "context") {
-    bodyHtml = renderContextBody(state.rail);
+    bodyHtml = renderContextBody(state.rail, state.addressOf);
   } else if (state.activeTab === "codex") {
     bodyHtml = renderCodexBody(revealedCodex, lockedCount, state.codexFilter);
   } else {
@@ -120,7 +122,7 @@ export function renderRailPanel(
   });
 }
 
-function renderContextBody(rail: RailView | null): string {
+function renderContextBody(rail: RailView | null, addressOf: RailRenderState["addressOf"]): string {
   if (!rail) {
     return `<p class="rail-empty">Select a work to inspect its contextual rail.</p>`;
   }
@@ -165,6 +167,8 @@ function renderContextBody(rail: RailView | null): string {
           )
           .join("");
 
+  const blockLink = (blockId: string): string =>
+    `<button type="button" class="rail-block-link" data-block-id="${escapeHtml(blockId)}">${escapeHtml(addressOf(blockId) ?? "Go to passage")}</button>`;
   const notesHtml =
     rail.notes.length === 0
       ? `<p class="rail-empty">No curated wiki notes, highlights, or crystallized Q&As in this range.</p>`
@@ -188,7 +192,7 @@ function renderContextBody(rail: RailView | null): string {
               return `
                 <article class="rail-card rail-note-hl">
                   <div class="rail-card-head">
-                    <button type="button" class="rail-block-link" data-block-id="${escapeHtml(n.block_id)}">¶ ${escapeHtml(n.block_id)}</button>
+                    ${blockLink(n.block_id)}
                     <span class="tt-pill tt-kind">highlight</span>
                   </div>
                   <blockquote class="rail-excerpt">“${escapeHtml(n.quote)}”</blockquote>
@@ -199,7 +203,7 @@ function renderContextBody(rail: RailView | null): string {
             return `
               <article class="rail-card rail-note-cr">
                 <div class="rail-card-head">
-                  <button type="button" class="rail-block-link" data-block-id="${escapeHtml(n.block_id)}">¶ ${escapeHtml(n.block_id)}</button>
+                  ${blockLink(n.block_id)}
                   <span class="tt-pill tt-prov-grounded">crystallized${n.model ? ` · ${escapeHtml(n.model)}` : ""}</span>
                 </div>
                 <p class="rail-question">${escapeHtml(n.question)}</p>
@@ -328,7 +332,7 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
             (b) => `
           <article class="rail-card">
             <div class="rail-card-head">
-              <button type="button" class="rail-block-link" data-section-id="${escapeHtml(b.section_id)}" data-block-id="${escapeHtml(b.block_id)}">${escapeHtml(b.section_title)} · ¶ ${escapeHtml(b.block_id)}</button>
+              <button type="button" class="rail-block-link" data-section-id="${escapeHtml(b.section_id)}" data-block-id="${escapeHtml(b.block_id)}">${escapeHtml(b.section_title)}</button>
             </div>
             <p class="rail-note-body">${escapeHtml(b.snippet)}</p>
           </article>`,

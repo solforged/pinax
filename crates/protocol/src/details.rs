@@ -19,6 +19,7 @@ pub enum DetailField {
     Authors,
     Language,
     Written,
+    Name,
     Contributors,
     Published,
     License,
@@ -72,6 +73,7 @@ fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &Detail
         (DetailField::Language, DetailValue::Text(text)) if !text.trim().is_empty() => {
             manifest.language = text.trim().to_owned();
         }
+        (DetailField::Name, DetailValue::Text(text)) => manifest.name = optional(text),
         (DetailField::Contributors, DetailValue::Contributors(people)) => {
             manifest.contributors.clone_from(people);
         }
@@ -108,7 +110,8 @@ pub fn check_changes(
             ),
             None => !matches!(
                 field,
-                DetailField::Contributors
+                DetailField::Name
+                    | DetailField::Contributors
                     | DetailField::Published
                     | DetailField::License
                     | DetailField::Credits
@@ -193,6 +196,7 @@ fn name(field: DetailField) -> String {
         DetailField::Authors => "authors",
         DetailField::Language => "language",
         DetailField::Written => "written",
+        DetailField::Name => "name",
         DetailField::Contributors => "contributors",
         DetailField::Published => "published",
         DetailField::License => "license",

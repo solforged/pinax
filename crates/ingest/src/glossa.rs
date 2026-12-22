@@ -63,6 +63,7 @@ pub struct Recipe {
 pub struct VersionRecipe {
     pub edition_id: String,
     pub title: String,
+    pub name: Option<String>,
     #[serde(default)]
     pub contributors: Vec<Contributor>,
     pub language: String,
@@ -413,6 +414,7 @@ impl Draft {
                     work_id: recipe.work.work_id.clone(),
                     edition_id: version.edition_id.clone(),
                     title: version.title.clone(),
+                    name: version.name.clone(),
                     contributors: version.contributors.clone(),
                     language: version.language.clone(),
                     published: version.published.clone(),
