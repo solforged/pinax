@@ -345,6 +345,8 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
 
   const rows = beside.rows
     .map((row) => {
+      // Without an address, as on a page with a title alone, nothing tells whether others have it.
+      const absent = row.address === null ? "" : `<p class="beside-none">Not in this version</p>`;
       const cells = row.cells
         .map((cell, i) => {
           const pieces = cell.map(({ block_id, start_utf16, end_utf16 }) =>
@@ -354,7 +356,7 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
               i === 0,
             ),
           );
-          return `<div class="beside-cell" lang="${escapeHtml(texts[i]!.manifest.language)}" data-name="${names[i]}">${pieces.join("") || `<p class="beside-none">Not in this version</p>`}</div>`;
+          return `<div class="beside-cell" lang="${escapeHtml(texts[i]!.manifest.language)}" data-name="${names[i]}">${pieces.join("") || absent}</div>`;
         })
         .join("");
       return `
