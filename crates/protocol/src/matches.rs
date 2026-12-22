@@ -235,13 +235,36 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
 /// Lists the names in a work still to be answered, most mentioned first. An entry its own book has
 /// not introduced yet is left out until it has. Searches the whole text.
 pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
-    let Some(doc) = library.base(work_id) else {
-        return Vec::new();
-    };
-    let mut names = names_from_elsewhere(library, work_id);
+    find_unanswered(library, work_id, names_from_elsewhere(library, work_id))
+}
+
+/// The books that use a node's name without being tied to it, and where the reader has not said
+/// whether they mean it. Searches the whole text of each.
+pub(crate) fn works_to_check(library: &LibraryState, node_id: &NodeId) -> Vec<NameMatch> {
+    let works = library.works.details();
+    works
+        .flat_map(|(record, _)| {
+            let mut names = names_from_elsewhere(library, &record.work_id);
+            names.retain(|id, _| *id == node_id);
+            find_unanswered(library, &record.work_id, names)
+        })
+        .collect()
+}
+
+fn find_unanswered(
+    library: &LibraryState,
+    work_id: &str,
+    mut names: BTreeMap<&NodeId, BTreeSet<&str>>,
+) -> Vec<NameMatch> {
     if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
         names.retain(|id, _| !answered.contains_key(id));
     }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let Some(doc) = library.base(work_id) else {
+        return Vec::new();
+    };
     let limit = resolve_reading_position(library, work_id, None, None).map_or(0, |p| p.limit);
 
     let mut matches = Vec::new();

@@ -1,11 +1,11 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    Block, BlockKind, CanonicalDoc, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink,
-    LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage,
+    Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
+    LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage,
     OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
-    names_to_check, open_work,
+    describe_entry, find_in_library, list_entries, names_to_check, open_work,
     place_anchors, reanchor_overlay, resolve_hover, resolve_library_overview,
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
@@ -1035,4 +1035,67 @@ fn promote_wiki_and_capture_mneme_card_roundtrip_on_disk() {
     assert_eq!(reloaded.events.len(), 2);
 
     let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn looking_across_books_stops_at_the_mark_in_each() {
+    const MARX: &str = "marx-theses-on-feuerbach";
+    const KOLAKOWSKI: &str = "kolakowski-main-currents-v1";
+    let mut library = load_fixture_store().load().unwrap();
+    let find = |library: &LibraryState, text, whole: &[&str]| {
+        let found = find_in_library(library, FindQuery { text, whole, limit: 5, ..FindQuery::default() });
+        let works: Vec<_> = found
+            .works
+            .into_iter()
+            .map(|w| (w.work_id, w.blocks.into_iter().map(|b| b.ord).collect::<Vec<_>>(), w.later))
+            .collect();
+        (found.entries.into_iter().map(|e| e.label).collect::<Vec<_>>(), works)
+    };
+    let zosima: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
+    let belinsky: NodeId = "wd:Q192885".parse().unwrap();
+    let alyosha: NodeId = "work:brothers-karamazov/alexei-karamazov".parse().unwrap();
+    let mentions = |library: &LibraryState, id: &NodeId| -> Vec<(String, Vec<String>, usize)> {
+        let entry = describe_entry(library, id).unwrap();
+        let blocks = |m: Vec<Mention>| m.into_iter().map(|m| m.at.block_id).collect();
+        entry.works.into_iter().map(|w| (w.work_id, blocks(w.mentions), w.later)).collect()
+    };
+    let tied_to = |library: &LibraryState, id: &NodeId| -> Vec<(String, bool)> {
+        let entry = describe_entry(library, id).unwrap();
+        entry.connections.into_iter().map(|c| (c.label, c.is_outward)).collect()
+    };
+
+    // The novel is not begun, so only its first chapter shows. Zosima comes in the second.
+    assert_eq!(find(&library, "Zosima", &[]), (vec![], vec![(BK.into(), vec![], 2)]));
+    assert_eq!(find(&library, "Zosima", &[BK]).1, [(BK.into(), vec![3, 5], 0)]);
+    let list = list_entries(&library);
+    assert_eq!(list.not_met, 1);
+    assert!(list.entries.iter().all(|e| e.node_id != zosima));
+    let unmet = describe_entry(&library, &zosima).unwrap();
+    assert!(unmet.card.spoiler_gated && unmet.works.is_empty() && unmet.connections.is_empty());
+    let fyodor = ("Fyodor Pavlovich Karamazov".to_owned(), true);
+    assert_eq!(tied_to(&library, &alyosha), std::slice::from_ref(&fyodor));
+    assert_eq!(
+        mentions(&library, &belinsky),
+        [(BK.into(), vec![], 1), (KOLAKOWSKI.into(), vec!["ch06.p002".into()], 0)]
+    );
+
+    move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
+    let (entries, works) = find(&library, "Zosima", &[]);
+    assert_eq!(entries, ["Elder Zosima"]);
+    assert_eq!(works, [(BK.into(), vec![3], 1)]);
+    assert_eq!(list_entries(&library).not_met, 0);
+    assert_eq!(tied_to(&library, &alyosha), [("Elder Zosima".into(), true), fyodor]);
+    assert_eq!(tied_to(&library, &zosima), [("Alexei Fyodorovich Karamazov".into(), false)]);
+    assert_eq!(mentions(&library, &belinsky)[0], (BK.into(), vec!["bk01.ch04.p001".into()], 0));
+
+    // A version is quoted for the whole work, and the others that match are named.
+    let editions = |prefer: &[(&str, &str)]| {
+        let query = FindQuery { text: "feuerbach", work_id: Some(MARX), prefer, limit: 1, ..FindQuery::default() };
+        let found = find_in_library(&library, query).works.remove(0);
+        (found.edition_id, found.blocks.len(), found.seen, found.also_in)
+    };
+    let (english, german) = ("public-domain-1845".to_owned(), "original-1845".to_owned());
+    assert_eq!(editions(&[]), (english.clone(), 1, 2, vec![german.clone()]));
+    assert_eq!(editions(&[(MARX, &german)]), (german, 1, 2, vec![english]));
+    assert_eq!(find(&library, "  ", &[]), (vec![], vec![]));
 }

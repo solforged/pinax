@@ -1,11 +1,11 @@
 use chrono::Utc;
 use pinax_protocol::{
-    DetailChanges, DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore,
-    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OpenError, OpenWork, SCHEMA_VERSION,
-    UserEvent, check_changes, link_confirmed_names, open_work,
-    resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
-    resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
-    validate_library,
+    DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
+    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OpenError, OpenWork,
+    SCHEMA_VERSION, UserEvent, check_changes, describe_entry, find_in_library,
+    link_confirmed_names, list_entries, open_work, resolve_codex, resolve_hover,
+    resolve_library_overview, resolve_node, resolve_node_at_marks, resolve_passage, resolve_rail,
+    resolve_reading_position, resolve_work_links, search_work, validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -388,6 +388,38 @@ pub fn dispatch_api(
                 None => ApiResponse::error(404, format!("no such work or version of '{doc}'")),
             }
         }
+        ("GET", "/api/v1/find") => {
+            let list = |name: &str| -> Vec<&str> {
+                let items = query.get(name).map_or("", String::as_str).split(',');
+                items.filter(|item| !item.is_empty()).collect()
+            };
+            // Versions are given as <work>/<version>, since a version's id is only its work's.
+            let prefer: Vec<(&str, &str)> = list("prefer")
+                .into_iter()
+                .filter_map(|item| item.split_once('/'))
+                .collect();
+            let work_id = query.get("doc").map(String::as_str);
+            let find = FindQuery {
+                text: query.get("q").map_or("", String::as_str),
+                work_id,
+                prefer: &prefer,
+                whole: &list("whole"),
+                limit: if work_id.is_some() { 100 } else { 5 },
+            };
+            ApiResponse::json(200, &find_in_library(library, find))
+        }
+        ("GET", "/api/v1/entries") => ApiResponse::json(200, &list_entries(library)),
+        ("GET", p) if p.starts_with("/api/v1/entries/") => {
+            let raw_id = percent_decode(&p["/api/v1/entries/".len()..]);
+            let node_id = match raw_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            match describe_entry(library, &node_id) {
+                Some(entry) => ApiResponse::json(200, &entry),
+                None => ApiResponse::error(404, format!("node '{node_id}' not found")),
+            }
+        }
         ("GET", "/api/v1/hover") => {
             let Some(doc) = query.get("doc") else {
                 return ApiResponse::error(400, "missing 'doc' query parameter");
@@ -411,11 +443,16 @@ pub fn dispatch_api(
                 Ok(id) => id,
                 Err(msg) => return ApiResponse::error(400, msg),
             };
-            let horizon = match parse_horizon(&query, query.get("doc").map(String::as_str)) {
-                Ok(h) => h,
-                Err(msg) => return ApiResponse::error(400, msg),
+            // With no book open, each one's own mark limits what shows.
+            let card = if query.get("horizon").is_some_and(|h| h == "marks") {
+                resolve_node_at_marks(library, &node_id)
+            } else {
+                match parse_horizon(&query, query.get("doc").map(String::as_str)) {
+                    Ok(horizon) => resolve_node(library, &node_id, &horizon),
+                    Err(msg) => return ApiResponse::error(400, msg),
+                }
             };
-            match resolve_node(library, &node_id, &horizon) {
+            match card {
                 Some(card) => ApiResponse::json(200, &card),
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
@@ -1110,6 +1147,20 @@ mod tests {
         assert_eq!(gated.status, 200);
         let gated_json: serde_json::Value = serde_json::from_slice(&gated.body).unwrap();
         assert_eq!(gated_json["spoiler_gated"], true);
+
+        // With no book open, the marks decide, and this novel has not been begun.
+        let mut get = |target: &str| -> serde_json::Value {
+            let resp = dispatch_api(&mut lib, &store, "test", "GET", target, b"");
+            assert_eq!(resp.status, 200, "{target}");
+            serde_json::from_slice(&resp.body).unwrap()
+        };
+        let zosima = "work%3Abrothers-karamazov%2Fzosima";
+        assert_eq!(get(&format!("/api/v1/nodes/{zosima}?horizon=marks"))["spoiler_gated"], true);
+        assert_eq!(get(&format!("/api/v1/entries/{zosima}"))["card"]["spoiler_gated"], true);
+        assert_eq!(get("/api/v1/entries")["not_met"], 1);
+        let prefer = "marx-theses-on-feuerbach%2Foriginal-1845";
+        let found = get(&format!("/api/v1/find?q=feuerbach&prefer={prefer}&whole=x,y"));
+        assert_eq!(found["works"][1]["edition_id"], "original-1845");
 
         // Rail over Kołakowski blocks 1..=2 returns 2 sorted events + Marx excerpts + curated wiki.
         let rail = dispatch_api(

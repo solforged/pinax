@@ -699,7 +699,7 @@ pub fn resolve_node(
 
 /// Resolves a node for the library as a whole, where no one book is open: every book that gates it
 /// must already show it.
-pub(crate) fn resolve_node_at_marks(
+pub fn resolve_node_at_marks(
     library: &LibraryState,
     node_id: &NodeId,
 ) -> Option<ResolvedCard> {
@@ -1687,7 +1687,7 @@ pub fn resolve_codex(
     cards
 }
 
-fn node_kind_rank(kind: NodeKind) -> u8 {
+pub(crate) fn node_kind_rank(kind: NodeKind) -> u8 {
     match kind {
         NodeKind::Entity => 0,
         NodeKind::Concept => 1,
@@ -1709,7 +1709,6 @@ pub fn search_work(
 ) -> Option<SearchResults> {
     let work = library.works.get(work_id)?;
     let shown = work.version(edition_id)?;
-    let doc = &shown.doc;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Some(SearchResults {
@@ -1732,52 +1731,76 @@ pub fn search_work(
         .take(limit)
         .collect();
 
-    let section_titles: BTreeMap<&str, &str> = doc
-        .manifest
-        .outline
-        .iter()
-        .map(|o| (o.id.as_str(), o.title.as_str()))
-        .collect();
-
     let last_visible = match horizon {
         HorizonCursor::ReadingOrder { doc_id, ord } if doc_id == work_id => {
             shown.reached_from(work.base(), *ord)
         }
         _ => Some(u32::MAX),
     };
-    let mut blocks = Vec::new();
-    let mut later_blocks = 0;
-    for blk in &doc.blocks {
-        let is_later = last_visible.is_none_or(|last| blk.ord > last);
-        if !is_later && blocks.len() >= limit {
-            continue;
-        }
-        let Some(pos) = blk.text.to_lowercase().find(&needle) else {
-            continue;
-        };
-        if is_later {
-            later_blocks += 1;
-            continue;
-        }
-        blocks.push(SearchHitBlock {
-            block_id: blk.id.clone(),
-            section_id: blk.section_id.clone(),
-            section_title: section_titles
-                .get(blk.section_id.as_str())
-                .copied()
-                .unwrap_or(&blk.section_id)
-                .to_owned(),
-            ord: blk.ord,
-            snippet: build_snippet(&blk.text, pos, needle.len()),
-        });
-    }
+    let found = search_text(&shown.doc, &needle, last_visible, limit);
 
     Some(SearchResults {
         query: query.trim().to_owned(),
         nodes,
-        blocks,
-        later_blocks,
+        blocks: found.blocks,
+        later_blocks: found.later,
     })
+}
+
+/// Blocks of one version that contain a text.
+pub(crate) struct TextMatches {
+    /// The first of those the reader may see, quoted.
+    pub blocks: Vec<SearchHitBlock>,
+    /// How many the reader may see.
+    pub seen: usize,
+    /// How many come after that.
+    pub later: usize,
+}
+
+/// Looks for `needle`, which is lowercase, and quotes up to `limit` matches. The reader may see
+/// none of a version when `last_visible` is not known.
+pub(crate) fn search_text(
+    doc: &CanonicalDoc,
+    needle: &str,
+    last_visible: Option<u32>,
+    limit: usize,
+) -> TextMatches {
+    let mut found = TextMatches {
+        blocks: Vec::new(),
+        seen: 0,
+        later: 0,
+    };
+    for block in &doc.blocks {
+        let Some(pos) = block.text.to_lowercase().find(needle) else {
+            continue;
+        };
+        if last_visible.is_none_or(|last| block.ord > last) {
+            found.later += 1;
+            continue;
+        }
+        found.seen += 1;
+        if found.blocks.len() < limit {
+            found.blocks.push(quote_block(doc, block, pos, needle.len()));
+        }
+    }
+    found
+}
+
+/// Says where a block is, and quotes it around `len` bytes from `start`.
+pub(crate) fn quote_block(
+    doc: &CanonicalDoc,
+    block: &Block,
+    start: usize,
+    len: usize,
+) -> SearchHitBlock {
+    let section = doc.manifest.outline.iter().find(|o| o.id == block.section_id);
+    SearchHitBlock {
+        block_id: block.id.clone(),
+        section_id: block.section_id.clone(),
+        section_title: section.map_or(&block.section_id, |o| &o.title).clone(),
+        ord: block.ord,
+        snippet: build_snippet(&block.text, start, len),
+    }
 }
 
 pub(crate) fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> String {
