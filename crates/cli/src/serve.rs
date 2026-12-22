@@ -259,6 +259,9 @@ fn answer_api(
     target: &str,
     body: &[u8],
 ) -> ApiResponse {
+    if (method, target) == ("GET", "/api/v1/library") {
+        notice_changes(library, store);
+    }
     let answer = dispatch_api(library, store, host, method, target, body);
     if library.works.take_problem().is_none() {
         return answer;
@@ -279,6 +282,21 @@ fn answer_api(
     match library.works.take_problem() {
         Some(problem) => ApiResponse::error(500, problem),
         None => answer,
+    }
+}
+
+/// Loads the library again if any of its files were added or changed. When that fails, as it does
+/// while a book is still being written, the library stays as it was and says why.
+fn notice_changes(library: &mut LibraryState, store: &LibraryStore) {
+    library.unread_changes = None;
+    let fresh = match store.files() {
+        Ok(files) if files == library.files => return,
+        Ok(_) => store.load_placed(),
+        Err(err) => Err(err),
+    };
+    match fresh {
+        Ok(fresh) => *library = fresh,
+        Err(err) => library.unread_changes = Some(err.to_string()),
     }
 }
 
@@ -437,13 +455,6 @@ pub fn dispatch_api(
                 None => ApiResponse::error(404, format!("passage '{work}#{locator}' not found")),
             }
         }
-        ("POST", "/api/v1/reload") => match store.load_placed() {
-            Ok(fresh) => {
-                *library = fresh;
-                ApiResponse::json(200, &resolve_library_overview(library))
-            }
-            Err(err) => ApiResponse::error(500, format!("reload failed: {err}")),
-        },
         ("POST", "/api/v1/events/highlight") => {
             let req: HighlightReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
@@ -987,6 +998,37 @@ mod tests {
         assert!(problem["error"].as_str().unwrap().contains("blocks.jsonl"));
         assert_eq!(get(&mut lib, "/api/v1/docs/brothers-karamazov").0, 200);
         assert_eq!(get(&mut lib, "/api/v1/library").1["docs"].as_array().unwrap().len(), 3);
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn a_book_added_while_serving_is_listed_once_it_is_complete() {
+        let temp = std::env::temp_dir().join(format!("pinax-added-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        copy_dir(&fixture_root().join("fixtures/library"), &temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let new = temp.join("docs/marx-theses-on-feuerbach");
+        let record = fs::read(new.join("work.json")).unwrap();
+        let aside = temp.join("aside");
+        fs::rename(&new, &aside).unwrap();
+        let mut lib = store.load_placed().unwrap();
+        let mut listed = || {
+            let resp = answer_api(&mut lib, &store, "test-host", "GET", "/api/v1/library", b"");
+            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+            let count = json["docs"].as_array().unwrap().len();
+            (count, json["unread_changes"].as_str().map(str::to_owned))
+        };
+        assert_eq!(listed(), (2, None));
+
+        // The record is written last, so a book without one is still on its way.
+        fs::rename(&aside, &new).unwrap();
+        fs::remove_file(new.join("work.json")).unwrap();
+        let (count, problem) = listed();
+        assert_eq!(count, 2);
+        assert!(problem.unwrap().contains("work.json"));
+
+        fs::write(new.join("work.json"), record).unwrap();
+        assert_eq!(listed(), (3, None));
         let _ = fs::remove_dir_all(&temp);
     }
 

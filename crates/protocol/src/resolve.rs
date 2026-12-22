@@ -1020,6 +1020,8 @@ pub struct LibraryOverview {
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
+    /// Why files changed since the library was loaded are not shown yet.
+    pub unread_changes: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1221,6 +1223,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         overlays,
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
+        unread_changes: library.unread_changes.clone(),
     }
 }
 

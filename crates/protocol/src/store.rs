@@ -102,9 +102,13 @@ impl LibraryStore {
     /// Loads the library exactly as stored, so validation can see stale anchors. Texts are read
     /// when they are first opened.
     pub fn load(&self) -> Result<LibraryState, StoreError> {
+        // Taken first, so that a file written during the loading counts as changed.
+        let files = self.files()?;
+
         // 1. List the works under docs/<dir>/
         let mut state = LibraryState {
             works: list_works(self.library_root.join("docs"))?,
+            files,
             ..LibraryState::default()
         };
 
@@ -137,6 +141,40 @@ impl LibraryStore {
         state.wiki_pages = self.load_wiki()?;
 
         Ok(state)
+    }
+
+    /// Every file the library is loaded from, as it is now. This device's own event log is left
+    /// out: whoever adds to it already knows what it says.
+    pub fn files(&self) -> Result<FileStamps, StoreError> {
+        let mut paths = Vec::new();
+        for work in entries_of(&self.library_root.join("docs"))? {
+            if work.is_dir() {
+                paths.extend(work_files(&work)?);
+            }
+        }
+        for overlay in entries_of(&self.library_root.join("overlays"))? {
+            paths.extend(entries_of(&overlay)?);
+            paths.extend(entries_of(&overlay.join("bodies"))?);
+        }
+        for log in entries_of(&self.library_root.join("events"))? {
+            if !self.is_own_log(&log) {
+                paths.push(log);
+            }
+        }
+        if let Some(wiki) = &self.wiki_root {
+            for bucket in WIKI_BUCKETS {
+                paths.extend(entries_of(&wiki.join(bucket))?);
+            }
+        }
+        stamp(paths)
+    }
+
+    /// Whether this device writes to an event log, `<host>-YYYY-MM.jsonl`.
+    fn is_own_log(&self, path: &Path) -> bool {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(&self.host)?.strip_prefix('-'))
+            .is_some_and(|month| month.len() == "YYYY-MM.jsonl".len())
     }
 
     /// Loads a single document bundle directory directly (useful for re-anchoring against an alternate edition).
@@ -340,7 +378,7 @@ fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
         for dir in sorted_dir_entries(&docs_dir)? {
             if dir.is_dir() {
                 let (record, versions) = read_details(&dir)?;
-                stamps.insert(record.work_id.clone(), stamp(&dir)?);
+                stamps.insert(record.work_id.clone(), stamp(work_files(&dir)?)?);
                 listed.push((dir, record, versions));
             }
         }
@@ -348,7 +386,8 @@ fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
     let mut works = Works::reading_with(move |work_id| {
         let dir = docs_dir.join(work_id);
         // Anchors were fitted to the files as they were.
-        if stamp(&dir).ok().as_ref() != stamps.get(work_id) {
+        let now = work_files(&dir).and_then(stamp);
+        if now.ok().as_ref() != stamps.get(work_id) {
             return Err(format!("{} has changed since it was loaded", dir.display()));
         }
         load_work(&dir).map_err(|err| err.to_string())
@@ -362,25 +401,30 @@ fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
     Ok(works)
 }
 
-/// Size and time of each file of a work, which tell whether any has been written since.
-fn stamp(dir: &Path) -> Result<Vec<(PathBuf, u64, SystemTime)>, StoreError> {
+/// The size and time of each file, which tell whether any has been written since.
+pub type FileStamps = Vec<(PathBuf, u64, SystemTime)>;
+
+fn work_files(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
     let mut files = vec![dir.join("work.json")];
     for version in sorted_dir_entries(dir)? {
         if version.is_dir() {
             files.extend(["doc.json", "blocks.jsonl", "places.jsonl"].map(|f| version.join(f)));
         }
     }
-    files
-        .into_iter()
-        .filter(|path| path.exists())
-        .map(|path| {
-            let meta = fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?)));
-            match meta {
-                Ok((len, modified)) => Ok((path, len, modified)),
-                Err(source) => Err(StoreError::Io { path, source }),
-            }
-        })
-        .collect()
+    Ok(files)
+}
+
+/// Leaves out paths that do not exist, as an optional file may not.
+fn stamp(paths: Vec<PathBuf>) -> Result<FileStamps, StoreError> {
+    let mut stamps = Vec::with_capacity(paths.len());
+    for path in paths {
+        match fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?))) {
+            Ok((len, modified)) => stamps.push((path, len, modified)),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => return Err(StoreError::Io { path, source }),
+        }
+    }
+    Ok(stamps)
 }
 
 fn load_work(dir: &Path) -> Result<Work, StoreError> {
@@ -495,9 +539,12 @@ fn load_overlay(dir: &Path) -> Result<OverlayBundle, StoreError> {
     })
 }
 
+/// The wiki folders whose pages Pinax reads.
+const WIKI_BUCKETS: [&str; 2] = ["entities", "concepts"];
+
 fn load_wiki_pages(wiki_root: &Path) -> Result<Vec<OkfPage>, StoreError> {
     let mut pages = Vec::new();
-    for bucket in ["entities", "concepts"] {
+    for bucket in WIKI_BUCKETS {
         let dir = wiki_root.join(bucket);
         if !dir.exists() {
             continue;
@@ -524,6 +571,11 @@ fn load_wiki_pages(wiki_root: &Path) -> Result<Vec<OkfPage>, StoreError> {
         }
     }
     Ok(pages)
+}
+
+/// What a folder holds; nothing for one that is not there.
+fn entries_of(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
+    if dir.is_dir() { sorted_dir_entries(dir) } else { Ok(Vec::new()) }
 }
 
 fn sorted_dir_entries(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
