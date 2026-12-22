@@ -3,7 +3,7 @@
 
 use crate::across::{self, read_limit};
 use crate::model::{
-    AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, NodeId, NodeKind, OverlayBundle,
+    AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, Node, NodeId, NodeKind, OverlayBundle,
     OverlayKind, OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SpanAnchor,
 };
 use crate::resolve::{fold_events, resolve_node_at_marks};
@@ -86,10 +86,10 @@ impl Name {
     }
 }
 
-struct Mention<'a> {
-    block: &'a Block,
-    start: usize,
-    end: usize,
+pub(crate) struct Mention<'a> {
+    pub block: &'a Block,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl<'a> Mention<'a> {
@@ -114,7 +114,7 @@ fn opening(key: impl Iterator<Item = char>) -> (Opening, usize) {
 
 /// Finds every place `doc` uses one of the names, in reading order. Where one name of a node
 /// contains another, as in "Saint Petersburg", the longest wins.
-fn find_mentions<'n, 'd>(
+pub(crate) fn find_mentions<'n, 'd>(
     doc: &'d CanonicalDoc,
     names: &BTreeMap<&'n NodeId, BTreeSet<&str>>,
 ) -> BTreeMap<&'n NodeId, Vec<Mention<'d>>> {
@@ -171,32 +171,64 @@ fn find_mentions<'n, 'd>(
     found
 }
 
-/// Names of the nodes that no overlay ties to `work_id`, neither by covering it nor by a link.
-fn names_from_elsewhere<'a>(
-    library: &'a LibraryState,
-    work_id: &str,
-) -> BTreeMap<&'a NodeId, BTreeSet<&'a str>> {
+/// What each node that `is_wanted` is called. The footnotes of a version are not called anything.
+pub(crate) fn spellings_of(
+    library: &LibraryState,
+    is_wanted: impl Fn(&Node) -> bool,
+) -> BTreeMap<&NodeId, BTreeSet<&str>> {
     let mut names: BTreeMap<&NodeId, BTreeSet<&str>> = BTreeMap::new();
     for node in library.overlays.values().flat_map(|ov| &ov.nodes) {
-        if node.kind != NodeKind::Passage {
-            let spellings = names.entry(&node.id).or_default();
-            spellings.insert(&node.label);
-            spellings.extend(node.aliases.iter().map(String::as_str));
-        }
-    }
-    for overlay in library.overlays.values() {
-        if overlay.manifest.target_works.iter().any(|w| w == work_id) {
-            for node in &overlay.nodes {
-                names.remove(&node.id);
-            }
-        }
-        for span in &overlay.anchors {
-            if span.anchor.doc_id == work_id {
-                names.remove(&span.target);
-            }
+        if node.kind != NodeKind::Passage && is_wanted(node) {
+            let spellings = node.aliases.iter().chain([&node.label]).map(String::as_str);
+            names.entry(&node.id).or_default().extend(spellings);
         }
     }
     names
+}
+
+/// The nodes that an overlay ties to each of `works`, by covering it or by a link. Goes through the
+/// codex once, which for every work again would take seconds.
+pub(crate) fn nodes_tied_to<'a>(
+    library: &'a LibraryState,
+    works: &BTreeSet<&'a str>,
+) -> BTreeMap<&'a str, BTreeSet<&'a NodeId>> {
+    let mut tied: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
+    for overlay in library.overlays.values() {
+        for work_id in overlay.manifest.target_works.iter().map(String::as_str) {
+            if works.contains(work_id) {
+                tied.entry(work_id).or_default().extend(overlay.nodes.iter().map(|node| &node.id));
+            }
+        }
+        for span in &overlay.anchors {
+            if works.contains(span.anchor.doc_id.as_str()) {
+                tied.entry(&span.anchor.doc_id).or_default().insert(&span.target);
+            }
+        }
+    }
+    tied
+}
+
+/// The works that an overlay ties a node to, by covering them or by a link.
+pub(crate) fn works_tied_to<'a>(library: &'a LibraryState, node_id: &NodeId) -> BTreeSet<&'a str> {
+    let mut works: BTreeSet<&str> = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        if overlay.nodes.iter().any(|node| &node.id == node_id) {
+            works.extend(overlay.manifest.target_works.iter().map(String::as_str));
+        }
+        let links = overlay.anchors.iter().filter(|span| &span.target == node_id);
+        works.extend(links.map(|span| span.anchor.doc_id.as_str()));
+    }
+    works
+}
+
+/// Names of the nodes that no overlay ties to `work_id`.
+fn names_from_elsewhere<'a>(
+    library: &'a LibraryState,
+    work_id: &'a str,
+) -> BTreeMap<&'a NodeId, BTreeSet<&'a str>> {
+    let tied = nodes_tied_to(library, &BTreeSet::from([work_id])).remove(work_id);
+    let tied = tied.unwrap_or_default();
+    spellings_of(library, |node| !tied.contains(&node.id))
 }
 
 /// Rebuilds the links for every name the reader has confirmed, in memory only.
@@ -286,27 +318,15 @@ pub(crate) fn works_to_check(
     node_id: &NodeId,
     whole: &[&str],
 ) -> Vec<NameMatch> {
-    // Gathered once: going through the codex again for every book would take seconds.
-    let mut spellings: BTreeSet<&str> = BTreeSet::new();
-    let mut settled: BTreeSet<&str> = BTreeSet::new();
-    for overlay in library.overlays.values() {
-        for node in overlay.nodes.iter().filter(|node| &node.id == node_id) {
-            settled.extend(overlay.manifest.target_works.iter().map(String::as_str));
-            if node.kind != NodeKind::Passage {
-                spellings.extend(node.aliases.iter().chain([&node.label]).map(String::as_str));
-            }
-        }
-        let links = overlay.anchors.iter().filter(|span| &span.target == node_id);
-        settled.extend(links.map(|span| span.anchor.doc_id.as_str()));
-    }
-    if spellings.is_empty() {
+    let names = spellings_of(library, |node| &node.id == node_id);
+    if names.is_empty() {
         return Vec::new();
     }
+    let mut settled = works_tied_to(library, node_id);
     let answers = fold_events(&library.events).name_answers;
     let answered = answers.iter().filter(|(_, answers)| answers.contains_key(node_id));
     settled.extend(answered.map(|(work_id, _)| work_id.as_str()));
 
-    let names = BTreeMap::from([(node_id, spellings)]);
     let works = library.works.details().map(|(record, _)| record.work_id.as_str());
     works
         .filter(|work_id| !settled.contains(work_id))

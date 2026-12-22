@@ -9,8 +9,8 @@ use pinax_protocol::{
     OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
     check_answers, check_changes, check_differences, check_note_change,
     check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
-    link_confirmed_names, list_entries, list_notes, open_work, quotations_of, quote_for_sheet,
-    read_entry_change, resolve_codex,
+    link_confirmed_names, list_entries, list_notes, look_around_author, open_work, quotations_of,
+    quote_for_sheet, read_entry_change, read_words, resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, review_entry, search_work, validate_library,
@@ -481,11 +481,7 @@ pub fn dispatch_api(
             }
         }
         ("GET", "/api/v1/find") => {
-            // Versions are given as <work>/<version>, since a version's id is only its work's.
-            let prefer: Vec<(&str, &str)> = list_in(&query, "prefer")
-                .into_iter()
-                .filter_map(|item| item.split_once('/'))
-                .collect();
+            let prefer = preferred_versions(&query);
             let work_id = query.get("doc").map(String::as_str);
             let find = FindQuery {
                 text: query.get("q").map_or("", String::as_str),
@@ -514,6 +510,22 @@ pub fn dispatch_api(
                 Some(entry) => ApiResponse::json(200, &entry),
                 None => ApiResponse::error(404, format!("node '{node_id}' not found")),
             }
+        }
+        ("GET", p) if p.starts_with("/api/v1/words/") => {
+            let raw_id = percent_decode(&p["/api/v1/words/".len()..]);
+            let node_id = match raw_id.parse::<NodeId>() {
+                Ok(id) => id,
+                Err(msg) => return ApiResponse::error(400, msg),
+            };
+            let prefer = preferred_versions(&query);
+            match read_words(library, &node_id, &prefer, &list_in(&query, "whole")) {
+                Some(words) => ApiResponse::json(200, &words),
+                None => ApiResponse::error(404, format!("node '{node_id}' not found")),
+            }
+        }
+        ("GET", p) if p.starts_with("/api/v1/authors/") => {
+            let name = percent_decode(&p["/api/v1/authors/".len()..]);
+            ApiResponse::json(200, &look_around_author(library, &name))
         }
         ("GET", p) if p.starts_with("/api/v1/review/") => {
             let raw_id = percent_decode(&p["/api/v1/review/".len()..]);
@@ -1134,6 +1146,12 @@ fn parse_query(raw: &str) -> BTreeMap<String, String> {
 fn list_in<'a>(query: &'a BTreeMap<String, String>, name: &str) -> Vec<&'a str> {
     let items = query.get(name).map_or("", String::as_str).split(',');
     items.filter(|item| !item.is_empty()).collect()
+}
+
+/// The versions the reader would rather have quoted, each with its work, since a version's id is
+/// only that work's.
+fn preferred_versions(query: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
+    list_in(query, "prefer").into_iter().filter_map(|item| item.split_once('/')).collect()
 }
 
 fn percent_decode(input: &str) -> String {

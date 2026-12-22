@@ -19,6 +19,11 @@ struct Known {
     names: BTreeSet<String>,
 }
 
+/// Whether an entry is of someone who lived, one or several. A character in a book never did.
+pub(crate) fn is_of_people(id: &NodeId, kind: NodeKind) -> bool {
+    matches!(kind, NodeKind::Person | NodeKind::Group) && !matches!(id, NodeId::WorkScoped { .. })
+}
+
 /// What a name leads to.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Called<'a> {
@@ -93,12 +98,9 @@ impl Names {
         self.find_among(name, |_, _| true)
     }
 
-    /// The author of that name. A character in a book is never one.
+    /// The author of that name.
     pub(crate) fn find_author(&self, name: &str) -> Called<'_> {
-        self.find_among(name, |id, kind| {
-            matches!(kind, NodeKind::Person | NodeKind::Group)
-                && !matches!(id, NodeId::WorkScoped { .. })
-        })
+        self.find_among(name, is_of_people)
     }
 
     fn find_among(&self, name: &str, is_meant: fn(&NodeId, NodeKind) -> bool) -> Called<'_> {

@@ -497,6 +497,9 @@ These look across the whole library, where no one book is open. Each book then s
 - `list_entries()` → `EntryList`: every codex entry the reader has met, and how many they have not. An entry is `to_check` when a `draft` text of it can be checked now (§7.4), and `to_check_later` counts those with drafts further on alone. A `passage` node belongs to its edition's notes and is left out.
 - `review_entry(node_id, …)` → `EntryReview`: each text of an entry that the reader has reached, with their answer, the passages it rests on, and its other sources. Texts and passages further on are counted. A reader can ask for the passages of a work to be quoted to its end.
 - `describe_entry(node_id)` → `EntryView`: the card, each paragraph that mentions the entry, the entries tied to it by edges, and the books that use its name but have not been confirmed (§7.2), which a reader can ask to be quoted to their end. Also the `perspectives` on the entry and those it `holds`, by date, with a count of those still held back (§5.8), and for a person the works they `wrote`, by date. A work is theirs when one of its `authors` is the label or an alias of their entry and of no other person's. `LibraryOverview.authors` gives the same from the other side: every name that works are under, with those works by date, and the `entry` they are if the reader has met it. An author without an entry still has a page, which shows the works. So that a client can set the works against a life without reading dates itself, `WorkSummary` has the years they give: `written_in`, `from` one `to` another, where a century counts as a hundred, and `printed_in`, every year in which one of its versions gives a text that was `first_printed` then.
+  For a person it also gives who is `around` them (§8.2).
+- `look_around_author(name)` → `Around`: the same for an author without an entry.
+- `read_words(node_id, …)` → `Words`: what everyone writes about an entry (§8.2), by date, for each writer and work. It quotes the paragraphs from one version, which a reader can choose, and counts those `later`. A reader can ask for a work to be quoted to its end.
 - `resolve_node_at_marks(node_id)` → `ResolvedCard`: the card alone.
 - `list_notes()` → `NoteView[]`: every highlight and crystallized note with its quote and place, book by book in the order of the text. These are the reader's own, so no `limit` applies.
 
@@ -510,6 +513,16 @@ A library is meant to grow to thousands of works, so the files are laid out to l
 - **Recording an event** appends one line, then folds in that event. It never reads the library again.
 - **Reading a file that has changed** since the library was loaded means loading the library again before answering, because anchors were fitted to the text as it was.
 - **Searching every text**, or finding a name in all of them, may use an index. An index is derived: deleting it loses nothing, and it is rebuilt from the files.
+
+### 8.2 Who writes about whom
+
+`Around` says whom a person `writes_about`, those in the most works first, and who they are `written_about_by`, by date. It is worked out from the texts and never stored. An entry has this when its kind is `person` or `group` and it belongs to no one work, since the characters of a novel are not people its author writes about.
+
+- **What counts:** a paragraph that uses a name of the entry or has an anchor to it, in a work that an overlay ties to the entry (§7.2), and a paragraph with a quotation of something they wrote. A quotation counts only once it is checked (§7.3). Headings do not count, nor does what people write of themselves. Each work counts by the first of its versions that has any.
+- **Who wrote it:** the `authors` of the section (§3.2), or else of the work. When a work has several authors and names those of some sections but not of this one, it is nobody's. A section by someone who is not an author of the work, such as a letter reprinted in a later book, is left out too: the date of the book is not when they wrote it.
+- **What is asked:** a name that §7.2 still asks about is never listed as a relation. `names_to_check` counts the people it may mean, and `books_to_check` the other books that may mean an entry.
+
+An entry the reader has not met is left out of all of these.
 
 ## 9. Strict deterministic validation rules
 
