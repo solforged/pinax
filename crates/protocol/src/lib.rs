@@ -1,3 +1,4 @@
+pub mod details;
 pub mod interop;
 pub mod links;
 pub mod matches;
@@ -10,6 +11,9 @@ pub mod validate;
 pub mod wikidata;
 pub mod works;
 
+pub use details::{
+    Corrections, DetailChanges, DetailError, DetailField, DetailValue, check_changes,
+};
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
     parse_okf_page, render_promoted_okf_page,
