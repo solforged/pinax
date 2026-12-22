@@ -4,14 +4,15 @@ mod wikidata;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{
-    EpubIngestOptions, ImportReport, LeftOutReason, ingest_epub_file, write_ingested,
+    EpubIngestOptions, GlossaVersion, ImportReport, LeftOutReason, align, import_glossa,
+    ingest_epub_file, read_recipe, write_ingested,
 };
 use pinax_protocol::{
-    HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
+    Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
     check_wikidata_names, reanchor_overlay, resolve_hover, resolve_node, resolve_passage,
     resolve_rail, validate_library, wikidata_ids,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -70,6 +71,24 @@ enum Commands {
         /// Include boilerplate front/back matter (titlepage, imprint, colophon, uncopyright).
         #[arg(long)]
         include_boilerplate: bool,
+        /// Translator of this version (repeatable).
+        #[arg(long)]
+        translator: Vec<String>,
+        /// When this version was published.
+        #[arg(long)]
+        published: Option<String>,
+        /// Line this version up with the others by comparing it with this one, which must be in
+        /// the same language and know its places (e.g. murray-1924).
+        #[arg(long, value_name = "EDITION_ID")]
+        align_via: Option<String>,
+    },
+    /// Import the versions of a work from texts built by Glossa.
+    IngestGlossa {
+        /// Which columns make up the work (see recipes/).
+        recipe: PathBuf,
+        /// Glossa's folder, with its texts built.
+        #[arg(long)]
+        glossa: PathBuf,
     },
     /// Serve the local/Tailscale HTTP+JSON protocol daemon and optional built Web PWA.
     Serve {
@@ -223,6 +242,25 @@ fn print_report(report: &ImportReport) {
     }
 }
 
+fn ingest_glossa(
+    store: &LibraryStore,
+    recipe: &Path,
+    glossa: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let recipe = read_recipe(recipe)?;
+    for GlossaVersion { doc, places } in import_glossa(glossa, &recipe)? {
+        let dir = store.write_version(&recipe.work, &doc, &places)?;
+        println!(
+            "ingested '{}' -> {} ({} blocks)",
+            doc.manifest.title,
+            dir.display(),
+            doc.blocks.len()
+        );
+    }
+    println!("  left in Glossa: word analyses, introductions");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let host = cli.host.clone();
@@ -233,6 +271,9 @@ fn main() -> ExitCode {
         work_id,
         edition_id,
         include_boilerplate,
+        translator,
+        published,
+        align_via,
     } = cli.command
     {
         let opts = EpubIngestOptions {
@@ -240,9 +281,38 @@ fn main() -> ExitCode {
             edition_id,
             include_boilerplate,
         };
-        return match ingest_epub_file(&epub_path, &opts)
-            .and_then(|res| write_ingested(&store, &res).map(|dir| (res, dir)))
-        {
+        let mut res = match ingest_epub_file(&epub_path, &opts) {
+            Ok(res) => res,
+            Err(err) => {
+                eprintln!("pinax ingest: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let manifest = &mut res.doc.manifest;
+        manifest.published = published;
+        manifest
+            .contributors
+            .extend(translator.into_iter().map(|name| Contributor {
+                name,
+                role: ContributorRole::Translator,
+            }));
+        if let Some(via) = align_via {
+            let placed = store
+                .load_work(&work_id)
+                .map_err(|err| err.to_string())
+                .and_then(|work| align(&work, &via, &res.doc).map_err(|err| err.to_string()));
+            match placed {
+                Ok((info, places)) => {
+                    res.doc.manifest.places = Some(info);
+                    res.places = places;
+                }
+                Err(err) => {
+                    eprintln!("pinax ingest: cannot line this version up: {err}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        return match write_ingested(&store, &res).map(|dir| (res, dir)) {
             Ok((res, dir)) => {
                 println!(
                     "ingested '{}' -> {} ({} blocks, {} outline sections{})",
@@ -260,6 +330,16 @@ fn main() -> ExitCode {
             }
             Err(err) => {
                 eprintln!("pinax ingest: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
+    if let Commands::IngestGlossa { recipe, glossa } = &cli.command {
+        return match ingest_glossa(&store, recipe, glossa) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("pinax ingest-glossa: {err}");
                 ExitCode::FAILURE
             }
         };
@@ -298,7 +378,9 @@ fn main() -> ExitCode {
     };
 
     match cli.command {
-        Commands::Ingest { .. } | Commands::Serve { .. } => unreachable!(),
+        Commands::Ingest { .. } | Commands::IngestGlossa { .. } | Commands::Serve { .. } => {
+            unreachable!()
+        }
         Commands::Validate { json, wikidata } => {
             let mut report = validate_library(&library);
             let mut names_checked = None;

@@ -9,6 +9,7 @@ Pinax separates immutable canonical texts from composable standoff overlays (nes
 - `docs/spec.md` — Normative Pinax Protocol v1 bundle schemas, dual-key anchor resolution, 3-lens query contract, epistemic cascade, and Mneme/OKF interoperability.
 - `crates/protocol` (`pinax-protocol`) — Pure functional core: algebraic domain types, inline protocol link parsing, dual-key re-anchoring across editions, 3-lens resolution (`resolve_hover`, `resolve_rail`, `resolve_passage`, `resolve_codex`, `search_work`), strict anti-slop validation, Mneme v1 and OKF v0.3 codecs, plus a thin filesystem store.
 - `crates/ingest` (`pinax-ingest`) — Native EPUB 2/3 ingestor (EPUB 3 `nav` + EPUB 2 `toc.ncx`, UTF-8 inline emphasis marks, boilerplate filtering, and automatic editorial endnote overlay extraction). It reports how much of the book's text it kept, and writes nothing if text would be lost.
+  It also imports works from Glossa by recipe (`recipes/`), and finds where a translation without line numbers matches one that has them.
 - `crates/cli` (`pinax`) — Command-line verifier, EPUB ingestor (`pinax ingest`), query tool, and local/Tailscale HTTP+JSON daemon (`pinax serve`) over plain library bundles.
 - `web/` — Thin offline-capable Vite/TypeScript PWA with collapsible Table of Contents, chapter pagination (`[`/`]`), interval-split typography + highlight rendering, recursive Pillars-of-Eternity-2 nested hover tooltips, auto-following spoiler horizons, a 3-tab companion rail (`Context`, `Codex`, `Search`), and a library page that finds codex names shared between books and links them once you confirm them.
 - `fixtures/` — End-to-end sample library pairing intellectual history (*Main Currents of Marxism* + Marx's *Theses on Feuerbach*) and literary fiction (*The Brothers Karamazov* across two editions with patronymics and chapter-gated spoiler horizons).
@@ -19,7 +20,11 @@ Pinax separates immutable canonical texts from composable standoff overlays (nes
 nix develop -c cargo test --workspace
 nix develop -c cargo clippy --workspace --all-targets -- -D warnings
 nix develop -c bash -c 'cd web && bun install && bun run typecheck && bun run build'
-# Another translation of a book you have: same --work-id, new --edition-id.
+# A work with several versions, from texts built by Glossa (see recipes/).
+nix develop -c cargo run -p pinax -- --library .local/library ingest-glossa recipes/iliad.json --glossa ~/src/glossa
+# Another translation of a book you have: same --work-id, new --edition-id. If the work has numbering,
+# --align-via lines the new version up by comparing it with one in the same language that is placed.
+nix develop -c cargo run -p pinax -- --library .local/library ingest butler.epub --work-id iliad --edition-id butler-1898 --translator "Samuel Butler" --published 1898 --align-via murray-1924
 nix develop -c cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-id my-book --edition-id my-ed
 nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```

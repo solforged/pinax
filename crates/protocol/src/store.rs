@@ -198,6 +198,11 @@ impl LibraryStore {
         Ok(dir)
     }
 
+    /// Loads one work without the rest of the library.
+    pub fn load_work(&self, work_id: &str) -> Result<Work, StoreError> {
+        load_work(&self.library_root.join("docs").join(work_id))
+    }
+
     /// Reads the wiki pages again, after one was added.
     pub fn load_wiki(&self) -> Result<Vec<OkfPage>, StoreError> {
         self.wiki_root.as_deref().map_or(Ok(Vec::new()), load_wiki_pages)

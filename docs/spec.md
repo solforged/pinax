@@ -114,10 +114,12 @@ The text of an address runs from the place with the greatest address not after i
 - An address inside a `missing` range has no text here, and is shown as absent.
 - Text before the first place, such as a preface, has no address and belongs to its version alone.
 
+Where a version numbers its text differently from the work, its places hold the work's address and the block's `cite` holds the number it prints. The Vulgate's Mark 8.39 is a place for `9.1`, and its chapter 9 runs one verse behind from there.
+
 `PlacesInfo` in `doc.json` says how far to trust them:
 
 - `{ "source": "native" }`: the numbering came with the text.
-- `{ "source": "aligned", "via": "<edition_id>", "within": 3 }`: Pinax worked them out by comparing this version with `via`, which has its own numbering. Nearly all are right to within `within` steps of the last level.
+- `{ "source": "aligned", "via": "<edition_id>", "within": 3 }`: Pinax worked them out, by comparing this version with `via` or from sparser marks printed in it (Murray's *Iliad* numbers every fifth line). Nearly all are right to within `within` steps of the last level.
 
 Where a place may be off, a reader shows a longer passage: it widens the passage by `within` on each side and marks it as approximate. It never asks the user to line versions up. A better alignment replaces `places.jsonl` alone; texts, anchors, and events are untouched.
 

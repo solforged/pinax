@@ -555,6 +555,7 @@ version = "0.1.0"
 dependencies = [
  "pinax-protocol",
  "quick-xml",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror",

@@ -265,6 +265,11 @@ impl Places {
         })
     }
 
+    /// Every place, in text order.
+    pub fn points(&self) -> &[Place] {
+        &self.points
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }

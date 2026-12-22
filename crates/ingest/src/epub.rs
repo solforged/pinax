@@ -1,7 +1,8 @@
 use pinax_protocol::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, InlineMark,
     InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry, OverlayBundle, OverlayKind,
-    OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SourceFormat, SourceRef, SpanAnchor,
+    OverlayManifest, PlaceRow, Provenance, ReviewStatus, SCHEMA_VERSION, SourceFormat, SourceRef,
+    SpanAnchor,
     StoreError, TextQuoteSelector, WorkRecord, is_valid_id,
 };
 use quick_xml::Reader;
@@ -112,6 +113,8 @@ pub struct IngestResult {
     /// The work's record, for a work the library does not have yet.
     pub work: WorkRecord,
     pub doc: CanonicalDoc,
+    /// Where the work's addresses fall, once worked out.
+    pub places: Vec<PlaceRow>,
     pub notes_overlay: Option<OverlayBundle>,
     pub report: ImportReport,
 }
@@ -388,6 +391,7 @@ pub fn ingest_epub_reader<R: Read + Seek>(
     Ok(IngestResult {
         work,
         doc: CanonicalDoc { manifest, blocks },
+        places: Vec::new(),
         notes_overlay,
         report,
     })
@@ -401,7 +405,7 @@ pub fn write_ingested(
     if result.report.is_incomplete() {
         return Err(IngestError::Incomplete(result.report.clone()));
     }
-    let doc_dir = store.write_version(&result.work, &result.doc, &[])?;
+    let doc_dir = store.write_version(&result.work, &result.doc, &result.places)?;
     if let Some(ref ov) = result.notes_overlay {
         write_overlay(store.library_root(), ov)?;
     }
