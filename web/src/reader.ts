@@ -1,6 +1,7 @@
 import { type PassageLink, wirePassageLinks } from "./links";
 import { escapeHtml } from "./markdown";
 import { describeUse, isAboutRow, linkToQuote, quoteColumns, shortName } from "./quotes";
+import { isTabbed, renderTable } from "./tables";
 import type { TooltipStack } from "./tooltips";
 import type {
   Block,
@@ -220,14 +221,24 @@ function renderHeader(doc: DocView): string {
 /** A piece of the leading text carries `data-ord`; the rail, mark, and links follow those. */
 function renderPiece(text: TextView, piece: Piece, isLeading: boolean, margin = ""): string {
   const { block } = piece;
-  const inner = renderBlockText(
-    piece,
-    text.spans_by_block[block.id] ?? [],
-    text.inline_marks_by_block[block.id] ?? [],
-    text.highlights_by_block[block.id] ?? [],
-  );
-  const tag =
-    block.kind === "heading" ? "h2" : block.kind === "blockquote" ? "blockquote" : "p";
+  const render = (start: number, end: number): string =>
+    renderBlockText(
+      { block, start, end },
+      text.spans_by_block[block.id] ?? [],
+      text.inline_marks_by_block[block.id] ?? [],
+      text.highlights_by_block[block.id] ?? [],
+    );
+  const isTable = block.kind === "table" && isTabbed(block.text);
+  const inner = isTable
+    ? renderTable(block.text, render, piece.start, piece.end)
+    : render(piece.start, piece.end);
+  const tag = isTable
+    ? "div"
+    : block.kind === "heading"
+      ? "h2"
+      : block.kind === "blockquote"
+        ? "blockquote"
+        : "p";
   const place = isLeading
     ? ` data-ord="${block.ord}" data-section="${escapeHtml(block.section_id)}"`
     : "";

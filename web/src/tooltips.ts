@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { hrefOfEntry } from "./links";
 import { escapeHtml, plainText, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
+import { isTabbed, renderTable } from "./tables";
 import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard } from "./types";
 
 interface TooltipEntry {
@@ -15,6 +16,18 @@ export interface TooltipCallbacks {
   getContext: () => { docId: string | null; docTitle: string; horizon: HorizonParam };
   onJumpToPassage: (workId: string, locator: string) => void;
   onLibraryMutated: () => Promise<void>;
+}
+
+/** A note has the paragraphs and tables its text has; what an entry says is one paragraph. */
+function renderSummary(summary: string): string {
+  return summary
+    .split("\n\n")
+    .map((part) =>
+      isTabbed(part)
+        ? `<div class="tt-summary">${renderTable(part, (start, end) => renderProtocolMarkdown(part.slice(start, end)))}</div>`
+        : `<p class="tt-summary">${renderProtocolMarkdown(part)}</p>`,
+    )
+    .join("");
 }
 
 /**
@@ -233,7 +246,7 @@ export class TooltipStack {
         ${gatedHtml}
       </div>
       ${aliasesHtml}
-      <p class="tt-summary">${renderProtocolMarkdown(card.summary)}</p>
+      ${renderSummary(card.summary)}
       ${bodyHtml}
       <div class="tt-footer">
         <span class="tt-id">${escapeHtml(card.node_id)}</span>
@@ -348,7 +361,10 @@ export class TooltipStack {
       .map((blk) => {
         const isTarget = blk.id === passage.target_block_id;
         const cite = blk.cite ? `<span class="tt-cite">${escapeHtml(blk.cite)}</span> ` : "";
-        return `<p class="tt-passage-block${isTarget ? " is-target" : ""}">${cite}${escapeHtml(blk.text)}</p>`;
+        const text = isTabbed(blk.text)
+          ? renderTable(blk.text, (start, end) => escapeHtml(blk.text.slice(start, end)))
+          : escapeHtml(blk.text);
+        return `<div class="tt-passage-block${isTarget ? " is-target" : ""}">${cite}${text}</div>`;
       })
       .join("");
 
