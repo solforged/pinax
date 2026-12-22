@@ -1718,10 +1718,14 @@ fn neighbor_content_sections(
     (prev, next)
 }
 
-/// Nodes tied to `work_id`: linked from its text, or defined by an overlay that covers it.
+/// Nodes tied to `work_id`: linked from its text, or defined by an overlay that covers it. The
+/// footnotes of a version are not entries, and are left out.
 fn codex_node_ids<'a>(library: &'a LibraryState, work_id: &str) -> BTreeSet<&'a NodeId> {
     let mut ids = BTreeSet::new();
+    let mut notes = HashSet::new();
     for overlay in library.overlays.values() {
+        let is_note = |node: &&Node| node.kind == NodeKind::Passage;
+        notes.extend(overlay.nodes.iter().filter(is_note).map(|node| &node.id));
         let targets_work = overlay.manifest.target_works.iter().any(|w| w == work_id);
         for span in &overlay.anchors {
             if span.anchor.doc_id == work_id {
@@ -1732,6 +1736,7 @@ fn codex_node_ids<'a>(library: &'a LibraryState, work_id: &str) -> BTreeSet<&'a 
             ids.extend(overlay.nodes.iter().map(|node| &node.id));
         }
     }
+    ids.retain(|id| !notes.contains(id));
     ids
 }
 

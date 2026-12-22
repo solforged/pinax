@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
-    LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId,
+    LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NodeKind,
     NoteChange, NoteContent, NoteError, OkfPage,
     OpenError, OpenWork, OutlineEntry, PerspectiveView, PlaceRow, PlacesInfo, Provenance, Quotation,
     QuoteAnswer, QuoteUse,
@@ -9,7 +9,7 @@ use pinax_protocol::{
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
     check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
     open_work,
-    place_anchors, reanchor_overlay, resolve_hover, resolve_library_overview,
+    place_anchors, reanchor_overlay, resolve_codex, resolve_hover, resolve_library_overview,
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
 };
@@ -148,6 +148,29 @@ fn epistemic_cascade_curated_wiki_and_user_override_win() {
         overridden.summary,
         "Direct override from active reading session."
     );
+}
+
+#[test]
+fn a_footnote_opens_from_its_mark_and_is_not_a_codex_entry() {
+    const KOLAKOWSKI: &str = "kolakowski-main-currents-v1";
+    let all = HorizonCursor::Unrestricted;
+    let mut library = load_fixture_store().load().unwrap();
+    let hover = |library: &LibraryState| resolve_hover(library, KOLAKOWSKI, None, "ch06.p001", 15, &all);
+    let id = hover(&library)[0].node_id.clone();
+    let is_listed = |library: &LibraryState| {
+        let found = search_work(library, KOLAKOWSKI, None, "feuerbach", &all, 5).unwrap();
+        let in_codex = resolve_codex(library, KOLAKOWSKI, &all).iter().any(|c| c.node_id == id);
+        (in_codex, found.nodes.iter().any(|c| c.node_id == id))
+    };
+    assert_eq!(is_listed(&library), (true, true));
+
+    for node in library.overlays.values_mut().flat_map(|overlay| &mut overlay.nodes) {
+        if node.id == id {
+            node.kind = NodeKind::Passage;
+        }
+    }
+    assert_eq!(is_listed(&library), (false, false));
+    assert_eq!(hover(&library)[0].node_id, id);
 }
 
 #[test]
