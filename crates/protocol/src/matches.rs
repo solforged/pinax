@@ -112,10 +112,12 @@ fn find_mentions<'n, 'd>(
     names: &BTreeMap<&'n NodeId, BTreeSet<&str>>,
 ) -> BTreeMap<&'n NodeId, Vec<Mention<'d>>> {
     let mut by_opening: HashMap<Opening, Vec<(&'n NodeId, Name)>> = HashMap::new();
+    let mut initials: BTreeSet<char> = BTreeSet::new();
     for (&id, spellings) in names {
         for name in spellings.iter().map(|raw| Name::new(raw)) {
             let (letters, len) = opening(name.key.iter().copied());
             if len > 0 {
+                initials.insert(letters[0]);
                 by_opening.entry(letters).or_default().push((id, name));
             }
         }
@@ -130,7 +132,8 @@ fn find_mentions<'n, 'd>(
         for (start, c) in block.text.char_indices() {
             let starts_word = c.is_alphanumeric() && !in_word;
             in_word = c.is_alphanumeric();
-            if !starts_word {
+            // Most words begin like none of the names, when few are looked for.
+            if !starts_word || !key_char(c).is_some_and(|c| initials.contains(&c)) {
                 continue;
             }
             // A name shorter than an opening is under all its letters, so longer ones come first.
@@ -244,7 +247,11 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
 /// Lists the names in a work still to be answered, most mentioned first. An entry its own book has
 /// not introduced yet is left out until it has. Searches the whole text.
 pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
-    find_unanswered(library, work_id, names_from_elsewhere(library, work_id))
+    let mut names = names_from_elsewhere(library, work_id);
+    if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
+        names.retain(|id, _| !answered.contains_key(id));
+    }
+    match_names(library, work_id, &names)
 }
 
 /// Lists the codex names that a text not in the library uses, most mentioned first. Entries the
@@ -268,24 +275,40 @@ pub fn known_names(library: &LibraryState, doc: &CanonicalDoc) -> Vec<KnownName>
 /// The books that use a node's name without being tied to it, and where the reader has not said
 /// whether they mean it. Searches the whole text of each.
 pub(crate) fn works_to_check(library: &LibraryState, node_id: &NodeId) -> Vec<NameMatch> {
-    let works = library.works.details();
+    // Gathered once: going through the codex again for every book would take seconds.
+    let mut spellings: BTreeSet<&str> = BTreeSet::new();
+    let mut settled: BTreeSet<&str> = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        for node in overlay.nodes.iter().filter(|node| &node.id == node_id) {
+            settled.extend(overlay.manifest.target_works.iter().map(String::as_str));
+            if node.kind != NodeKind::Passage {
+                spellings.extend(node.aliases.iter().chain([&node.label]).map(String::as_str));
+            }
+        }
+        let links = overlay.anchors.iter().filter(|span| &span.target == node_id);
+        settled.extend(links.map(|span| span.anchor.doc_id.as_str()));
+    }
+    if spellings.is_empty() {
+        return Vec::new();
+    }
+    let answers = fold_events(&library.events).name_answers;
+    let answered = answers.iter().filter(|(_, answers)| answers.contains_key(node_id));
+    settled.extend(answered.map(|(work_id, _)| work_id.as_str()));
+
+    let names = BTreeMap::from([(node_id, spellings)]);
+    let works = library.works.details().map(|(record, _)| record.work_id.as_str());
     works
-        .flat_map(|(record, _)| {
-            let mut names = names_from_elsewhere(library, &record.work_id);
-            names.retain(|id, _| *id == node_id);
-            find_unanswered(library, &record.work_id, names)
-        })
+        .filter(|work_id| !settled.contains(work_id))
+        .flat_map(|work_id| match_names(library, work_id, &names))
         .collect()
 }
 
-fn find_unanswered(
+/// Finds which of the names a work uses, most mentioned first.
+fn match_names(
     library: &LibraryState,
     work_id: &str,
-    mut names: BTreeMap<&NodeId, BTreeSet<&str>>,
+    names: &BTreeMap<&NodeId, BTreeSet<&str>>,
 ) -> Vec<NameMatch> {
-    if let Some(answered) = fold_events(&library.events).name_answers.get(work_id) {
-        names.retain(|id, _| !answered.contains_key(id));
-    }
     if names.is_empty() {
         return Vec::new();
     }
@@ -295,7 +318,7 @@ fn find_unanswered(
     let limit = resolve_reading_position(library, work_id, None, None).map_or(0, |p| p.limit);
 
     let mut matches = Vec::new();
-    for (id, mentions) in find_mentions(doc, &names) {
+    for (id, mentions) in find_mentions(doc, names) {
         let Some(card) = resolve_node_at_marks(library, id).filter(|c| !c.spoiler_gated) else {
             continue;
         };
