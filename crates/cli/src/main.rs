@@ -1,5 +1,6 @@
 mod add;
 mod lookup;
+mod replace;
 mod serve;
 mod suggest;
 mod wikidata;

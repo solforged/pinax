@@ -61,7 +61,7 @@ pub use resolve::{
 pub use search::{SearchHitBlock, Snippet, fold_text};
 pub use sheets::SheetProblem;
 pub use shelf::Works;
-pub use store::{LibraryStore, Obstacle, RemovedBook, StoreError};
+pub use store::{LibraryStore, Obstacle, RemovedBook, StoreError, Text};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};
 pub use wikidata::{WikidataItem, check_wikidata_names, wikidata_ids};
 pub use works::{

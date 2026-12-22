@@ -1,5 +1,6 @@
 use crate::add::{AddBookReq, add_book, check_book};
 use crate::lookup::{LookUpReq, Question, look_up};
+use crate::replace::{ReplaceReq, put_back, replace_text};
 use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
@@ -708,10 +709,17 @@ pub fn dispatch_api(
                 &resolve_reading_position(library, &req.doc_id, edition, open),
             )
         }
-        ("POST", "/api/v1/books/check") => match check_book(library, body) {
-            Ok(check) => ApiResponse::json(200, &check),
-            Err(refusal) => refusal,
-        },
+        ("POST", "/api/v1/books/check") => {
+            let replaces = match query.get("replaces").map(|version| version.split_once('/')) {
+                Some(None) => return ApiResponse::error(400, "'replaces' must be work/edition"),
+                Some(version) => version,
+                None => None,
+            };
+            match check_book(library, body, replaces) {
+                Ok(check) => ApiResponse::json(200, &check),
+                Err(refusal) => refusal,
+            }
+        }
         ("GET", "/api/v1/books/removed") => match store.removed(library) {
             Ok(books) => ApiResponse::json(200, &books),
             Err(err) => ApiResponse::error(500, err.to_string()),
@@ -734,7 +742,7 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let back = store.put_back(library, &req.removed).and_then(|()| {
+            let back = put_back(library, store, &req.removed).and_then(|()| {
                 *library = store.load_placed()?;
                 Ok(serde_json::json!({ "ok": true }))
             });
@@ -749,6 +757,17 @@ pub fn dispatch_api(
             };
             match add_book(library, store, host, body, req) {
                 Ok(added) => ApiResponse::json(201, &added),
+                Err(refusal) => refusal,
+            }
+        }
+        ("POST", "/api/v1/books/replace") => {
+            let said = query.get("book").map_or("", String::as_str);
+            let req: ReplaceReq = match serde_json::from_str(said) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid 'book': {err}")),
+            };
+            match replace_text(library, store, body, &req) {
+                Ok(replaced) => ApiResponse::json(200, &replaced),
                 Err(refusal) => refusal,
             }
         }

@@ -443,7 +443,8 @@ pub fn write_ingested(
     Ok(doc_dir)
 }
 
-fn write_overlay(library_root: &Path, ov: &OverlayBundle) -> Result<PathBuf, IngestError> {
+/// Writes the footnotes that came with a book.
+pub fn write_overlay(library_root: &Path, ov: &OverlayBundle) -> Result<PathBuf, IngestError> {
     let ov_dir = library_root
         .join("overlays")
         .join(&ov.manifest.overlay_id);

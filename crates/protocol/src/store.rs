@@ -15,7 +15,7 @@ use crate::resolve::VersionSummary;
 use crate::sheets::{parse_sheet, read_sheets};
 use crate::shelf::Works;
 use crate::works::{Work, WorkError, WorkRecord};
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -61,7 +61,7 @@ pub enum StoreError {
     #[error("{0}")]
     Unreadable(String),
     #[error(
-        "{0} already holds a text from a different source file; use another edition id, or remove that directory first to replace the text"
+        "{0} already holds a text from a different source file; use another edition id, or replace the file on the work's About page"
     )]
     DifferentSource(PathBuf),
     #[error("no such work or version")]
@@ -72,7 +72,7 @@ pub enum StoreError {
     CannotGoBack(#[from] Obstacle),
 }
 
-/// What `remove` took out of the library, for `put_back` to return.
+/// What was taken out of the library, and can be put back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RemovedBook {
     pub id: String,
@@ -82,6 +82,8 @@ pub struct RemovedBook {
     pub authors: Vec<String>,
     /// Whether the whole work was removed, or only one version of it.
     pub is_whole: bool,
+    /// Whether the version has another text now, which this one would replace in turn.
+    pub is_replaced: bool,
     pub versions: Vec<VersionSummary>,
     /// Why it cannot go back as the library is now.
     pub obstacle: Option<Obstacle>,
@@ -254,6 +256,14 @@ impl LibraryStore {
                 return Err(StoreError::DifferentSource(dir));
             }
         }
+        self.write_texts(record, &[(doc.clone(), places.to_vec())])?;
+        Ok(dir)
+    }
+
+    /// Writes texts of one work with their places, over any the versions had. The whole work is
+    /// checked first, and `record` is written for one the library does not have.
+    fn write_texts(&self, record: &WorkRecord, texts: &[Text]) -> Result<(), StoreError> {
+        let work_dir = self.library_root.join("docs").join(&record.work_id);
         let record_path = work_dir.join("work.json");
         let is_new = !record_path.exists();
         let (record, mut docs) = if is_new {
@@ -261,37 +271,83 @@ impl LibraryStore {
         } else {
             read_work(&work_dir)?
         };
-        docs.retain(|(other, _)| other.manifest.edition_id != doc.manifest.edition_id);
-        docs.push((doc.clone(), places.to_vec()));
+        let is_written = |edition_id: &str| {
+            texts.iter().any(|(doc, _)| doc.manifest.edition_id == edition_id)
+        };
+        docs.retain(|(other, _)| !is_written(&other.manifest.edition_id));
+        docs.extend_from_slice(texts);
         let work = Work::new(record, docs).map_err(|source| StoreError::Work {
-            dir: dir.clone(),
+            dir: work_dir.clone(),
             source,
         })?;
 
-        fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
-            path: dir.clone(),
-            source,
-        })?;
-        write_jsonl(&dir.join("blocks.jsonl"), &doc.blocks)?;
-        let places_path = dir.join("places.jsonl");
-        if !places.is_empty() {
-            write_jsonl(&places_path, places)?;
-        } else if places_path.exists() {
-            fs::remove_file(&places_path).map_err(|source| StoreError::Io {
-                path: places_path,
+        for (doc, places) in texts {
+            let dir = work_dir.join(&doc.manifest.edition_id);
+            fs::create_dir_all(&dir).map_err(|source| StoreError::Io {
+                path: dir.clone(),
                 source,
             })?;
+            write_jsonl(&dir.join("blocks.jsonl"), &doc.blocks)?;
+            let places_path = dir.join("places.jsonl");
+            if !places.is_empty() {
+                write_jsonl(&places_path, places)?;
+            } else if places_path.exists() {
+                fs::remove_file(&places_path).map_err(|source| StoreError::Io {
+                    path: places_path,
+                    source,
+                })?;
+            }
+            write_json(&dir.join("doc.json"), &doc.manifest)?;
         }
-        write_json(&manifest_path, &doc.manifest)?;
         if is_new {
             write_json(&record_path, &work.record)?;
         }
-        Ok(dir)
+        Ok(())
     }
 
-    /// Takes a work, or one version of it, out of the library, with the footnotes that came with
-    /// it. The reader's notes and the codex stay. Everything goes to `removed/<id>/`, laid out as
-    /// it was, and `put_back` takes that id.
+    /// Writes texts of a work the library has. The first is that of the version being changed: the
+    /// text it had, if any, is set aside with its footnotes, and `bring_notes` then adds those of
+    /// the new one. The others are written over. Leaves everything as it was when any of it fails.
+    /// Gives the id of what was set aside.
+    pub fn swap_text(
+        &self,
+        library: &LibraryState,
+        record: &WorkRecord,
+        texts: &[Text],
+        now: DateTime<Utc>,
+        bring_notes: impl FnOnce() -> Result<(), StoreError>,
+    ) -> Result<Option<String>, StoreError> {
+        let work_dir = self.library_root.join("docs").join(&record.work_id);
+        let edition_id = &texts[0].0.manifest.edition_id;
+        let (_, mut before) = read_work(&work_dir)?;
+        let removed = before
+            .iter()
+            .any(|(doc, _)| doc.manifest.edition_id == *edition_id)
+            .then(|| self.set_aside(library, &record.work_id, Some(edition_id), now))
+            .transpose()?;
+
+        let written = self.write_texts(record, texts).and_then(|()| bring_notes());
+        if let Err(err) = written {
+            let dir = work_dir.join(edition_id);
+            if dir.exists() {
+                fs::remove_dir_all(&dir).map_err(|source| StoreError::Io { path: dir, source })?;
+            }
+            if let Some(id) = removed {
+                let aside = self.library_root.join("removed").join(id);
+                self.move_back(&aside, dirs_of(&aside.join("docs").join(&record.work_id))?)?;
+            }
+            let is_written_over = |edition_id: &str| {
+                texts[1..].iter().any(|(doc, _)| doc.manifest.edition_id == edition_id)
+            };
+            before.retain(|(doc, _)| is_written_over(&doc.manifest.edition_id));
+            self.write_texts(record, &before)?;
+            return Err(err);
+        }
+        Ok(removed)
+    }
+
+    /// Takes a work, or one version of it, out of the library. A version that others are lined up
+    /// with cannot go before them.
     pub fn remove(
         &self,
         library: &LibraryState,
@@ -300,22 +356,46 @@ impl LibraryStore {
         now: DateTime<Utc>,
     ) -> Result<String, StoreError> {
         let mut works = library.works.details();
-        let (record, versions) = works
-            .find(|(record, _)| record.work_id == work_id)
-            .ok_or(StoreError::NoSuchBook)?;
-        let mut book = Path::new("docs").join(work_id);
-        let mut id = format!("{}-{work_id}", now.format(REMOVED_AT));
-        if let Some(edition_id) = edition_id {
-            if !versions.iter().any(|version| version.edition_id == edition_id) {
-                return Err(StoreError::NoSuchBook);
-            }
+        let found = works.find(|(record, _)| record.work_id == work_id);
+        if let (Some((record, versions)), Some(edition_id)) = (found, edition_id) {
             let needed_by = versions_needing(record, versions, edition_id);
             if !needed_by.is_empty() {
                 return Err(StoreError::Needed(needed_by));
             }
-            book.push(edition_id);
-            id = format!("{id}-{edition_id}");
         }
+        self.set_aside(library, work_id, edition_id, now)
+    }
+
+    /// Moves a work, or one version of it, to `removed/<id>/`, laid out as it was, with the
+    /// footnotes that came with it. The reader's notes and the codex stay. `put_back` takes the id
+    /// this gives. A version that others need has to be written anew at once.
+    fn set_aside(
+        &self,
+        library: &LibraryState,
+        work_id: &str,
+        edition_id: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<String, StoreError> {
+        let mut works = library.works.details();
+        let (_, versions) = works
+            .find(|(record, _)| record.work_id == work_id)
+            .ok_or(StoreError::NoSuchBook)?;
+        let mut book = Path::new("docs").join(work_id);
+        let mut name = work_id.to_owned();
+        if let Some(edition_id) = edition_id {
+            if !versions.iter().any(|version| version.edition_id == edition_id) {
+                return Err(StoreError::NoSuchBook);
+            }
+            book.push(edition_id);
+            name = format!("{name}-{edition_id}");
+        }
+        // Two texts of a version may be swapped within one second.
+        let removed = self.library_root.join("removed");
+        let id = (0..)
+            .map(|later| now + TimeDelta::seconds(later))
+            .map(|at| format!("{}-{name}", at.format(REMOVED_AT)))
+            .find(|id| !removed.join(id).exists())
+            .expect("there is always another second");
 
         let came_with_it = |overlay: &&OverlayBundle| {
             let of_version = |span: &SpanAnchor| Some(span.anchor.edition_id.as_str()) == edition_id;
@@ -329,7 +409,7 @@ impl LibraryStore {
             .values()
             .filter(came_with_it)
             .map(|overlay| Path::new("overlays").join(&overlay.manifest.overlay_id));
-        let aside = self.library_root.join("removed").join(&id);
+        let aside = removed.join(&id);
         let moves: Vec<_> = std::iter::once(book)
             .chain(footnotes)
             .map(|path| (self.library_root.join(&path), aside.join(&path)))
@@ -372,28 +452,38 @@ impl LibraryStore {
         Ok(books)
     }
 
-    /// Undoes a `remove`.
-    pub fn put_back(&self, library: &LibraryState, id: &str) -> Result<(), StoreError> {
-        let book = self
-            .removed(library)?
-            .into_iter()
-            .find(|book| book.id == id)
-            .ok_or(StoreError::NoSuchBook)?;
-        if let Some(obstacle) = book.obstacle {
-            return Err(obstacle.into());
-        }
-        let aside = self.library_root.join("removed").join(id);
+    /// Reads the text of a removed version with the places it had.
+    pub fn read_removed_text(&self, book: &RemovedBook) -> Result<Text, StoreError> {
+        let aside = self.library_root.join("removed").join(&book.id);
+        let version = book.versions.first().ok_or(StoreError::NoSuchBook)?;
+        let dir = aside.join("docs").join(&book.work_id).join(&version.edition_id);
+        let manifest = read_json(&dir.join("doc.json"))?;
+        read_text(&dir, manifest)
+    }
+
+    /// Moves a removed work back to where it was.
+    pub fn put_back_work(&self, book: &RemovedBook) -> Result<(), StoreError> {
+        let aside = self.library_root.join("removed").join(&book.id);
         let work = aside.join("docs").join(&book.work_id);
-        let texts = if book.is_whole { vec![work] } else { dirs_of(&work)? };
-        let footnotes = dirs_of(&aside.join("overlays"))?;
+        self.move_back(&aside, vec![work])
+    }
+
+    /// Moves the footnotes of a removed version back, and drops its text, which `swap_text` has
+    /// written to the library.
+    pub fn put_back_notes(&self, book: &RemovedBook) -> Result<(), StoreError> {
+        self.move_back(&self.library_root.join("removed").join(&book.id), Vec::new())
+    }
+
+    /// Returns `texts` and all footnotes from the folder of a removal, and deletes it.
+    fn move_back(&self, aside: &Path, mut texts: Vec<PathBuf>) -> Result<(), StoreError> {
+        texts.extend(dirs_of(&aside.join("overlays"))?);
         let moves: Vec<_> = texts
             .into_iter()
-            .chain(footnotes)
-            .map(|dir| (dir.clone(), self.moved(&dir, &aside)))
+            .map(|dir| (dir.clone(), self.moved(&dir, aside)))
             .collect();
         move_all(&moves)?;
-        fs::remove_dir_all(&aside).map_err(|source| StoreError::Io {
-            path: aside,
+        fs::remove_dir_all(aside).map_err(|source| StoreError::Io {
+            path: aside.to_path_buf(),
             source,
         })
     }
@@ -649,17 +739,19 @@ fn read_details(dir: &Path) -> Result<(WorkRecord, Vec<(PathBuf, DocManifest)>),
     Ok((record, versions))
 }
 
-type WorkFiles = (WorkRecord, Vec<(CanonicalDoc, Vec<PlaceRow>)>);
+/// The text of a version, and where the work's addresses fall in it.
+pub type Text = (CanonicalDoc, Vec<PlaceRow>);
 
-fn read_work(dir: &Path) -> Result<WorkFiles, StoreError> {
+fn read_work(dir: &Path) -> Result<(WorkRecord, Vec<Text>), StoreError> {
     let (record, versions) = read_details(dir)?;
-    let mut docs = Vec::new();
-    for (dir, manifest) in versions {
-        let blocks = read_jsonl(&dir.join("blocks.jsonl"))?;
-        let places = read_jsonl_optional(&dir.join("places.jsonl"))?;
-        docs.push((CanonicalDoc { manifest, blocks }, places));
-    }
-    Ok((record, docs))
+    let texts = versions.into_iter().map(|(dir, manifest)| read_text(&dir, manifest));
+    Ok((record, texts.collect::<Result<_, _>>()?))
+}
+
+fn read_text(dir: &Path, manifest: DocManifest) -> Result<Text, StoreError> {
+    let blocks = read_jsonl(&dir.join("blocks.jsonl"))?;
+    let places = read_jsonl_optional(&dir.join("places.jsonl"))?;
+    Ok((CanonicalDoc { manifest, blocks }, places))
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {
@@ -810,13 +902,13 @@ fn read_removed(
         Some(Obstacle::NoWork)
     } else {
         manifests.iter().find_map(|manifest| match &manifest.places {
-            _ if has(&manifest.edition_id) => Some(Obstacle::InLibrary),
-            Some(PlacesInfo::Aligned { via, .. }) if !has(via) => {
+            Some(PlacesInfo::Aligned { via, .. }) if *via != manifest.edition_id && !has(via) => {
                 Some(Obstacle::NoVersion(via.clone()))
             }
             _ => None,
         })
     };
+    let is_replaced = !is_whole && manifests.iter().any(|version| has(&version.edition_id));
 
     let corrections = Corrections::new(&library.events);
     let record = record.map(|record| corrections.work(&record));
@@ -836,6 +928,7 @@ fn read_removed(
             .collect(),
         authors: record.map(|record| record.authors).unwrap_or_default(),
         is_whole,
+        is_replaced,
         obstacle,
     })
 }
