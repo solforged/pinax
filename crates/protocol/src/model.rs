@@ -978,12 +978,24 @@ impl UserEvent {
     }
 }
 
+/// A line of an event log that this version of Pinax cannot read, and leaves as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadEvent {
+    /// Path in the library.
+    pub path: String,
+    pub line: usize,
+    pub message: String,
+    /// Whether the line is broken, rather than written by a newer Pinax.
+    pub is_damaged: bool,
+}
+
 /// Complete in-memory view of a library plus optional curated OKF wiki pages.
 #[derive(Clone, Debug, Default)]
 pub struct LibraryState {
     pub works: Works,
     pub overlays: BTreeMap<String, OverlayBundle>,
     pub events: Vec<UserEvent>,
+    pub unread_events: Vec<UnreadEvent>,
     pub wiki_pages: Vec<crate::interop::OkfPage>,
     /// Anchors set aside by `place_anchors` because the loaded edition has no unique match.
     pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,

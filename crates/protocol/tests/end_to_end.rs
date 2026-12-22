@@ -14,6 +14,7 @@ use pinax_protocol::{
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
 };
+use std::fs;
 use std::path::PathBuf;
 
 fn repo_root() -> PathBuf {
@@ -1578,4 +1579,43 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     readings[1].body_file = Some("bodies/none.md".into());
     let report = validate_library(&broken);
     assert_eq!((report.errors(), report.warnings()), (5, 1), "{:?}", report.issues);
+}
+
+#[test]
+fn a_line_that_cannot_be_read_leaves_the_rest_of_the_logs() {
+    let root = std::env::temp_dir().join(format!("pinax-logs-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let events = root.join("events");
+    fs::create_dir_all(&events).unwrap();
+    let mine = events.join("laptop-2026-12.jsonl");
+    let promoted = |minute: u32| UserEvent::PromoteWiki {
+        schema: 1,
+        ts: format!("2026-12-21T10:{minute:02}:00Z").parse().unwrap(),
+        host: "laptop".into(),
+        node_id: "wd:Q9061".parse().unwrap(),
+        rel_path: "entities/karl-marx.md".into(),
+    };
+    let store = LibraryStore::new(root.clone(), None, "laptop".into());
+    store.append_event(&promoted(1)).unwrap();
+    // A crash cut this line short, inside a letter of two bytes.
+    let mut log = fs::read(&mine).unwrap();
+    log.extend(b"{\"op\":\"promote_wiki\",\"host\":\"\xC3");
+    fs::write(&mine, log).unwrap();
+    // The phone has a newer Pinax.
+    let newer = r#"{"op":"read_aloud","schema":1,"ts":"2027-01-01T00:00:00Z","host":"phone"}"#;
+    fs::write(events.join("phone-2027-01.jsonl"), newer).unwrap();
+
+    store.append_event(&promoted(2)).unwrap();
+    let library = store.load().unwrap();
+    assert_eq!(library.events, [promoted(1), promoted(2)]);
+    let unread: Vec<_> = library
+        .unread_events
+        .iter()
+        .map(|unread| (unread.path.as_str(), unread.line, unread.is_damaged))
+        .collect();
+    let expected = [("events/laptop-2026-12.jsonl", 2, true), ("events/phone-2027-01.jsonl", 1, false)];
+    assert_eq!(unread, expected);
+    let report = validate_library(&library);
+    assert_eq!((report.errors(), report.warnings()), (1, 1));
+    let _ = fs::remove_dir_all(&root);
 }

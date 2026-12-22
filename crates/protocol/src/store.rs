@@ -7,7 +7,7 @@ use crate::interop::{
 use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
-    OverlayManifest, Quotation, SCHEMA_VERSION, SpanAnchor, UserEvent,
+    OverlayManifest, Quotation, SCHEMA_VERSION, SpanAnchor, UnreadEvent, UserEvent,
 };
 use crate::places::{PlaceRow, PlacesInfo};
 use crate::reanchor::place_anchors;
@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use thiserror::Error;
@@ -182,8 +182,12 @@ impl LibraryStore {
         if events_dir.exists() {
             for entry in sorted_dir_entries(&events_dir)? {
                 if entry.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                    let evs: Vec<UserEvent> = read_jsonl(&entry)?;
-                    state.events.extend(evs);
+                    let name = entry.strip_prefix(&self.library_root).unwrap_or(&entry);
+                    let raw = fs::read(&entry).map_err(|source| StoreError::Io {
+                        path: entry.clone(),
+                        source,
+                    })?;
+                    read_log(&name.display().to_string(), &raw, &mut state);
                 }
             }
         }
@@ -518,6 +522,12 @@ impl LibraryStore {
             source,
         })?;
         line.push('\n');
+        if ends_mid_line(&path).map_err(|source| StoreError::Io {
+            path: path.clone(),
+            source,
+        })? {
+            line.insert(0, '\n');
+        }
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
@@ -970,6 +980,40 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, StoreError> {
         path: path.to_path_buf(),
         source,
     })
+}
+
+/// Reads an event log. Another device may have a newer Pinax, whose events this one does not know,
+/// and a crash can cut a line short. Neither keeps the rest from being read.
+fn read_log(name: &str, raw: &[u8], state: &mut LibraryState) {
+    for (at, line) in raw.split(|byte| *byte == b'\n').enumerate() {
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        match serde_json::from_slice(line) {
+            Ok(event) => state.events.push(event),
+            Err(err) => state.unread_events.push(UnreadEvent {
+                path: name.to_owned(),
+                line: at + 1,
+                message: err.to_string(),
+                is_damaged: !err.is_data(),
+            }),
+        }
+    }
+}
+
+/// Whether the last line of a file was cut short, so that more would run on from it.
+fn ends_mid_line(path: &Path) -> io::Result<bool> {
+    let mut file = match fs::File::open(path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        file => file?,
+    };
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 fn read_jsonl_optional<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>, StoreError> {

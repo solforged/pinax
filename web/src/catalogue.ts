@@ -488,6 +488,21 @@ function renderUnread(library: LibraryOverview): string {
   return `<p class="shelf-note" role="status">Something in the library has changed but can’t be read yet: ${escapeHtml(library.unread_changes)}</p>`;
 }
 
+/** Tells of lines in the event logs that could not be read. */
+function renderUnreadEvents({ unread_events }: LibraryOverview): string {
+  const damaged = unread_events.filter((unread) => unread.is_damaged);
+  const newer = unread_events.length - damaged.length;
+  const about = [
+    newer > 0
+      ? `${countOf(newer, "thing", "things")} you did on another device can’t show here until this Pinax is updated. Nothing is lost.`
+      : "",
+    damaged.length > 0
+      ? `${countOf(damaged.length, "line of your reading log is", "lines of your reading log are")} damaged and left out: ${damaged.map(({ path, line }) => `${path}, line ${line}`).join("; ")}.`
+      : "",
+  ].filter(Boolean);
+  return about.map((text) => `<p class="shelf-note" role="status">${escapeHtml(text)}</p>`).join("");
+}
+
 function renderUnplaced(library: LibraryOverview): string {
   if (library.unplaced.length === 0) return "";
   const items = library.unplaced
@@ -673,6 +688,7 @@ export function renderCatalogue(
       <div class="shelf">
         <header class="shelf-bar"><h1>Library</h1>${addButton}</header>
         ${renderUnread(library)}
+        ${renderUnreadEvents(library)}
         <p class="shelf-note">No books yet.</p>
         ${renderRemoved(removed)}
       </div>`;
@@ -698,6 +714,7 @@ export function renderCatalogue(
         ${addButton}
       </header>
       ${renderUnread(library)}
+      ${renderUnreadEvents(library)}
       <div class="shelf-now-slot"></div>
       ${renderFilters(works)}
       <table class="catalogue" role="table">

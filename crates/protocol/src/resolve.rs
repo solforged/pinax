@@ -7,7 +7,7 @@ use crate::model::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, EdgeKind,
     HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
     NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan,
-    UserEvent,
+    UnreadEvent, UserEvent,
 };
 use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
@@ -1089,6 +1089,7 @@ pub struct LibraryOverview {
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
     pub sheet_problems: Vec<SheetProblem>,
+    pub unread_events: Vec<UnreadEvent>,
     /// Why files changed since the library was loaded are not shown yet.
     pub unread_changes: Option<String>,
 }
@@ -1303,6 +1304,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
         sheet_problems: library.sheet_problems.clone(),
+        unread_events: library.unread_events.clone(),
         unread_changes: library.unread_changes.clone(),
     }
 }
