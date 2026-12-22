@@ -1,9 +1,9 @@
 use pinax_protocol::{
-    AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, InlineMark,
-    InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry, OverlayBundle, OverlayKind,
-    OverlayManifest, PlaceRow, Provenance, ReviewStatus, SCHEMA_VERSION, SourceFormat, SourceRef,
-    SpanAnchor,
-    StoreError, TextQuoteSelector, WorkRecord, is_valid_id,
+    AnchorRole, Block, BlockKind, CanonicalDoc, Contributor, ContributorRole, DocManifest,
+    DualKeyAnchor, InlineMark, InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry,
+    OverlayBundle, OverlayKind, OverlayManifest, PlaceRow, Provenance, ReviewStatus,
+    SCHEMA_VERSION, SourceFormat, SourceRef, SpanAnchor, StoreError, TextQuoteSelector, WorkRecord,
+    is_valid_id,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -369,7 +369,7 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         edition_id: opts.edition_id.clone(),
         title,
         name: None,
-        contributors: Vec::new(),
+        contributors: opf.contributors,
         language: opf.language.unwrap_or_else(|| "en".to_owned()),
         published: None,
         license: None,
@@ -555,11 +555,68 @@ struct OpfManifestItem {
 struct ParsedOpf {
     title: Option<String>,
     authors: Vec<String>,
+    contributors: Vec<Contributor>,
     language: Option<String>,
     manifest: BTreeMap<String, OpfManifestItem>,
     spine: Vec<String>,
     nav_path: Option<String>,
     ncx_path: Option<String>,
+}
+
+/// Someone credited in a book's metadata, with the roles it gives them, as MARC relator codes.
+struct Person {
+    id: Option<String>,
+    name: String,
+    is_creator: bool,
+    roles: Vec<String>,
+}
+
+impl Person {
+    fn new(e: &BytesStart<'_>, is_creator: bool) -> Self {
+        Self {
+            id: attr_value(e, b"id"),
+            name: String::new(),
+            is_creator,
+            // EPUB 2 gives the one role here; EPUB 3 gives any number in elements of their own.
+            roles: attr_value_local(e, b"role").into_iter().collect(),
+        }
+    }
+
+    fn has_role(&self, code: &str) -> bool {
+        self.roles.iter().any(|role| role == code)
+    }
+
+    fn contributes_as(&self) -> Option<ContributorRole> {
+        if self.has_role("trl") {
+            Some(ContributorRole::Translator)
+        } else if self.has_role("edt") {
+            Some(ContributorRole::Editor)
+        } else {
+            None
+        }
+    }
+
+    /// Some books list a translator as a second creator.
+    fn is_author(&self) -> bool {
+        self.is_creator && (self.contributes_as().is_none() || self.has_role("aut"))
+    }
+}
+
+/// Tells authors from translators and editors, leaving out artists, publishers and the like.
+fn credit(people: Vec<Person>) -> (Vec<String>, Vec<Contributor>) {
+    let mut authors = Vec::new();
+    let mut contributors = Vec::new();
+    for person in people {
+        if person.is_author() {
+            authors.push(person.name);
+        } else if let Some(role) = person.contributes_as() {
+            contributors.push(Contributor {
+                name: person.name,
+                role,
+            });
+        }
+    }
+    (authors, contributors)
 }
 
 struct TocEntry {
@@ -618,13 +675,15 @@ fn parse_opf(xml: &str, opf_dir: &str) -> Result<ParsedOpf, IngestError> {
     let mut buf = Vec::new();
 
     let mut title = None;
-    let mut authors = Vec::new();
+    let mut people: Vec<Person> = Vec::new();
     let mut language = None;
     let mut manifest = BTreeMap::new();
     let mut spine = Vec::new();
     let mut nav_path = None;
     let mut ncx_id = None;
     let mut current_meta: Option<&'static str> = None;
+    let mut role_of: Option<String> = None;
+    let mut roles: Vec<(String, String)> = Vec::new();
     let mut meta_buf = String::new();
 
     loop {
@@ -637,8 +696,14 @@ fn parse_opf(xml: &str, opf_dir: &str) -> Result<ParsedOpf, IngestError> {
                         current_meta = Some("title");
                         meta_buf.clear();
                     }
-                    b"creator" => {
-                        current_meta = Some("creator");
+                    b"creator" | b"contributor" => {
+                        people.push(Person::new(&e, name == b"creator"));
+                        current_meta = Some("person");
+                        meta_buf.clear();
+                    }
+                    b"meta" if attr_value(&e, b"property").as_deref() == Some("role") => {
+                        role_of = attr_value(&e, b"refines");
+                        current_meta = Some("role");
                         meta_buf.clear();
                     }
                     b"language" => {
@@ -682,12 +747,24 @@ fn parse_opf(xml: &str, opf_dir: &str) -> Result<ParsedOpf, IngestError> {
             Ok(Event::End(e)) => {
                 let qn = e.name();
                 let name = local_name(qn.as_ref());
-                if matches!(name, b"title" | b"creator" | b"language") {
+                if matches!(
+                    name,
+                    b"title" | b"creator" | b"contributor" | b"language" | b"meta"
+                ) {
                     let clean = collapse_ws(&meta_buf);
                     if !clean.is_empty() {
                         match current_meta {
                             Some("title") if title.is_none() => title = Some(clean),
-                            Some("creator") => authors.push(clean),
+                            Some("person") => {
+                                if let Some(person) = people.last_mut() {
+                                    person.name = clean;
+                                }
+                            }
+                            Some("role") => {
+                                if let Some(id) = role_of.take() {
+                                    roles.push((id, clean));
+                                }
+                            }
                             Some("language") if language.is_none() => language = Some(clean),
                             _ => {}
                         }
@@ -703,6 +780,16 @@ fn parse_opf(xml: &str, opf_dir: &str) -> Result<ParsedOpf, IngestError> {
         buf.clear();
     }
 
+    people.retain(|person| !person.name.is_empty());
+    for person in &mut people {
+        let Some(id) = &person.id else { continue };
+        let own = roles
+            .iter()
+            .filter(|(refines, _)| refines.strip_prefix('#') == Some(id));
+        person.roles.extend(own.map(|(_, role)| role.clone()));
+    }
+    let (authors, contributors) = credit(people);
+
     let ncx_path = ncx_id
         .and_then(|id| manifest.get(&id))
         .map(|it| it.zip_path.clone())
@@ -716,6 +803,7 @@ fn parse_opf(xml: &str, opf_dir: &str) -> Result<ParsedOpf, IngestError> {
     Ok(ParsedOpf {
         title,
         authors,
+        contributors,
         language,
         manifest,
         spine,
@@ -1912,6 +2000,56 @@ mod tests {
             .insert(ov.manifest.overlay_id.clone(), ov);
         let report = validate_library(&lib);
         assert_eq!(report.errors(), 0, "issues: {:?}", report.issues);
+    }
+
+    #[test]
+    fn translators_and_editors_are_told_from_authors() {
+        let credits = |metadata: &str| {
+            let xml = format!("<package><metadata>{metadata}</metadata></package>");
+            let opf = parse_opf(&xml, "").unwrap();
+            let others: Vec<_> = opf
+                .contributors
+                .into_iter()
+                .map(|c| (c.name, c.role))
+                .collect();
+            (opf.authors, others)
+        };
+        let translator = |name: &str| (name.to_owned(), ContributorRole::Translator);
+
+        // EPUB 3, with several roles for one person, and people who are neither.
+        assert_eq!(
+            credits(
+                r##"<dc:creator id="author">Fyodor Dostoevsky</dc:creator>
+                <meta property="role" refines="#author" scheme="marc:relators">aut</meta>
+                <dc:contributor id="translator">Constance Garnett</dc:contributor>
+                <meta property="file-as" refines="#translator">Garnett, Constance</meta>
+                <meta property="role" refines="#translator" scheme="marc:relators">ann</meta>
+                <meta property="role" refines="#translator" scheme="marc:relators">trl</meta>
+                <dc:contributor id="artist">Gustave Courbet</dc:contributor>
+                <meta property="role" refines="#artist" scheme="marc:relators">art</meta>"##
+            ),
+            (vec!["Fyodor Dostoevsky".to_owned()], vec![translator("Constance Garnett")])
+        );
+        // EPUB 2, with the translator listed as a creator.
+        assert_eq!(
+            credits(
+                r#"<dc:creator opf:role="aut">Franz Kafka</dc:creator>
+                <dc:creator opf:role="trl">David Wyllie</dc:creator>
+                <dc:contributor opf:role="edt">Max Brod</dc:contributor>"#
+            ),
+            (
+                vec!["Franz Kafka".to_owned()],
+                vec![
+                    translator("David Wyllie"),
+                    ("Max Brod".to_owned(), ContributorRole::Editor)
+                ]
+            )
+        );
+        // No roles at all.
+        assert_eq!(
+            credits("<dc:creator>Herman Melville</dc:creator><dc:contributor>A Library</dc:contributor>"),
+            (vec!["Herman Melville".to_owned()], vec![])
+        );
     }
 
     /// Texts of the blocks in one page's body, with a mark for those outside a paragraph tag.

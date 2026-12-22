@@ -71,7 +71,7 @@ enum Commands {
         /// Include boilerplate front/back matter (titlepage, imprint, colophon, uncopyright).
         #[arg(long)]
         include_boilerplate: bool,
-        /// Translator of this version (repeatable).
+        /// Translator of this version, in place of any the file names (repeatable).
         #[arg(long)]
         translator: Vec<String>,
         /// When this version was published.
@@ -300,12 +300,17 @@ fn main() -> ExitCode {
         };
         let manifest = &mut res.doc.manifest;
         manifest.published = published;
-        manifest
-            .contributors
-            .extend(translator.into_iter().map(|name| Contributor {
-                name,
-                role: ContributorRole::Translator,
-            }));
+        if !translator.is_empty() {
+            manifest
+                .contributors
+                .retain(|person| person.role != ContributorRole::Translator);
+            manifest
+                .contributors
+                .extend(translator.into_iter().map(|name| Contributor {
+                    name,
+                    role: ContributorRole::Translator,
+                }));
+        }
         if let Some(via) = align_via {
             let placed = store
                 .load_work(&work_id)
