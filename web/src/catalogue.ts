@@ -1,5 +1,6 @@
 import { type DetailEdit, isOpen, openQuestion, renderAsk } from "./details";
 import { hrefOfItem, hrefOfWork, renderAuthors } from "./links";
+import { fillLongTable, type LongTable } from "./long-table";
 import { escapeHtml } from "./markdown";
 import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
@@ -141,7 +142,12 @@ function searchText(work: WorkSummary): string {
   return fold([work.title, work.original_title ?? "", ...work.authors, ...versions].join("\n"));
 }
 
-function isListed(work: WorkSummary, text: string): boolean {
+/** The words to find in every work listed. */
+function wordsTyped(): string[] {
+  return fold(view.query).split(/\s+/);
+}
+
+function isListed(work: WorkSummary, text: string, words: string[]): boolean {
   const { originals, translations } = holdingsOf(work);
   const held: Record<HeldFilter, boolean> = {
     any: true,
@@ -156,9 +162,7 @@ function isListed(work: WorkSummary, text: string): boolean {
       (view.which === "open" && isOpen(work)) ||
       work.shelves.some((shelf) => view.which === SHELF + shelf)) &&
     (view.language === "any" || (work.language ?? "") === view.language) &&
-    fold(view.query)
-      .split(/\s+/)
-      .every((word) => text.includes(word))
+    words.every((word) => text.includes(word))
   );
 }
 
@@ -623,6 +627,20 @@ function renderPanel(work: WorkSummary, workCount: number): string {
     </section>`;
 }
 
+/** The works on the page, in the order they are listed, and the table they are in. */
+let onPage: { listed: WorkSummary[]; table: LongTable } | null = null;
+
+/** The row of a work, also when it is far from the screen; null when the list leaves it out. */
+export function rowOf(workId: string): HTMLElement | null {
+  const index = onPage?.listed.findIndex((work) => work.work_id === workId) ?? -1;
+  return index < 0 ? null : onPage!.table.draw(index);
+}
+
+/** Fills the part of the list on screen, once the page has been scrolled to its place. */
+export function drawWorksInView(): void {
+  onPage?.table.drawNear();
+}
+
 /** Selects a work, which the list then holds even if it was narrowed to others. */
 export function selectWork(workId: string): void {
   view.selected = workId;
@@ -669,6 +687,8 @@ export function renderCatalogue(
   removed: RemovedBook[] | null,
   cb: CatalogueCallbacks,
 ): void {
+  onPage?.table.stop();
+  onPage = null;
   const works = library.docs;
   const isDetails = view.layout === "details" && works.length > 0;
   container.classList.toggle("is-details", isDetails);
@@ -699,7 +719,7 @@ export function renderCatalogue(
 
   const searchTexts = new Map(works.map((work) => [work, searchText(work)]));
   const selected = works.find((work) => work.work_id === view.selected);
-  if (view.mustList && selected && !isListed(selected, searchTexts.get(selected)!)) {
+  if (view.mustList && selected && !isListed(selected, searchTexts.get(selected)!, wordsTyped())) {
     Object.assign(view, { query: "", which: "any", language: "any", held: "any" });
   }
   view.mustList = false;
@@ -719,9 +739,8 @@ export function renderCatalogue(
       ${renderFilters(works)}
       <table class="catalogue" role="table">
         <thead role="rowgroup">
-          <tr role="row">${renderHead()}</tr>
+          <tr role="row" aria-rowindex="1">${renderHead()}</tr>
         </thead>
-        <tbody role="rowgroup"></tbody>
       </table>
       ${renderUnplaced(library)}
       ${library.sheet_problems.length > 0 ? `<div class="shelf-note">${renderSheetProblems(library.sheet_problems)}</div>` : ""}
@@ -732,28 +751,27 @@ export function renderCatalogue(
 
   const find = <T extends HTMLElement>(selector: string): T =>
     container.querySelector<T>(selector)!;
-  const body = find("tbody");
+  const table = find<HTMLTableElement>(".catalogue");
   const count = find(".shelf-count");
   const now = find(".shelf-now-slot");
   const panel = find(".work-panel");
   const shelves = shelvesOf(works);
   let listed: WorkSummary[] = [];
 
-  const markSelected = (): void => {
-    for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {
-      const isSelected = row.dataset.work === view.selected;
-      row.classList.toggle("is-selected", isSelected);
-      row.querySelector(".row-select")!.setAttribute("aria-pressed", String(isSelected));
+  /** Shows which rows are ticked among the details, or else which one is selected. */
+  const markRows = (rows: HTMLElement): void => {
+    for (const row of rows.querySelectorAll<HTMLElement>("[data-work]")) {
+      const id = row.dataset.work!;
+      const isOn = isDetails ? view.ticked.has(id) : id === view.selected;
+      row.classList.toggle("is-selected", isOn);
+      if (isDetails) row.querySelector("input")!.checked = isOn;
+      else row.querySelector(".row-select")!.setAttribute("aria-pressed", String(isOn));
     }
   };
 
   const isTicked = (work: WorkSummary): boolean => view.ticked.has(work.work_id);
   const markTicked = (): void => {
-    for (const row of body.querySelectorAll<HTMLElement>("[data-work]")) {
-      const isOn = view.ticked.has(row.dataset.work!);
-      row.classList.toggle("is-selected", isOn);
-      row.querySelector("input")!.checked = isOn;
-    }
+    markRows(table);
     const all = find<HTMLInputElement>(".tick-all");
     const shown = listed.filter(isTicked).length;
     all.checked = shown > 0 && shown === listed.length;
@@ -941,22 +959,35 @@ export function renderCatalogue(
     focusLost("[data-rename]");
   };
 
+  let inOrder: { sorting: Sorting; works: WorkSummary[] } | null = null;
   const drawList = (): void => {
-    listed = works
-      .filter((work) => isListed(work, searchTexts.get(work)!))
-      .sort((a, b) => compareWorks(view.sorting, a, b));
-    const authors = listed.map((work) => work.authors.join(", "));
+    const { sorting } = view;
+    // Not for every letter typed in the filter.
+    if (inOrder?.sorting !== sorting) {
+      inOrder = { sorting, works: [...works].sort((a, b) => compareWorks(sorting, a, b)) };
+    }
+    const words = wordsTyped();
+    listed = inOrder.works.filter((work) => isListed(work, searchTexts.get(work)!, words));
     const isSameAuthor = (i: number): boolean =>
-      view.sorting === "author" && i > 0 && authors[i] === authors[i - 1];
-    body.innerHTML =
-      listed
-        .map((work, i) => (isDetails ? renderDetailRow(work) : renderRow(work, isSameAuthor(i))))
-        .join("") ||
-      `<tr role="row"><td role="cell" colspan="7" class="is-absent">No works match.</td></tr>`;
+      sorting === "author" &&
+      i > 0 &&
+      listed[i]!.authors.join(", ") === listed[i - 1]!.authors.join(", ");
+    const renderListed = (i: number): string =>
+      isDetails ? renderDetailRow(listed[i]!) : renderRow(listed[i]!, isSameAuthor(i));
+    const none = `<tr role="row"><td role="cell" colspan="8" class="is-absent">No works match.</td></tr>`;
+    onPage?.table.stop();
+    onPage = {
+      listed,
+      table: fillLongTable(table, {
+        look: listed.length > 0 ? view.layout : "none",
+        keys: listed.length > 0 ? listed.map((work) => work.work_id) : [""],
+        renderRow: listed.length > 0 ? renderListed : () => none,
+        onDrawn: markRows,
+      }),
+    };
     const all = countOf(works.length, "work", "works");
     count.textContent = listed.length < works.length ? `${listed.length} of ${all}` : all;
     if (isDetails) markTicked();
-    else markSelected();
   };
 
   const drawPanel = (): void => {
@@ -969,7 +1000,7 @@ export function renderCatalogue(
         drawPanel();
         panel.querySelector<HTMLElement>(`input[value="${CSS.escape(box.value)}"]`)?.focus();
         now.innerHTML = renderNow(works);
-        body
+        table
           .querySelector(`[data-work="${CSS.escape(work.work_id)}"] .cat-title`)
           ?.setAttribute("href", linkTo(work.work_id, chosen));
       });
@@ -1010,9 +1041,10 @@ export function renderCatalogue(
   renaming.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") closeRename();
   });
-  body.addEventListener("change", (ev) => {
+  table.addEventListener("change", (ev) => {
     const box = ev.target as HTMLInputElement;
-    const id = box.closest<HTMLElement>("[data-work]")!.dataset.work!;
+    const id = box.closest<HTMLElement>("[data-work]")?.dataset.work;
+    if (id === undefined) return; // The one that ticks them all.
     if (box.checked) view.ticked.add(id);
     else view.ticked.delete(id);
     markTicked();
@@ -1025,7 +1057,7 @@ export function renderCatalogue(
     }
     markTicked();
   });
-  body.addEventListener("click", (ev) => {
+  table.addEventListener("click", (ev) => {
     const gap = (ev.target as HTMLElement).closest("[data-look-up]");
     if (gap) cb.onLookUp([gap.closest<HTMLElement>("[data-work]")!.dataset.work!]);
     const ask = (ev.target as HTMLElement).closest<HTMLElement>("[data-ask]");
@@ -1039,7 +1071,7 @@ export function renderCatalogue(
     const button = (ev.target as HTMLElement).closest(".row-select");
     if (!button) return;
     view.selected = button.closest<HTMLElement>("[data-work]")!.dataset.work!;
-    markSelected();
+    markRows(table);
     drawPanel();
     panel.scrollTop = 0;
     cb.onSelect();

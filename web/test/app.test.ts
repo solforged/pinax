@@ -1,6 +1,6 @@
 // What readers do, in a real browser and against the real server.
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, cp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { Pinax } from "./pinax";
 
@@ -361,6 +361,50 @@ test("what a newer Pinax logged elsewhere is told of, and the rest still shows",
   });
   await pinax.see("#library", "1 thing you did on another device can’t show here");
   await pinax.see(".catalogue", "Theses on Feuerbach");
+});
+
+test("a long library keeps the reader's place, and leads to a book far down in it", async () => {
+  await using pinax = await Pinax.open("#library", {
+    prepare: async (library) => {
+      const docs = join(library, "docs");
+      const record = await Bun.file(join(docs, THESES, "work.json")).json();
+      for (let i = 0; i < 400; i++) {
+        const work_id = `work-${i}`;
+        await cp(join(docs, THESES), join(docs, work_id), { recursive: true });
+        // Titles of one line and of several, so that rows differ in height.
+        const title = `Volume ${String(i).padStart(3, "0")}${" of the collected letters".repeat(i % 4)}`;
+        const own = { ...record, work_id, title, authors: ["Zeno"], wikidata: undefined };
+        await Bun.write(join(docs, work_id, "work.json"), JSON.stringify(own));
+        for (const edition of ["original-1845", "public-domain-1845"]) {
+          const path = join(docs, work_id, edition, "doc.json");
+          await Bun.write(path, JSON.stringify({ ...(await Bun.file(path).json()), work_id }));
+        }
+      }
+    },
+  });
+  await pinax.see(".shelf-count", "403 works");
+  const drawn = (): Promise<number> =>
+    pinax.ask(() => document.querySelectorAll("tr[data-work]").length);
+  expect(await drawn()).toBeLessThan(200);
+
+  // Far down, past rows that were never drawn, and back there from another page.
+  const topRow = (): Promise<string> =>
+    pinax.ask(() => {
+      const row = document.elementFromPoint(300, 400)?.closest<HTMLElement>("tr");
+      return `${row?.dataset.work} at ${Math.round(row?.getBoundingClientRect().top ?? -1)}`;
+    });
+  await pinax.ask(() => window.scrollTo(0, document.body.scrollHeight / 2));
+  await pinax.until("rows are drawn there", async () => (await topRow()).startsWith("work-"));
+  const place = await topRow();
+  await pinax.go("#notes");
+  await pinax.see(".note-list", "contemplative materialism");
+  await pinax.back();
+  await pinax.until("the same rows are back", async () => (await topRow()) === place);
+  expect(await drawn()).toBeLessThan(200);
+
+  await pinax.fill(".shelf-bar input", "volume 399");
+  await pinax.see(".shelf-count", "1 of 403 works");
+  await pinax.see(".catalogue", "Volume 399");
 });
 
 test("every page fits the window it is in", async () => {

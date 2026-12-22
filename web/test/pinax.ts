@@ -128,7 +128,8 @@ export class Pinax implements AsyncDisposable {
     );
   }
 
-  private async until(what: string, isSo: () => Promise<boolean>): Promise<void> {
+  /** Waits for something else to be so. */
+  async until(what: string, isSo: () => Promise<boolean>): Promise<void> {
     const start = performance.now();
     while (!(await isSo())) {
       if (performance.now() - start > PATIENCE_MS) {
