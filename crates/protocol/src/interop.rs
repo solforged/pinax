@@ -137,20 +137,14 @@ pub struct OkfPage {
     pub title: String,
     pub description: String,
     pub aliases: Vec<String>,
+    /// From `x-pinax-kind`, or else from `type`, which in a wiki may say no more than `entity`.
+    pub kind: Option<NodeKind>,
     /// OKF v0.3 `x-*` extension binding a curated wiki page to a canonical Pinax `NodeId`.
     pub x_pinax_id: Option<NodeId>,
     pub body: String,
 }
 
 impl OkfPage {
-    pub fn node_kind(&self) -> NodeKind {
-        match self.doc_type.as_str() {
-            "concept" => NodeKind::Concept,
-            "work" => NodeKind::Work,
-            _ => NodeKind::Entity,
-        }
-    }
-
     pub fn review_status(&self) -> ReviewStatus {
         match self.status.as_str() {
             "stable" => ReviewStatus::Stable,
@@ -209,6 +203,7 @@ pub fn parse_okf_page(rel_path: &str, raw: &str) -> Result<Option<OkfPage>, Inte
     let mut description = String::new();
     let mut aliases = Vec::new();
     let mut x_pinax_id = None;
+    let mut x_pinax_kind = None;
 
     let mut i = 0;
     while i < fm_lines.len() {
@@ -226,6 +221,7 @@ pub fn parse_okf_page(rel_path: &str, raw: &str) -> Result<Option<OkfPage>, Inte
                 "status" => status = unquote_yaml(val),
                 "title" => fm_title = unquote_yaml(val),
                 "description" => description = unquote_yaml(val),
+                "x-pinax-kind" => x_pinax_kind = Some(unquote_yaml(val)),
                 "x-pinax-id" => {
                     let parsed_val = unquote_yaml(val);
                     if !parsed_val.is_empty() {
@@ -275,8 +271,10 @@ pub fn parse_okf_page(rel_path: &str, raw: &str) -> Result<Option<OkfPage>, Inte
         rel_path.to_owned()
     };
 
+    let kind = serde_json::from_value(x_pinax_kind.as_ref().unwrap_or(&doc_type).as_str().into());
     Ok(Some(OkfPage {
         rel_path: rel_path.to_owned(),
+        kind: kind.ok().filter(|kind| *kind != NodeKind::Passage),
         doc_type,
         status,
         title,
@@ -326,9 +324,13 @@ pub fn render_promoted_okf_page(
 ) -> Result<(String, String), InteropError> {
     let (bucket, okf_type) = match node.kind {
         NodeKind::Concept => ("concepts", "concept"),
-        NodeKind::Entity | NodeKind::Event | NodeKind::Work | NodeKind::Passage => {
-            ("entities", "entity")
-        }
+        NodeKind::Person
+        | NodeKind::Group
+        | NodeKind::Place
+        | NodeKind::Thing
+        | NodeKind::Event
+        | NodeKind::Work
+        | NodeKind::Passage => ("entities", "entity"),
     };
     let slug = slugify(&node.label);
     if !is_valid_id(&slug) {
@@ -343,6 +345,10 @@ pub fn render_promoted_okf_page(
     out.push_str("status: draft\n");
     out.push_str(&format!("description: {}\n", yaml_quote(&description)));
     out.push_str(&format!("x-pinax-id: \"{}\"\n", node.id));
+    if okf_type == "entity" {
+        let kind = serde_json::to_string(&node.kind).unwrap_or_default();
+        out.push_str(&format!("x-pinax-kind: {kind}\n"));
+    }
     if !node.aliases.is_empty() {
         out.push_str("aliases:\n");
         for alias in &node.aliases {
@@ -449,7 +455,7 @@ mod tests {
     fn okf_roundtrip_preserves_x_pinax_id_and_aliases() {
         let node = Node {
             id: NodeId::Wikidata(9235),
-            kind: NodeKind::Entity,
+            kind: NodeKind::Person,
             label: "Georg Wilhelm Friedrich Hegel".into(),
             aliases: vec!["Hegel".into(), "G. W. F. Hegel".into()],
             siglum: None,
@@ -477,7 +483,7 @@ mod tests {
         assert_eq!(parsed.x_pinax_id, Some(NodeId::Wikidata(9235)));
         assert_eq!(parsed.aliases, vec!["Hegel", "G. W. F. Hegel"]);
         assert_eq!(parsed.title, "Georg Wilhelm Friedrich Hegel");
-        assert_eq!(parsed.doc_type, "entity");
+        assert_eq!((parsed.doc_type.as_str(), parsed.kind), ("entity", Some(NodeKind::Person)));
     }
 
     #[test]

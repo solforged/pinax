@@ -1,6 +1,5 @@
 use crate::authors::{Author, is_met, list_authors};
 use crate::details::{Corrections, Differences};
-use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
 use crate::model::{
@@ -9,6 +8,7 @@ use crate::model::{
     NodeKind, NoteChange, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan,
     UnreadEvent, UserEvent,
 };
+use crate::names::WikiPages;
 use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::quotes::{QuotedView, quoted_view};
@@ -579,7 +579,7 @@ pub fn resolve_node(
 
     let layers = node_layers(library, node_id);
     let primary = layers.first().copied();
-    let wiki = find_matching_wiki(library, node_id, primary.map(|(n, _)| n));
+    let wiki = WikiPages::of(library).about(node_id, primary.map(|(n, _)| n));
     let user_override = folded.overrides.get(node_id);
 
     if primary.is_none() && wiki.is_none() && user_override.is_none() {
@@ -606,9 +606,8 @@ pub fn resolve_node(
     }
 
     // Merge metadata across layers so curated wiki notes preserve dates/aliases from overlays.
-    let kind = primary.map(|(n, _)| n.kind).unwrap_or_else(|| {
-        wiki.map_or(NodeKind::Entity, OkfPage::node_kind)
-    });
+    let kind = primary.map(|(n, _)| n.kind).or(wiki.and_then(|page| page.kind));
+    let kind = kind.unwrap_or(NodeKind::Thing);
 
     let label = wiki
         .map(|w| w.title.clone())
@@ -780,42 +779,6 @@ pub(crate) fn is_wholly_met(library: &LibraryState, node_id: &NodeId) -> bool {
             revealed.is_some_and(|(ord, _)| ord <= position.map_or(0, |p| p.limit))
         }
     })
-}
-
-pub(crate) fn find_matching_wiki<'a>(
-    library: &'a LibraryState,
-    node_id: &NodeId,
-    node: Option<&Node>,
-) -> Option<&'a OkfPage> {
-    // 1. Explicit canonical ID match via OKF `x-pinax-id`.
-    if let Some(page) = library
-        .wiki_pages
-        .iter()
-        .find(|p| p.x_pinax_id.as_ref() == Some(node_id))
-    {
-        return Some(page);
-    }
-    // 2. Unambiguous case-insensitive label/alias match against OKF title/aliases.
-    let node = node?;
-    let mut keys: Vec<String> = Vec::with_capacity(1 + node.aliases.len());
-    keys.push(node.label.to_lowercase());
-    for a in &node.aliases {
-        keys.push(a.to_lowercase());
-    }
-    let matches: Vec<&OkfPage> = library
-        .wiki_pages
-        .iter()
-        .filter(|p| {
-            keys.iter().any(|k| {
-                p.title.to_lowercase() == *k || p.aliases.iter().any(|a| a.to_lowercase() == *k)
-            })
-        })
-        .collect();
-    if matches.len() == 1 {
-        Some(matches[0])
-    } else {
-        None
-    }
 }
 
 /// Resolves a passage and `window` blocks before/after from any loaded work, in a version of it
@@ -1787,11 +1750,14 @@ pub fn resolve_codex(
 
 pub(crate) fn node_kind_rank(kind: NodeKind) -> u8 {
     match kind {
-        NodeKind::Entity => 0,
-        NodeKind::Concept => 1,
-        NodeKind::Event => 2,
-        NodeKind::Work => 3,
-        NodeKind::Passage => 4,
+        NodeKind::Person => 0,
+        NodeKind::Group => 1,
+        NodeKind::Place => 2,
+        NodeKind::Thing => 3,
+        NodeKind::Concept => 4,
+        NodeKind::Event => 5,
+        NodeKind::Work => 6,
+        NodeKind::Passage => 7,
     }
 }
 

@@ -9,7 +9,7 @@ use pinax_protocol::{
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
     check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
-    open_work,
+    open_work, parse_okf_page,
     place_anchors, reanchor_overlay, resolve_codex, resolve_hover, resolve_library_overview,
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
@@ -307,6 +307,27 @@ fn dostoyevsky_reading_order_horizons_prevent_spoilers_and_advance_with_cursor()
 }
 
 #[test]
+fn a_wiki_page_about_another_entry_is_not_taken_for_this_one() {
+    let mut library = load_fixture_store().load().unwrap();
+    let marx: NodeId = "wd:Q9061".parse().unwrap();
+    let page = |path: &str, id: Option<&str>| {
+        let id = id.map(|id| format!("x-pinax-id: {id}\n")).unwrap_or_default();
+        let text = format!("---\ntype: entity\ntitle: Kárl Marx\n{id}---\n");
+        parse_okf_page(path, &text).unwrap().unwrap()
+    };
+    let found = |library: &LibraryState| {
+        resolve_node(library, &marx, &HorizonCursor::Unrestricted).unwrap().wiki_path
+    };
+    library.wiki_pages = vec![page("street.md", Some("local:karl-marx-allee"))];
+    assert_eq!(found(&library), None);
+    library.wiki_pages.push(page("marx.md", None));
+    assert_eq!(found(&library).as_deref(), Some("marx.md"));
+    // Two that could be meant are as good as none.
+    library.wiki_pages.push(page("marx-too.md", None));
+    assert_eq!(found(&library), None);
+}
+
+#[test]
 fn reading_gate_holds_for_wiki_pages_and_more_trusted_overlays() {
     let mut library = load_fixture_store().load().unwrap();
     let zosima_id: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
@@ -319,6 +340,7 @@ fn reading_gate_holds_for_wiki_pages_and_more_trusted_overlays() {
     library.wiki_pages.push(OkfPage {
         rel_path: "entities/elder-zosima.md".into(),
         doc_type: "entity".into(),
+        kind: None,
         status: "draft".into(),
         title: "Elder Zosima".into(),
         description: "SPOILER wiki description".into(),

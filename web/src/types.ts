@@ -1,6 +1,14 @@
 export type Provenance = "generated" | "grounded" | "curated";
 export type ReviewStatus = "draft" | "reviewed" | "stable";
-export type NodeKind = "entity" | "concept" | "event" | "work" | "passage";
+export type NodeKind =
+  | "person"
+  | "group"
+  | "place"
+  | "thing"
+  | "concept"
+  | "event"
+  | "work"
+  | "passage";
 export type BlockKind =
   | "heading"
   | "paragraph"

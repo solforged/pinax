@@ -6,6 +6,7 @@ pub mod interop;
 pub mod links;
 pub mod matches;
 pub mod model;
+mod names;
 pub mod notes;
 pub mod perspectives;
 pub mod places;

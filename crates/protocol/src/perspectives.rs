@@ -1,12 +1,13 @@
 //! What people make of a codex entry, and what one person holds. Each reading keeps its holder's
 //! name, and the account of it keeps that of the model that wrote it, if one did.
 
-use crate::authors::People;
+use crate::authors::others_who_wrote;
 use crate::details::Corrections;
 use crate::model::{
     Bearing, DualKeyAnchor, HistoricalDate, LibraryState, NodeId, OverlayBundle, Perspective,
     Provenance,
 };
+use crate::names::Names;
 use crate::notes::{NotePlace, find_place};
 use crate::resolve::{is_wholly_met, node_layers, resolve_node_at_marks};
 use serde::{Deserialize, Serialize};
@@ -83,7 +84,7 @@ pub(crate) struct FoundPerspectives {
 /// book a perspective gives away, so it shows once all of its holder and subject does.
 pub(crate) fn find_perspectives(
     library: &LibraryState,
-    people: &People,
+    names: &Names,
     node_id: &NodeId,
 ) -> FoundPerspectives {
     let mut found = FoundPerspectives::default();
@@ -94,7 +95,7 @@ pub(crate) fn find_perspectives(
             if !is_on_it && &perspective.holder != node_id {
                 continue;
             }
-            match view(library, &corrections, people, overlay, perspective) {
+            match view(library, &corrections, names, overlay, perspective) {
                 Some(view) if is_on_it => found.on_it.push(view),
                 Some(view) => found.held.push(view),
                 None => found.ahead += 1,
@@ -116,7 +117,7 @@ pub(crate) fn find_perspectives(
 fn view(
     library: &LibraryState,
     corrections: &Corrections,
-    people: &People,
+    names: &Names,
     overlay: &OverlayBundle,
     perspective: &Perspective,
 ) -> Option<PerspectiveView> {
@@ -148,7 +149,7 @@ fn view(
             Some(_) => Vec::new(),
             None => {
                 let holder = &perspective.holder;
-                people.others_who_wrote(library, corrections, &words.anchor, holder)
+                others_who_wrote(library, names, corrections, &words.anchor, holder)
             }
         },
     });

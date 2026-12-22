@@ -13,7 +13,7 @@ import {
   renderProtocolMarkdown,
   renderSnippet,
 } from "./markdown";
-import { describeSpellings, titleOf } from "./names";
+import { describeSpellings, kindNames, titleOf } from "./names";
 import {
   renderHeld,
   renderPerspectives,
@@ -32,19 +32,11 @@ import type {
   LibraryOverview,
   NameAnswer,
   NameMatch,
-  NodeKind,
 } from "./types";
 import { fold } from "./versions";
 
 /** Mentions shown for each book before the reader asks for the rest. */
 const FIRST_MENTIONS = 3;
-
-const kinds: Partial<Record<NodeKind, string>> = {
-  entity: "People and places",
-  concept: "Ideas",
-  event: "Events",
-  work: "Works",
-};
 
 /** What the list shows, kept while the reader is away in a book. */
 const view = { query: "", kind: "any", work: "any" };
@@ -191,7 +183,7 @@ export function renderCodex(
   const hadFocus = container.querySelector(".entry-list")?.contains(document.activeElement);
   const scrolledTo = container.querySelector(".entry-column")?.scrollTop ?? 0;
 
-  const held = Object.entries(kinds).filter(([kind]) => entries.some((e) => e.kind === kind));
+  const held = Object.entries(kindNames).filter(([kind]) => entries.some((e) => e.kind === kind));
   const works = library.docs
     .filter((work) => entries.some((entry) => entry.works.includes(work.work_id)))
     .map((work): [string, string] => [work.work_id, work.title]);

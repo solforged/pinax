@@ -254,6 +254,7 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
         ("a.md", sheet.as_str()),
         ("b.md", "## Perspectives\n### Marx\ngist:: No front matter.\n"),
         ("c.md", "---\ntype: concept\ntitle: Unheard Of\n---\n## Perspectives\n### Marx\ngist:: x\n"),
+        ("bb.md", "---\ntype: entity\ntitle: Pequod\ndescription: A ship.\n---\n"),
         ("d.md", ""),
     ];
     let shelf = Shelf::new("problems", &sheets);
@@ -278,6 +279,7 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
             "a.md:36 Feuerbach has no `gist::`, so it is not shown".to_owned(),
             "a.md:38 invalid Pinax link URI 'node:Q1': invalid node id 'Q1' (expected wd:Q<digits>, work:<work>/<slug>, or local:<slug>)".to_owned(),
             format!("b.md:1 {front}"),
+            "bb.md:1 `type: entity` says too little; it is a person, group, place, thing, concept, event, or work".to_owned(),
             "c.md:1 no entry is called “Unheard Of”; to add one, give it a `description`".to_owned(),
             format!("d.md:1 {front}"),
         ]
@@ -292,7 +294,7 @@ fn what_cannot_be_made_out_is_told_by_its_line_and_the_rest_shows() {
     let [away] = marx[0].evidence.as_slice() else { panic!("{:?}", marx[0].evidence) };
     assert_eq!((away.passage.quote.as_str(), &away.passage.place), ("kept as written", &None));
     assert_eq!(marx[0].says.len(), 1);
-    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 17);
+    assert_eq!(validate_library(&shelf.store().load().unwrap()).errors(), 18);
 }
 
 #[test]
@@ -350,7 +352,7 @@ fn own_words_are_held_against_who_wrote_the_section() {
 
 #[test]
 fn a_name_that_two_entries_share_is_not_guessed() {
-    let clash = "---\ntype: entity\ntitle: Groucho\nx-pinax-id: wd:Q103846\naliases: [Marx]\n\
+    let clash = "---\ntype: person\ntitle: Groucho\nx-pinax-id: wd:Q103846\naliases: [Marx]\n\
         description: A comedian.\n---\n";
     let sheet = format!("{PRAXIS}## Perspectives\n### Marx\ngist:: Which?\n### Karl Marx\ngist:: This one.\n");
     let shelf = Shelf::new("names", &[("groucho.md", clash), ("praxis.md", &sheet)]);

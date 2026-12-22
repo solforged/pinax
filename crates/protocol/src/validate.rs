@@ -1,9 +1,10 @@
-use crate::authors::People;
+use crate::authors::others_who_wrote;
 use crate::details::Corrections;
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
     CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
 };
+use crate::names::Names;
 use crate::reanchor::safe_slice;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,7 +115,7 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
         }
     }
 
-    let people = People::of(library);
+    let names = Names::of(library);
     let corrections = Corrections::new(&library.events);
 
     // Collect known canonical NodeIds across overlays and wiki pages for cross-reference checks.
@@ -307,8 +308,8 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             }
             for words in perspective.says.iter().filter(|words| words.via.is_none()) {
                 let anchor = &words.anchor;
-                let others =
-                    people.others_who_wrote(library, &corrections, anchor, &perspective.holder);
+                let holder = &perspective.holder;
+                let others = others_who_wrote(library, &names, &corrections, anchor, holder);
                 if !others.is_empty() {
                     report.warn(
                         &scope,
