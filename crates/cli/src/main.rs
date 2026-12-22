@@ -79,6 +79,19 @@ enum Commands {
         /// When this version was published.
         #[arg(long)]
         published: Option<String>,
+        /// Usual title of the work, in place of the one the file gives. This and the next three
+        /// are for a work that is new to the library, and change nothing for one that it has.
+        #[arg(long)]
+        title: Option<String>,
+        /// Title of the work in the language it was written in.
+        #[arg(long)]
+        original_title: Option<String>,
+        /// Language the work was written in, e.g. `de`.
+        #[arg(long, value_name = "LANGUAGE")]
+        written_in: Option<String>,
+        /// When the work was written, e.g. `1885–1886`.
+        #[arg(long, value_name = "DATE")]
+        written: Option<String>,
         /// Who wrote a section, where the authors of the work did not all write all of it, e.g.
         /// `chapter-2=Haruki Wada` (repeatable, also for one section).
         #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
@@ -402,6 +415,10 @@ fn main() -> ExitCode {
         include_boilerplate,
         translator,
         published,
+        title,
+        original_title,
+        written_in,
+        written,
         section_author,
         heading,
         leave_out,
@@ -432,6 +449,13 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        // The store writes these for a new work only.
+        if let Some(title) = title {
+            res.work.title = title;
+        }
+        res.work.original_title = original_title;
+        res.work.language = written_in;
+        res.work.written = written;
         let old = known.as_ref().and_then(|work| work.version(Some(&opts.edition_id)));
         if let Some(old) = old {
             keep_ids(&old.doc, &mut res);
