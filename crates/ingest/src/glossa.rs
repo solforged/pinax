@@ -352,6 +352,7 @@ impl Draft {
                 label,
                 title,
                 start_ord: self.blocks.len() as u32,
+                authors: Vec::new(),
             });
         }
         id

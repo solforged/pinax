@@ -16,7 +16,8 @@ const PHRASE: usize = 4;
 const MAX_BLOCKS: usize = 4;
 
 /// Renames the blocks and sections of `book` after their counterparts in `old`. A block without
-/// one gets an id that `old` never used, so that nothing meant for another block leads to it.
+/// one gets an id that `old` never used, so that nothing meant for another block leads to it. A
+/// section also keeps its authors, unless `book` names its own.
 pub fn keep_ids(old: &CanonicalDoc, book: &mut IngestResult) {
     let matched = match_blocks(&old.blocks, &book.doc.blocks);
     let sections = name_sections(old, &book.doc, &matched);
@@ -44,6 +45,10 @@ pub fn keep_ids(old: &CanonicalDoc, book: &mut IngestResult) {
     }
     for entry in &mut book.doc.manifest.outline {
         entry.id.clone_from(&sections[&entry.id]);
+        let known = old.manifest.outline.iter().find(|known| known.id == entry.id);
+        if let Some(known) = known.filter(|_| entry.authors.is_empty()) {
+            entry.authors.clone_from(&known.authors);
+        }
     }
 
     let Some(notes) = &mut book.notes_overlay else {
@@ -254,6 +259,7 @@ mod tests {
                 label: String::new(),
                 title: String::new(),
                 start_ord: run[0].ord,
+                authors: Vec::new(),
             });
         }
         CanonicalDoc { manifest, blocks }
@@ -289,7 +295,8 @@ mod tests {
 
     #[test]
     fn the_same_words_keep_their_ids_in_a_file_divided_and_spelled_otherwise() {
-        let old = old();
+        let mut old = old();
+        old.manifest.outline[1].authors = vec!["Her".to_owned()];
         let new = doc(&[
             ("h-0", "h-0.p1", "A note that the other file does not have, about its transcription."),
             ("h-1", "h-1.h1", "CHAPTER I"),
@@ -318,6 +325,7 @@ mod tests {
         );
         let outline: Vec<&str> = new.manifest.outline.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(outline, ["h-0", "one", "two"]);
+        assert_eq!(new.manifest.outline[2].authors, ["Her"]);
         assert!(shared_text(&old, &new) > 0.7);
 
         // Changing back gives the first ids again.

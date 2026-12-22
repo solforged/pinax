@@ -44,7 +44,7 @@ function nameCriterion(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Words of a text, with who brought them up, if not the holder, and whether they were in print. */
+/** Words of a text, with how they come to be here and whether they were in print. */
 function renderPassage(library: LibraryOverview, piece: QuotedPassage, by = ""): string {
   const { work_id, quote, place, in_print_from } = piece;
   const late = in_print_from === null ? "" : `Not in print until ${in_print_from}`;
@@ -66,9 +66,18 @@ function listPassages(items: string[]): string {
   return items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : "";
 }
 
-/** The holder's own words, to hold the gist against. */
-function renderSays(library: LibraryOverview, { says }: PerspectiveView): string {
-  return listPassages(says.map((piece) => renderPassage(library, piece)));
+/** The holder's own words, to hold the gist against. Those in a text by someone else say so. */
+function renderSays(library: LibraryOverview, { says, holder }: PerspectiveView): string {
+  return listPassages(
+    says.map((piece) => {
+      const by = piece.via
+        ? `Via ${renderProtocolMarkdown(piece.via)}`
+        : piece.by_others.length > 0
+          ? `<strong>Written by ${escapeHtml(piece.by_others.join(", "))}, not ${escapeHtml(holder.label)}</strong>`
+          : "";
+      return renderPassage(library, piece, by);
+    }),
+  );
 }
 
 function renderEvidence(

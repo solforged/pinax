@@ -1952,6 +1952,10 @@ body {
   font-size: 0.8rem;
 }
 
+.passage-origin strong {
+  color: var(--rubric);
+}
+
 /* Only the comparison takes the width that columns need. */
 .entry:has(.comparison) {
   max-width: none;
@@ -2271,6 +2275,13 @@ label.version-choice:has(:disabled) {
   font-size: 0.95rem;
   color: var(--ink);
   cursor: pointer;
+}
+
+.toc-btn small {
+  display: block;
+  font-family: var(--ui);
+  font-size: 0.74rem;
+  color: var(--ink-muted);
 }
 
 .toc-item.is-read .toc-btn {

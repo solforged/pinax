@@ -84,7 +84,7 @@ A block ordinal in a request or a reply counts blocks of the version shown. The 
 | `source_sha256` | `string` | Yes | SHA-256 hex digest of the ingested source artifact |
 | `block_count` | `u32` | Yes | Number of blocks, so a library can be listed without reading its texts |
 | `places` | `PlacesInfo?` | No | How `places.jsonl` was made; required when that file exists (§3.4) |
-| `outline` | `OutlineEntry[]` | Yes | Ordered section tree entries (`id`, `level`, `label`, `title`, `start_ord`) |
+| `outline` | `OutlineEntry[]` | Yes | Ordered section tree entries (`id`, `level`, `label`, `title`, `start_ord`, `authors?`). `authors` names who wrote a section, where the authors of the work did not all write all of it, and need not be among them. Without it, a section is by the authors of the work |
 | `details_from` | `map` | No | As in `work.json` |
 
 ### 3.3 `blocks.jsonl` (`Block`)
@@ -158,7 +158,7 @@ Such an event may also carry `differs`: what the item says of the details that t
 
 Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. The first version ingested becomes the `base`.
 
-Replacing the text of a version is an explicit act. The version keeps its `edition_id`, and the text it had moves to `removed/<removal_id>/`, as if it had been removed. Wherever the new text has the words of an old block or section, it takes that one's id, and any other block or section gets an id the old text never used. So reading marks, spoiler gates and the places of other versions still hold, and stored anchors are re-fitted by their quotes when the library is next loaded (§4). The codex itself is not rewritten, which lets the old text be put back exactly. Places are worked out anew by comparing the new text with another version, or with the text it replaces. Where the work is unnumbered and the replaced version is its `base`, the others are lined up with it again.
+Replacing the text of a version is an explicit act. The version keeps its `edition_id`, and the text it had moves to `removed/<removal_id>/`, as if it had been removed. Wherever the new text has the words of an old block or section, it takes that one's id, and any other block or section gets an id the old text never used. A section that takes an id keeps its `authors` too, unless the new text comes with its own. So reading marks, spoiler gates and the places of other versions still hold, and stored anchors are re-fitted by their quotes when the library is next loaded (§4). The codex itself is not rewritten, which lets the old text be put back exactly. Places are worked out anew by comparing the new text with another version, or with the text it replaces. Where the work is unnumbered and the replaced version is its `base`, the others are lined up with it again.
 
 Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. A version goes back only while its work and the version it was lined up with are in the library. If it has another text by then, that one is set aside in turn. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
 
@@ -295,7 +295,7 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 | `dated` | `HistoricalDate?` | No | When they held it. One holder may have several perspectives on a subject, such as Marx in `1859` and in `1881` |
 | `siglum` | `string?` | No | Stands for the holder in the margin here, in place of what their node gives (§5.3) |
 | `gist` | `string` | Yes | The reading in a sentence or two of CommonMark |
-| `says` | `DualKeyAnchor[]` | No | The holder's own words for the reading, by which a reader can judge the `gist` |
+| `says` | `OwnWords[]` | No | `{ anchor, via? }`: the holder's own words for the reading, by which a reader can judge the `gist`. `via` says how they come to be in a text by someone else, such as who quotes them, in CommonMark |
 | `body_file` | `string?` | No | Relative path under `bodies/` for a longer account |
 | `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving out both this and `says` is a validation warning |
 | `criteria` | `map` | No | Short CommonMark answers by key, such as `{"break_date": "1845"}`. Keys follow the rule for identifiers, and perspectives are compared on those they share |
@@ -304,7 +304,9 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 
 Two questions are kept apart: whose reading it is (`holder`), and who wrote this account of it (`compiler.models` of the overlay; a person when there is none). Three models asked for Kautsky's view of one entry give three overlays with the same `holder` and `subject`. A model asked for its own view is itself the `holder`, with a node of its own.
 
-A gist is always someone's summary. A reader shows the words in `says` right below it, and says so when there are none. That they are the holder's is not checked: a volume with several authors names them all, but not who wrote which chapter.
+A gist is always someone's summary. A reader shows the words in `says` right below it, and says so when there are none.
+
+Words in `says` are held against who wrote them: the `authors` of their section (§3.2), or else of the work. The holder is one of these when a label or alias of their entry is one of the names, or joins several of them, as in "Derek Sayer and Philip Corrigan". Otherwise `describe_entry` gives the names as `by_others`, a reader shows them with the words, and validation warns. With `via` there is no warning, and a reader shows that instead. Where the authors are unknown, or several entries go by one of the names, nothing is said.
 
 A reader shows for each piece of evidence where the holder cites it, or else who picked it, so that words picked for an account do not pass for the holder's own evidence. Where the work was first printed after the year of the perspective, `describe_entry` gives that year as `in_print_from`. This says only that the work was not yet in print, not that the holder could not know it: letters and drafts were passed around, and the library may lack another text that says the same.
 
@@ -346,7 +348,7 @@ gist:: …
 - **Front matter** follows OKF (§6.2), with `type: work` for a sheet about a book, whose `x-pinax-id` is then its Wikidata item (§3.6). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
 - **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
 - **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
-- **`> [!says]`** quotes the holder's own words for the reading, **`> [!passage]`** evidence for it, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph of evidence may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words.
+- **`> [!says]`** quotes the holder's own words for the reading, **`> [!passage]`** evidence for it, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph of evidence may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words, and one of the holder's own words with `via:: [Haruki Wada](node:…)`, which says how they come to be in a text by someone else.
 - A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
 - **Copy as passage quote**, in the reader when words are selected, gives them as a `> [!passage]` callout (`quote_for_sheet`). It is read back the same way before it is offered, so a sheet finds what it says.
 

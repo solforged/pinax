@@ -81,6 +81,10 @@ enum Commands {
         /// When this version was published.
         #[arg(long)]
         published: Option<String>,
+        /// Who wrote a section, where the authors of the work did not all write all of it, e.g.
+        /// `chapter-2=Haruki Wada` (repeatable, also for one section).
+        #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_author)]
+        section_author: Vec<(String, String)>,
         /// Line this version up with the others by comparing it with this one, which must know its
         /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
         #[arg(long, value_name = "EDITION_ID")]
@@ -232,6 +236,15 @@ fn parse_host_name(raw: &str) -> Result<String, String> {
     }
 }
 
+fn parse_section_author(raw: &str) -> Result<(String, String), String> {
+    let (section, name) = raw.split_once('=').unwrap_or_default();
+    let (section, name) = (section.trim(), name.trim());
+    if section.is_empty() || name.is_empty() {
+        return Err("expected a section and a name, such as `chapter-2=Haruki Wada`".into());
+    }
+    Ok((section.to_owned(), name.to_owned()))
+}
+
 fn build_horizon(
     doc: Option<&str>,
     ord: Option<u32>,
@@ -330,6 +343,7 @@ fn main() -> ExitCode {
         include_boilerplate,
         translator,
         published,
+        section_author,
         align_via,
     } = cli.command
     {
@@ -357,6 +371,14 @@ fn main() -> ExitCode {
                     name,
                     role: ContributorRole::Translator,
                 }));
+        }
+        for (section, name) in section_author {
+            let Some(entry) = manifest.outline.iter_mut().find(|entry| entry.id == section) else {
+                let ids: Vec<&str> = manifest.outline.iter().map(|entry| entry.id.as_str()).collect();
+                eprintln!("pinax ingest: no section '{section}'; there are {}", ids.join(", "));
+                return ExitCode::FAILURE;
+            };
+            entry.authors.push(name);
         }
         if let Some(via) = align_via {
             let placed = store

@@ -423,12 +423,13 @@ function renderToc(doc: DocView): void {
       const isActive = doc.active_section === entry.id;
       const id = escapeHtml(entry.id);
       const label = escapeHtml(entry.label);
+      const authors = entry.authors ? `<small>${escapeHtml(entry.authors.join(", "))}</small>` : "";
       const mark = doc.chapters.includes(entry.id)
         ? `<button type="button" class="toc-set" data-mark-section="${id}" aria-label="Mark as read to the end of ${label}">Mark read</button>`
         : "";
       return `
         <li class="toc-item level-${entry.level}${isActive ? " is-active" : ""}">
-          <button type="button" class="toc-btn" data-toc-section="${id}"${isActive ? ' aria-current="true"' : ""}>${label}</button>${mark}
+          <button type="button" class="toc-btn" data-toc-section="${id}"${isActive ? ' aria-current="true"' : ""}>${label}${authors}</button>${mark}
         </li>
       `;
     })

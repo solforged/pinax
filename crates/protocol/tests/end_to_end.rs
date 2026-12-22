@@ -3,7 +3,8 @@ use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
     LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NodeKind,
     NoteChange, NoteContent, NoteError, OkfPage,
-    OpenError, OpenWork, OutlineEntry, PerspectiveView, PlaceRow, PlacesInfo, Provenance, Quotation,
+    OpenError, OpenWork, OutlineEntry, OwnWords, Perspective, PerspectiveView, PlaceRow, PlacesInfo,
+    Provenance, Quotation,
     QuoteAnswer, QuoteUse,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
@@ -567,6 +568,7 @@ fn library_with_poem() -> LibraryState {
                     label: section.into(),
                     title: section.into(),
                     start_ord: ord,
+                    authors: Vec::new(),
                 });
             }
             blocks.push(Block {
@@ -1469,6 +1471,11 @@ fn looking_across_books_stops_at_the_mark_in_each() {
     assert_eq!(find(&library, "  ", &[]), (vec![], vec![]));
 }
 
+/// The first evidence of a perspective, as words of its holder.
+fn own_words(perspective: &Perspective) -> OwnWords {
+    OwnWords { anchor: perspective.evidence[0].anchor.clone(), via: None }
+}
+
 #[test]
 fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     const KOLAKOWSKI: &str = "kolakowski-v1-codex";
@@ -1548,14 +1555,14 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     // Evidence whose words are gone is set aside, and the reading stays with the holder's own words.
     let mut stale = load_fixture_store().load().unwrap();
     let readings = &mut stale.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives;
-    readings[1].says = vec![readings[1].evidence[0].anchor.clone()];
+    readings[1].says = vec![own_words(&readings[1])];
     readings[1].evidence[0].anchor.quote.exact = "words that are nowhere".into();
     assert_eq!(validate_library(&stale).errors(), 1);
     place_anchors(&mut stale);
     assert!(stale.unplaced.iter().any(|anchor| anchor.anchor_id == "marx-1845"));
     let entry = describe_entry(&stale, &praxis).unwrap();
     assert_eq!((entry.perspectives.len(), entry.perspectives[0].evidence.len()), (2, 0));
-    assert_eq!(entry.perspectives[0].says[0].quote, "the point is to change it");
+    assert_eq!(entry.perspectives[0].says[0].passage.quote, "the point is to change it");
     assert_eq!(entry.perspectives[1].evidence.len(), 1);
 
     let mut broken = load_fixture_store().load().unwrap();
@@ -1565,7 +1572,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     readings[0].source = None;
     // The holder's own words say where they are.
     readings[1].source = None;
-    readings[1].says = vec![readings[1].evidence[0].anchor.clone()];
+    readings[1].says = vec![own_words(&readings[1])];
     readings[1].id = readings[0].id.clone();
     readings[1].gist.push_str(" [Ghost](node:local:ghost)");
     readings[1].body_file = Some("bodies/none.md".into());
