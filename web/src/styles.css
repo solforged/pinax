@@ -133,7 +133,7 @@ body {
   top: 0;
   z-index: 40;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) fit-content(60%) minmax(0, 1fr);
   align-items: center;
   gap: 1.5rem;
   height: var(--topbar);
