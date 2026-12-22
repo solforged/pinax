@@ -17,7 +17,7 @@ pub mod works;
 
 pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
-    FoundInWork, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
+    FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
 };
 pub use details::{
     Corrections, DetailChanges, DetailError, DetailField, DetailValue, check_changes,

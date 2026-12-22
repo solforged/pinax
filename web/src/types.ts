@@ -362,9 +362,22 @@ export interface FoundEntry extends EntrySummary {
   name: Snippet;
 }
 
+/** A note found by its words, or by those of the book it is about. */
+export interface FoundNote {
+  id: string;
+  work_id: string;
+  quote: Snippet;
+  /** The note, or the question and then its answer. */
+  written: Snippet[];
+  /** Each with a `#` before it. */
+  tags: Snippet[];
+  place: NoteView["place"];
+}
+
 export interface FindResults {
   query: string;
   entries: FoundEntry[];
+  notes: FoundNote[];
   works: FoundInWork[];
 }
 

@@ -99,15 +99,16 @@ impl Snippet {
         Self::cut(text, 0..text.len(), found)
     }
 
-    /// Quotes `text` around the first match, or all of it when it is short.
+    /// Quotes `text` around the first match, or from its start when it has none. A short text is
+    /// quoted whole.
     pub(crate) fn around(text: &str, found: &[Range<usize>]) -> Self {
         const SHORT: usize = 160;
         const BEFORE: usize = 55;
         const AFTER: usize = 85;
-        let is_short = text.chars().nth(SHORT).is_none();
-        let Some(first) = found.first().filter(|_| !is_short) else {
+        if text.chars().nth(SHORT).is_none() {
             return Self::whole(text, found);
-        };
+        }
+        let first = found.first().cloned().unwrap_or(0..0);
 
         // Cut between words, unless there is no space near by, as in a script written without them.
         let (before, after) = (&text[..first.start], &text[first.end..]);

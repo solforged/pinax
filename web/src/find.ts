@@ -4,10 +4,18 @@ import {
   passageLinkAttributes,
   type PassageLink,
   wirePassageLinks,
+  wireShowAll,
 } from "./links";
 import { escapeHtml, plainText, renderSnippet } from "./markdown";
 import { titleOf } from "./names";
-import type { FindResults, FoundEntry, FoundInWork, LibraryOverview } from "./types";
+import { hrefOfNote, renderQuote } from "./notes";
+import type {
+  FindResults,
+  FoundEntry,
+  FoundInWork,
+  FoundNote,
+  LibraryOverview,
+} from "./types";
 import { savedVersions, versionName } from "./versions";
 
 /** What the page is looking for, kept while the reader is away in a book. */
@@ -23,6 +31,9 @@ const view = {
 
 const TYPING_MS = 140;
 
+/** Notes shown before the reader asks for the rest. */
+const FIRST_NOTES = 3;
+
 /** How many searches have been asked for; only the last one's answer is shown. */
 let searches = 0;
 
@@ -36,6 +47,25 @@ function renderEntry(library: LibraryOverview, entry: FoundEntry): string {
       <b>${renderSnippet(entry.name)}</b> <small>${escapeHtml(books)}</small>
       <span>${escapeHtml(plainText(entry.summary))}</span>
     </a>`;
+}
+
+function renderNotes(library: LibraryOverview, notes: FoundNote[]): string {
+  const items = notes.map(
+    (note, i) => `
+      <li class="note"${i >= FIRST_NOTES ? " hidden" : ""}>
+        ${renderQuote(library, note, renderSnippet(note.quote))}
+        ${note.written.map((part) => `<p class="note-text">${renderSnippet(part)}</p>`).join("")}
+        <div class="note-foot">
+          <small>${note.tags.map(renderSnippet).join("  ")}</small>
+          <a href="${hrefOfNote(note.id)}">Open in Notes</a>
+        </div>
+      </li>`,
+  );
+  const more =
+    notes.length > FIRST_NOTES
+      ? `<button type="button" class="link-btn" data-show-all>All ${notes.length} notes</button>`
+      : "";
+  return `<section><h2>Your notes</h2><ul class="found-notes">${items.join("")}</ul>${more}</section>`;
 }
 
 function renderWork(library: LibraryOverview, found: FoundInWork): string {
@@ -81,10 +111,10 @@ function renderWork(library: LibraryOverview, found: FoundInWork): string {
 }
 
 function renderResults(library: LibraryOverview, results: FindResults): string {
-  const { entries, query } = results;
+  const { entries, notes, query } = results;
   // A book added since the page was drawn is not in the library shown here yet.
   const works = results.works.filter((w) => library.docs.some((d) => d.work_id === w.work_id));
-  if (entries.length === 0 && works.length === 0) {
+  if (entries.length === 0 && notes.length === 0 && works.length === 0) {
     return `<p class="page-note">Nothing found for “${escapeHtml(query)}”.</p>`;
   }
   const codex =
@@ -95,7 +125,7 @@ function renderResults(library: LibraryOverview, results: FindResults): string {
     works.length > 0
       ? `<section><h2>In your books</h2>${works.map((w) => renderWork(library, w)).join("")}</section>`
       : "";
-  return codex + books;
+  return codex + (notes.length > 0 ? renderNotes(library, notes) : "") + books;
 }
 
 export interface FindCallbacks {
@@ -125,7 +155,7 @@ export function renderFind(
   container.innerHTML = `
     <header class="page-bar find-bar">
       <h1 class="visually-hidden">Find</h1>
-      <input type="search" class="tt-input" placeholder="A word, a phrase or a name" aria-label="Find in your books and codex" value="${escapeHtml(view.query)}" />
+      <input type="search" class="tt-input" placeholder="A word, a phrase or a name" aria-label="Find in your books, codex and notes" value="${escapeHtml(view.query)}" />
       <div class="find-scope" role="group" aria-label="Where to look"><button type="button" data-scope="">All books</button>${only}</div>
     </header>
     <div class="find-results" aria-live="polite"></div>`;
@@ -156,7 +186,7 @@ export function renderFind(
     const query = view.query.trim();
     cb.onQuery(query);
     if (!query) {
-      list.innerHTML = `<p class="page-note">Searches the codex and every version of every book. Matches past where you’ve read are counted, not shown.</p>`;
+      list.innerHTML = `<p class="page-note">Searches the codex, your notes and every version of every book. Matches past where you’ve read are counted, not shown.</p>`;
       return;
     }
     const prefer = library.docs.flatMap(({ work_id }) =>
@@ -174,6 +204,7 @@ export function renderFind(
     if (asked !== searches) return;
     list.innerHTML = html;
     wirePassageLinks(list, cb.onOpenPassage);
+    wireShowAll(list);
   };
 
   input.addEventListener("input", () => {
@@ -187,7 +218,7 @@ export function renderFind(
   });
   list.addEventListener("click", (ev) => {
     const btn = (ev.target as HTMLElement).closest<HTMLElement>("button");
-    if (!btn) return;
+    if (!btn || "showAll" in btn.dataset) return;
     const { quoteWork, version, onlyWork, whole } = btn.dataset;
     if (onlyWork) {
       window.scrollTo({ top: 0 });

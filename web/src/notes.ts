@@ -31,9 +31,14 @@ function wordsOf(library: LibraryOverview, note: NoteView): string {
   return fold([note.quote, titleOf(library, note.work_id), ...own].join("\n"));
 }
 
-function renderQuote(library: LibraryOverview, note: NoteView): string {
+/** Links a quote, given as HTML, to its passage, and says where that is. */
+export function renderQuote(
+  library: LibraryOverview,
+  note: Pick<NoteView, "work_id" | "place">,
+  words: string,
+): string {
   const work = library.docs.find((w) => w.work_id === note.work_id);
-  const quote = `<q>${escapeHtml(note.quote)}</q>`;
+  const quote = `<q>${words}</q>`;
   const book = `<span class="note-book">${escapeHtml(titleOf(library, note.work_id))}, </span>`;
   if (!work || !note.place) {
     const why = work ? "These words are not in your copy any more" : "This book is not in your library";
@@ -60,7 +65,7 @@ function renderNote(library: LibraryOverview, note: NoteView): string {
       : `<p class="note-question">${escapeHtml(note.question)}</p><p class="note-text">${escapeHtml(note.answer)}</p>`;
   const about = [dates.format(new Date(note.made_at)), ...tagsOf(note).map((tag) => `#${tag}`)];
   return `
-    ${renderQuote(library, note)}
+    ${renderQuote(library, note, escapeHtml(note.quote))}
     ${own}
     <div class="note-foot">
       <small>${escapeHtml(about.join("  "))}</small>
@@ -77,7 +82,7 @@ function renderForm(library: LibraryOverview, note: NoteView): string {
       : `<label>Question <input class="tt-input" name="question" required value="${escapeHtml(note.question)}" /></label>
          <label>Answer <textarea class="tt-input" name="answer" rows="4" required>${escapeHtml(note.answer)}</textarea></label>`;
   return `
-    ${renderQuote(library, note)}
+    ${renderQuote(library, note, escapeHtml(note.quote))}
     <form class="note-form">
       ${fields}
       <div class="name-answers">
