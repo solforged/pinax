@@ -57,6 +57,7 @@ A **work** is what its versions share: the *Iliad*. A **version** is one text of
 | `authors` | `string[]` | Yes | Ordered author names |
 | `language` | `string?` | No | BCP-47 tag of the original (e.g. `grc`) |
 | `written` | `string?` | No | When it was written, as shown to the reader. Works are put in order by the first date in it: `1851–1852`, `c. AD 100`, and `5th century BC` all have one |
+| `first_printed` | `string?` | No | When it was first printed, in any version, as shown to the reader. A letter or a draft may have waited for decades |
 | `levels` | `string[]` | No | Names of the address levels, outermost first (e.g. `["Book", "Line"]`); see §3.4 |
 | `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
 | `details_from` | `map` | No | Where a field came from, by field name (e.g. `{"written": "wd:Q8275"}`); a field not listed came with the text |

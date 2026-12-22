@@ -447,6 +447,7 @@ export type DetailField =
   | "authors"
   | "language"
   | "written"
+  | "first_printed"
   | "name"
   | "contributors"
   | "published"

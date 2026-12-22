@@ -32,6 +32,7 @@ fn work(excerpt: Excerpt, levels: Vec<String>, places: Vec<PlaceRow>) -> Work {
         authors: Vec::new(),
         language: Some(manifest.language.clone()),
         written: None,
+        first_printed: None,
         levels,
         base: manifest.edition_id.clone(),
         details_from: Default::default(),
