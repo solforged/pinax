@@ -6,6 +6,7 @@ pub mod model;
 pub mod places;
 pub mod reanchor;
 pub mod resolve;
+pub mod shelf;
 pub mod store;
 pub mod validate;
 pub mod wikidata;
@@ -38,6 +39,7 @@ pub use resolve::{
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work,
 };
+pub use shelf::Works;
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};
 pub use wikidata::{WikidataItem, check_wikidata_names, wikidata_ids};

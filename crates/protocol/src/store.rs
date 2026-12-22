@@ -9,6 +9,7 @@ use crate::model::{
 };
 use crate::places::PlaceRow;
 use crate::reanchor::place_anchors;
+use crate::shelf::Works;
 use crate::works::{Work, WorkError, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -17,6 +18,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -52,6 +54,8 @@ pub enum StoreError {
     },
     #[error("{0} holds a work or version under another name than its directory")]
     WrongDirectory(PathBuf),
+    #[error("{0}")]
+    Unreadable(String),
     #[error(
         "{0} already holds a text from a different source file; use another edition id, or remove that directory first to replace the text"
     )]
@@ -84,29 +88,25 @@ impl LibraryStore {
     }
 
     /// Loads the library for reading, with every anchor fitted to the loaded editions and the
-    /// names confirmed across books linked.
+    /// names confirmed across books linked. Reads only the texts that have anchors.
     pub fn load_placed(&self) -> Result<LibraryState, StoreError> {
         let mut state = self.load()?;
         place_anchors(&mut state);
         link_confirmed_names(&mut state);
-        Ok(state)
+        match state.works.take_problem() {
+            Some(problem) => Err(StoreError::Unreadable(problem)),
+            None => Ok(state),
+        }
     }
 
-    /// Loads the library exactly as stored, so validation can see stale anchors.
+    /// Loads the library exactly as stored, so validation can see stale anchors. Texts are read
+    /// when they are first opened.
     pub fn load(&self) -> Result<LibraryState, StoreError> {
-        let mut state = LibraryState::default();
-
-        // 1. Load canonical documents under docs/<dir>/
-        let docs_dir = self.library_root.join("docs");
-        if docs_dir.exists() {
-            for entry in sorted_dir_entries(&docs_dir)? {
-                if !entry.is_dir() {
-                    continue;
-                }
-                let work = load_work(&entry)?;
-                state.works.insert(work.record.work_id.clone(), work);
-            }
-        }
+        // 1. List the works under docs/<dir>/
+        let mut state = LibraryState {
+            works: list_works(self.library_root.join("docs"))?,
+            ..LibraryState::default()
+        };
 
         // 2. Load overlays under overlays/<dir>/
         let overlays_dir = self.library_root.join("overlays");
@@ -333,6 +333,56 @@ impl LibraryStore {
     }
 }
 
+fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
+    let mut stamps = BTreeMap::new();
+    let mut listed = Vec::new();
+    if docs_dir.exists() {
+        for dir in sorted_dir_entries(&docs_dir)? {
+            if dir.is_dir() {
+                let (record, versions) = read_details(&dir)?;
+                stamps.insert(record.work_id.clone(), stamp(&dir)?);
+                listed.push((dir, record, versions));
+            }
+        }
+    }
+    let mut works = Works::reading_with(move |work_id| {
+        let dir = docs_dir.join(work_id);
+        // Anchors were fitted to the files as they were.
+        if stamp(&dir).ok().as_ref() != stamps.get(work_id) {
+            return Err(format!("{} has changed since it was loaded", dir.display()));
+        }
+        load_work(&dir).map_err(|err| err.to_string())
+    });
+    for (dir, record, versions) in listed {
+        let manifests = versions.into_iter().map(|(_, manifest)| manifest).collect();
+        works
+            .shelve(record, manifests)
+            .map_err(|source| StoreError::Work { dir, source })?;
+    }
+    Ok(works)
+}
+
+/// Size and time of each file of a work, which tell whether any has been written since.
+fn stamp(dir: &Path) -> Result<Vec<(PathBuf, u64, SystemTime)>, StoreError> {
+    let mut files = vec![dir.join("work.json")];
+    for version in sorted_dir_entries(dir)? {
+        if version.is_dir() {
+            files.extend(["doc.json", "blocks.jsonl", "places.jsonl"].map(|f| version.join(f)));
+        }
+    }
+    files
+        .into_iter()
+        .filter(|path| path.exists())
+        .map(|path| {
+            let meta = fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?)));
+            match meta {
+                Ok((len, modified)) => Ok((path, len, modified)),
+                Err(source) => Err(StoreError::Io { path, source }),
+            }
+        })
+        .collect()
+}
+
 fn load_work(dir: &Path) -> Result<Work, StoreError> {
     let (record, docs) = read_work(dir)?;
     Work::new(record, docs).map_err(|source| StoreError::Work {
@@ -341,24 +391,36 @@ fn load_work(dir: &Path) -> Result<Work, StoreError> {
     })
 }
 
-type WorkFiles = (WorkRecord, Vec<(CanonicalDoc, Vec<PlaceRow>)>);
-
-fn read_work(dir: &Path) -> Result<WorkFiles, StoreError> {
+/// Reads a work's record, and the directory and manifest of each version.
+fn read_details(dir: &Path) -> Result<(WorkRecord, Vec<(PathBuf, DocManifest)>), StoreError> {
     let is_named = |dir: &Path, id: &str| dir.file_name().is_some_and(|name| name == id);
     let record: WorkRecord = read_json(&dir.join("work.json"))?;
     if !is_named(dir, &record.work_id) {
         return Err(StoreError::WrongDirectory(dir.to_path_buf()));
     }
-    let mut docs = Vec::new();
+    let mut versions = Vec::new();
     for entry in sorted_dir_entries(dir)? {
         if !entry.is_dir() {
             continue;
         }
-        let doc = load_doc(&entry)?;
-        if !is_named(&entry, &doc.manifest.edition_id) {
+        let manifest: DocManifest = read_json(&entry.join("doc.json"))?;
+        if !is_named(&entry, &manifest.edition_id) {
             return Err(StoreError::WrongDirectory(entry));
         }
-        docs.push((doc, read_jsonl_optional(&entry.join("places.jsonl"))?));
+        versions.push((entry, manifest));
+    }
+    Ok((record, versions))
+}
+
+type WorkFiles = (WorkRecord, Vec<(CanonicalDoc, Vec<PlaceRow>)>);
+
+fn read_work(dir: &Path) -> Result<WorkFiles, StoreError> {
+    let (record, versions) = read_details(dir)?;
+    let mut docs = Vec::new();
+    for (dir, manifest) in versions {
+        let blocks = read_jsonl(&dir.join("blocks.jsonl"))?;
+        let places = read_jsonl_optional(&dir.join("places.jsonl"))?;
+        docs.push((CanonicalDoc { manifest, blocks }, places));
     }
     Ok((record, docs))
 }

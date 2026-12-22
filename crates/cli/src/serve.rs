@@ -174,7 +174,7 @@ pub fn run_server(
             if is_read
                 || is_same_origin(header_value(&request, "Origin"), requested_host)
             {
-                dispatch_api(
+                answer_api(
                     &mut library,
                     &store,
                     &host,
@@ -246,6 +246,39 @@ fn is_same_origin(origin: Option<&str>, host: Option<&str>) -> bool {
     match (origin.split_once("://"), host) {
         (Some((_, authority)), Some(host)) => authority.eq_ignore_ascii_case(host),
         _ => false,
+    }
+}
+
+/// Answers a request from the files as they are now. Texts are read when first opened, which may be
+/// long after the library was loaded; when a file has changed by then, all of it is loaded again.
+fn answer_api(
+    library: &mut LibraryState,
+    store: &LibraryStore,
+    host: &str,
+    method: &str,
+    target: &str,
+    body: &[u8],
+) -> ApiResponse {
+    let answer = dispatch_api(library, store, host, method, target, body);
+    if library.works.take_problem().is_none() {
+        return answer;
+    }
+    match store.load_placed() {
+        Ok(fresh) => *library = fresh,
+        Err(err) => return ApiResponse::error(500, err.to_string()),
+    }
+    if method != "GET" {
+        // Asking again could write twice.
+        return if answer.status < 400 {
+            answer
+        } else {
+            ApiResponse::error(409, "the library has changed on disk; try again")
+        };
+    }
+    let answer = dispatch_api(library, store, host, method, target, body);
+    match library.works.take_problem() {
+        Some(problem) => ApiResponse::error(500, problem),
+        None => answer,
     }
 }
 
@@ -571,7 +604,7 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            if !library.works.contains_key(&req.doc_id) {
+            if !library.works.contains(&req.doc_id) {
                 return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
             }
             let doc_id = req.doc_id.clone();
@@ -909,6 +942,51 @@ mod tests {
 
         assert_eq!(post(&mut lib, r#""no-such-section""#, "set").0, 400);
         assert_eq!(post(&mut lib, "null", "advance").0, 400);
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    fn copy_dir(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+            let to = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_dir(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_read_when_opened_and_again_after_it_changes() {
+        let temp = std::env::temp_dir().join(format!("pinax-changed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        copy_dir(&fixture_root().join("fixtures/library"), &temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let mut lib = store.load_placed().unwrap();
+        let get = |lib: &mut LibraryState, target: &str| {
+            let resp = answer_api(lib, &store, "test-host", "GET", target, b"");
+            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+            (resp.status, json)
+        };
+        let marx = "/api/v1/docs/marx-theses-on-feuerbach";
+        let blocks = temp.join("docs/marx-theses-on-feuerbach/public-domain-1845/blocks.jsonl");
+        let text = fs::read_to_string(&blocks).unwrap();
+
+        // Changed between loading the library and opening the book.
+        fs::write(&blocks, text.replace("chief defect", "main shortcoming")).unwrap();
+        let (status, doc) = get(&mut lib, marx);
+        assert_eq!(status, 200);
+        assert!(doc["blocks"][0]["text"].as_str().unwrap().contains("main shortcoming"));
+
+        // A book that cannot be read says so, and leaves the others alone.
+        let mut lib = store.load_placed().unwrap();
+        fs::write(&blocks, "not a block").unwrap();
+        let (status, problem) = get(&mut lib, marx);
+        assert_eq!(status, 500);
+        assert!(problem["error"].as_str().unwrap().contains("blocks.jsonl"));
+        assert_eq!(get(&mut lib, "/api/v1/docs/brothers-karamazov").0, 200);
+        assert_eq!(get(&mut lib, "/api/v1/library").1["docs"].as_array().unwrap().len(), 3);
         let _ = fs::remove_dir_all(&temp);
     }
 

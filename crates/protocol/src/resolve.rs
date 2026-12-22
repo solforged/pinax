@@ -1156,31 +1156,44 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         }
     }
 
+    // Only a work that has been begun needs its text, to say how far.
+    let begun: BTreeSet<&str> = library
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            UserEvent::Progress { doc_id, .. } => Some(doc_id.as_str()),
+            _ => None,
+        })
+        .collect();
     let corrections = Corrections::new(&library.events);
     let docs = library
         .works
-        .iter()
-        .map(|(work_id, work)| {
-            let base = &work.base().doc.manifest;
-            let record = corrections.work(&work.record);
+        .details()
+        .map(|(record, manifests)| {
+            let work_id = record.work_id.as_str();
+            let base = &manifests[0];
+            let record = corrections.work(record);
             WorkSummary {
-                work_id: work_id.clone(),
+                work_id: record.work_id,
                 title: record.title,
                 original_title: record.original_title,
                 authors: record.authors,
                 language: record.language,
                 written: record.written,
                 details_from: record.details_from,
-                versions: work
-                    .versions()
-                    .map(|v| VersionSummary::new(corrections.version(&v.doc.manifest)))
+                versions: manifests
+                    .iter()
+                    .map(|manifest| VersionSummary::new(corrections.version(manifest)))
                     .collect(),
                 block_count: base.block_count,
                 outline: base.outline.clone(),
-                read_to: resolve_reading_position(library, work_id, None, None)
+                read_to: begun
+                    .contains(work_id)
+                    .then(|| resolve_reading_position(library, work_id, None, None))
+                    .flatten()
                     .and_then(|position| position.read_to),
                 codex_count: entries
-                    .get(work_id.as_str())
+                    .get(work_id)
                     .map_or(0, |ids| ids.difference(&notes).count()),
             }
         })
@@ -1237,7 +1250,7 @@ pub fn resolve_work_links(library: &LibraryState, work_id: &str) -> Option<WorkL
 fn shared_entries(library: &LibraryState, work_id: &str) -> Vec<SharedEntries> {
     let mut mentioned: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
     for span in library.overlays.values().flat_map(|ov| &ov.anchors) {
-        if library.works.contains_key(&span.anchor.doc_id) {
+        if library.works.contains(&span.anchor.doc_id) {
             mentioned
                 .entry(&span.anchor.doc_id)
                 .or_default()

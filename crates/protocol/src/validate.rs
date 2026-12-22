@@ -1,6 +1,6 @@
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
-    HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
+    CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
 };
 use crate::reanchor::safe_slice;
 use serde::{Deserialize, Serialize};
@@ -61,46 +61,54 @@ impl ValidationReport {
     }
 }
 
+fn validate_doc(doc: &CanonicalDoc, report: &mut ValidationReport) {
+    let scope = format!("doc:{}/{}", doc.work_id(), doc.manifest.edition_id);
+    if doc.manifest.schema != SCHEMA_VERSION {
+        report.error(
+            &scope,
+            format!(
+                "unsupported schema version {} (expected {SCHEMA_VERSION})",
+                doc.manifest.schema
+            ),
+        );
+    }
+
+    let mut seen_blocks = BTreeSet::new();
+    for block in &doc.blocks {
+        if !is_valid_id(&block.id) {
+            report.error(&scope, format!("invalid block id '{}'", block.id));
+        }
+        if !seen_blocks.insert(block.id.as_str()) {
+            report.error(&scope, format!("duplicate block id '{}'", block.id));
+        }
+        for mark in &block.inline_marks {
+            if safe_slice(&block.text, mark.start, mark.end).is_none() {
+                report.error(
+                    &scope,
+                    format!(
+                        "inline mark [{}..{}] out of UTF-8 bounds in block '{}'",
+                        mark.start, mark.end, block.id
+                    ),
+                );
+            }
+        }
+    }
+}
+
 /// Runs all deterministic v1 protocol and anti-slop invariants across a loaded library.
 pub fn validate_library(library: &LibraryState) -> ValidationReport {
     let mut report = ValidationReport::default();
 
     // 1. Validate canonical documents.
-    for doc in library
-        .works
-        .values()
-        .flat_map(|work| work.versions().map(|v| &v.doc))
-    {
-        let scope = format!("doc:{}/{}", doc.work_id(), doc.manifest.edition_id);
-        if doc.manifest.schema != SCHEMA_VERSION {
-            report.error(
-                &scope,
-                format!(
-                    "unsupported schema version {} (expected {SCHEMA_VERSION})",
-                    doc.manifest.schema
-                ),
-            );
-        }
-
-        let mut seen_blocks = BTreeSet::new();
-        for block in &doc.blocks {
-            if !is_valid_id(&block.id) {
-                report.error(&scope, format!("invalid block id '{}'", block.id));
+    for (record, _) in library.works.details() {
+        let read = library.works.with(&record.work_id, |work| {
+            for version in work.versions() {
+                validate_doc(&version.doc, &mut report);
             }
-            if !seen_blocks.insert(block.id.as_str()) {
-                report.error(&scope, format!("duplicate block id '{}'", block.id));
-            }
-            for mark in &block.inline_marks {
-                if safe_slice(&block.text, mark.start, mark.end).is_none() {
-                    report.error(
-                        &scope,
-                        format!(
-                            "inline mark [{}..{}] out of UTF-8 bounds in block '{}'",
-                            mark.start, mark.end, block.id
-                        ),
-                    );
-                }
-            }
+        });
+        if read.is_none() {
+            let problem = library.works.take_problem().unwrap_or_default();
+            report.error(format!("doc:{}", record.work_id), problem);
         }
     }
 

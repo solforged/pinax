@@ -3,7 +3,7 @@ use crate::model::{
 };
 use serde::{Deserialize, Serialize};
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -101,12 +101,20 @@ impl<'a> AnchorTarget<'a> {
     }
 }
 
-/// Texts anchors can be fitted to, by work and edition.
-type Targets<'a> = BTreeMap<(&'a str, &'a str), AnchorTarget<'a>>;
+/// An anchor stored in the library.
+struct StoredAnchor<'a> {
+    /// Its place among all stored anchors.
+    slot: usize,
+    /// The overlay it is in; none for an event.
+    overlay_id: Option<&'a str>,
+    id: &'a str,
+    anchor: &'a mut DualKeyAnchor,
+}
 
 /// Fits every overlay span and user highlight to its own version, or to the base once that is
 /// gone, in memory only.
 /// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets.
+/// Anchors into works that are not loaded are left alone.
 pub fn place_anchors(library: &mut LibraryState) {
     let LibraryState {
         works,
@@ -115,54 +123,78 @@ pub fn place_anchors(library: &mut LibraryState) {
         unplaced,
         ..
     } = library;
-    let targets: Targets = works
-        .iter()
-        .flat_map(|(work_id, work)| {
-            work.versions()
-                .map(move |v| ((work_id.as_str(), v.doc.manifest.edition_id.as_str()), &v.doc))
-        })
-        .map(|(ids, doc)| (ids, AnchorTarget::new(doc)))
-        .collect();
-    let target_of = |anchor: &DualKeyAnchor| {
-        let version = works
-            .get(&anchor.doc_id)?
-            .version_or_base(&anchor.edition_id);
-        targets.get(&(
-            version.doc.work_id(),
-            version.doc.manifest.edition_id.as_str(),
-        ))
-    };
 
-    for overlay in overlays.values_mut() {
-        let origin = format!("overlay:{}", overlay.manifest.overlay_id);
+    // By work, so that each text is read once and let go before the next.
+    let mut by_work: BTreeMap<String, Vec<StoredAnchor>> = BTreeMap::new();
+    let in_overlays = overlays.values_mut().flat_map(|overlay| {
+        let overlay_id = Some(overlay.manifest.overlay_id.as_str());
         overlay
             .anchors
-            .retain_mut(|span| {
-                let target = target_of(&span.anchor);
-                place_anchor(&mut span.anchor, &span.id, &origin, target, unplaced)
+            .iter_mut()
+            .map(move |span| (overlay_id, span.id.as_str(), &mut span.anchor))
+    });
+    let in_events = events.iter_mut().filter_map(|event| match event {
+        UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
+            Some((None, id.as_str(), anchor))
+        }
+        _ => None,
+    });
+    for (slot, (overlay_id, id, anchor)) in in_overlays.chain(in_events).enumerate() {
+        by_work
+            .entry(anchor.doc_id.clone())
+            .or_default()
+            .push(StoredAnchor {
+                slot,
+                overlay_id,
+                id,
+                anchor,
             });
     }
-    events.retain_mut(|event| match event {
-        UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
-            let target = target_of(anchor);
-            place_anchor(anchor, id, "events", target, unplaced)
-        }
+
+    let mut lost = BTreeSet::new();
+    for (work_id, anchors) in by_work {
+        works.with(&work_id, |work| {
+            let targets: BTreeMap<&str, AnchorTarget> = work
+                .versions()
+                .map(|v| (v.doc.manifest.edition_id.as_str(), AnchorTarget::new(&v.doc)))
+                .collect();
+            for stored in anchors {
+                let version = work.version_or_base(&stored.anchor.edition_id);
+                let target = &targets[version.doc.manifest.edition_id.as_str()];
+                let Err(ambiguous) = place_anchor(stored.anchor, target) else {
+                    continue;
+                };
+                lost.insert(stored.slot);
+                unplaced.push(UnplacedAnchor {
+                    origin: stored
+                        .overlay_id
+                        .map_or("events".to_owned(), |id| format!("overlay:{id}")),
+                    anchor_id: stored.id.to_owned(),
+                    doc_id: work_id.clone(),
+                    quote: stored.anchor.quote.exact.clone(),
+                    ambiguous,
+                });
+            }
+        });
+    }
+
+    let mut slot = 0;
+    let mut is_placed = || {
+        slot += 1;
+        !lost.contains(&(slot - 1))
+    };
+    for overlay in overlays.values_mut() {
+        overlay.anchors.retain(|_| is_placed());
+    }
+    events.retain(|event| match event {
+        UserEvent::Highlight { .. } | UserEvent::Crystallize { .. } => is_placed(),
         _ => true,
     });
 }
 
-/// Returns whether `anchor` can be shown. Anchors into works that are not loaded are left alone.
-fn place_anchor(
-    anchor: &mut DualKeyAnchor,
-    anchor_id: &str,
-    origin: &str,
-    target: Option<&AnchorTarget>,
-    unplaced: &mut Vec<UnplacedAnchor>,
-) -> bool {
-    let Some(target) = target else {
-        return true;
-    };
-    let ambiguous = match reanchor_onto(anchor, target) {
+/// Fits an anchor to a text. Fails when it has no unique match, saying whether it had several.
+fn place_anchor(anchor: &mut DualKeyAnchor, target: &AnchorTarget) -> Result<(), bool> {
+    match reanchor_onto(anchor, target) {
         ReanchorOutcome::Exact {
             block_id,
             start,
@@ -178,19 +210,11 @@ fn place_anchor(
             anchor.block_id = block_id;
             anchor.start = start;
             anchor.end = end;
-            return true;
+            Ok(())
         }
-        ReanchorOutcome::Ambiguous { .. } => true,
-        ReanchorOutcome::Orphaned => false,
-    };
-    unplaced.push(UnplacedAnchor {
-        origin: origin.to_owned(),
-        anchor_id: anchor_id.to_owned(),
-        doc_id: anchor.doc_id.clone(),
-        quote: anchor.quote.exact.clone(),
-        ambiguous,
-    });
-    false
+        ReanchorOutcome::Ambiguous { .. } => Err(true),
+        ReanchorOutcome::Orphaned => Err(false),
+    }
 }
 
 /// Re-anchors one dual-key anchor onto `target` using the 4-tier deterministic cascade.
