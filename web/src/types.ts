@@ -498,8 +498,23 @@ export interface EntryNames {
 export type EntryChange =
   /** Without names, it goes by those of the codex again. */
   | { kind: "named"; names: EntryNames | null }
+  /** When a person lived, in words such as `1818–1883`. Blank for what the codex says. */
+  | { kind: "lived"; lived: string | null }
   | { kind: "removed" }
   | { kind: "restored" };
+
+/** What came of giving an author without an entry one. When the codex had them under another name,
+ * that entry goes by theirs too. */
+export interface AddedPerson {
+  node_id: string;
+  change: { kind: "added" } | { kind: "named"; names: EntryNames | null };
+}
+
+/** Tells that a lifetime is what the reader says. */
+export interface OwnLifetime {
+  /** What the codex says in its place. */
+  in_codex: TimeSpan | null;
+}
 
 /** An entry the reader has removed, for them to put back. */
 export interface RemovedEntry {
@@ -628,6 +643,8 @@ export interface PerspectiveView {
 /** Everything the library has on an entry; one not met yet has only its card. */
 export interface EntryView {
   card: ResolvedCard;
+  /** Given when the reader has said when this person lived, and the card shows that. */
+  own_lifetime: OwnLifetime | null;
   /** How others read this entry, oldest first. */
   perspectives: PerspectiveView[];
   /** How this entry reads others. */
@@ -733,6 +750,17 @@ export interface WikidataItem {
   /** Whether this is the work: it has the same authors, or is the very item asked for. */
   fits: boolean;
   findings: Finding[];
+}
+
+/** Someone on Wikidata who may be the person looked for. */
+export interface FoundPerson {
+  /** Such as `Q9061`. */
+  id: string;
+  label: string;
+  description: string | null;
+  lived: string | null;
+  /** Whether this is likely them: the very item asked for, or the only one of that name. */
+  fits: boolean;
 }
 
 export interface RemovedBook {

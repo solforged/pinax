@@ -15,8 +15,11 @@ import {
 import { type OpenInCodex, renderCodex } from "./codex";
 import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
+import { openLifetime, type SaidOfLife } from "./lifetime";
 import {
+  hrefOfAuthor,
   hrefOfEntry,
+  hrefOfLives,
   hrefOfQuestion,
   hrefOfReview,
   hrefOfSearch,
@@ -63,6 +66,7 @@ import type {
   CheckedText,
   DocView,
   EntryReview,
+  EntryView,
   HorizonParam,
   LibraryOverview,
   MarkMove,
@@ -71,6 +75,7 @@ import type {
   NodeKind,
   NoteChange,
   NoteView,
+  Person,
   QuoteAnswer,
   RailView,
   RemovedEntry,
@@ -1357,6 +1362,7 @@ async function showCodex(library: LibraryOverview, isLookingAgain = false): Prom
       onAnswerName: answerNameFromList,
       onPutBack: (entry) => void putBackEntry(entry),
       onQuoteInFull: () => void route(),
+      onAskLifetime: (person) => void askLifetime(person),
     });
   });
 }
@@ -1376,7 +1382,66 @@ async function showLives(library: LibraryOverview, named: string | null): Promis
   if (location.hash !== asked) return;
   // Choosing someone else leaves the rows where they are.
   if (root.dataset.view === "lives") places.set(asked, window.scrollY);
-  showPage("lives", asked, () => renderLives(livesEl, library, people, chosen));
+  showPage("lives", asked, () => {
+    renderLives(livesEl, library, people, chosen, (person) => void askLifetime(person));
+  });
+}
+
+/** Lets the reader say when someone lived. An author without an entry is given one. */
+async function askLifetime(person: Person): Promise<void> {
+  const { name, entry: nodeId } = person;
+  if (!nodeId) {
+    openLifetime({ person, lifetime: null, own: null }, (said) => addPerson(name, said));
+    return;
+  }
+  let entry: EntryView;
+  try {
+    entry = await api.getEntry(nodeId);
+  } catch (err) {
+    showNotice(`Could not open that: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const lifetime = entry.card.time_span;
+  const own = entry.own_lifetime;
+  const save = async (lived: string | null, said: string, undo?: () => void): Promise<void> => {
+    await api.editEntry(nodeId, { kind: "lived", lived });
+    await leaveEntry(location.hash);
+    showNotice(said, undo);
+  };
+  openLifetime({ person, lifetime, own }, ({ lived }) =>
+    problemOf(
+      save(lived, `Saved when ${name} lived`, () => {
+        void problemOf(save(own && lifetime ? lifetime.display : null, "Undone")).then(
+          (problem) => problem && showNotice(`Could not undo that: ${problem}`),
+        );
+      }),
+    ),
+  );
+}
+
+function addPerson(name: string, { lived, item }: SaidOfLife): Promise<string | null> {
+  const add = async (): Promise<void> => {
+    const { node_id, change } = await api.addPerson({ name, item, lived });
+    namesAreStale = true;
+    const isOnLives = root.dataset.view === "lives";
+    await leaveEntry(isOnLives ? hrefOfLives({ name, entry: node_id }) : hrefOfEntry(node_id));
+    if (change.kind === "added") {
+      showNotice(`Added ${name} to your codex`, () => {
+        void removeEntry({ node_id, kind: "person", label: name }, hrefOfAuthor(name));
+      });
+    } else {
+      showNotice(`${change.names?.label ?? "Someone"} in your codex goes by ${name} too now`);
+    }
+  };
+  return problemOf(add());
+}
+
+/** What went wrong, or null when nothing did. */
+function problemOf(done: Promise<void>): Promise<string | null> {
+  return done.then(
+    () => null,
+    (err: unknown) => (err instanceof Error ? err.message : String(err)),
+  );
 }
 
 /** Saves what the reader did to a note, wherever they are by then. */
@@ -1503,6 +1568,7 @@ async function showReview(library: LibraryOverview, asked: string): Promise<void
           void editEntry(node_id, before, here, "Undone");
         });
       },
+      onAskLifetime: (person) => void askLifetime(person),
       onRemove: (entry) => {
         const { node_id } = entry;
         const leads = isToCheck(list, node_id)
@@ -1570,7 +1636,7 @@ async function putBackEntry({ node_id, label }: RemovedEntry): Promise<void> {
 /** Goes on from an entry that was changed, if the reader is still where they changed it. */
 async function leaveEntry(leads: string): Promise<void> {
   if (state.doc) state.docIsStale = true;
-  if (root.dataset.view !== "review" && root.dataset.view !== "codex") return;
+  if (!["review", "codex", "lives"].includes(root.dataset.view ?? "")) return;
   if (leads !== location.hash) history.pushState(null, "", leads);
   await route();
   if (root.dataset.view === "review") focusReview();

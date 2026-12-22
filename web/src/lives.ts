@@ -1,8 +1,17 @@
 import { nameOfYear, sayDates, sayWritten } from "./dates";
+import { renderAsk, wireAsk } from "./lifetime";
 import { hrefOfLives, hrefOfPerson } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderAround } from "./relations";
-import type { Around, KnownPerson, LibraryOverview, Relation, WorkSummary, Years } from "./types";
+import type {
+  Around,
+  KnownPerson,
+  LibraryOverview,
+  Person,
+  Relation,
+  WorkSummary,
+  Years,
+} from "./types";
 
 /** Someone chosen on the page, with whom they write about and who writes about them. */
 export interface ChosenLife {
@@ -218,7 +227,7 @@ function renderSide(library: LibraryOverview, chosen: ChosenLife | null): string
   const lists = renderAround(library, person, around, booksToCheck);
   return `
     <h2 class="entry-name"><a href="${href}">${escapeHtml(person.name)}</a></h2>
-    ${person.lifetime ? `<p class="entry-about">${escapeHtml(person.lifetime.display)}</p>` : ""}
+    <p class="entry-about">${person.lifetime ? escapeHtml(person.lifetime.display) : renderAsk("Say when they lived")}</p>
     <p class="lives-sum"><a href="${href}">${about.join(" · ") || "See their page"}</a></p>
     ${lists ? `<div class="around">${lists}</div>` : `<p class="page-note">Nothing in your library ties them to anyone else yet.</p>`}`;
 }
@@ -229,6 +238,7 @@ export function renderLives(
   library: LibraryOverview,
   people: KnownPerson[],
   chosen: ChosenLife | null,
+  onAskLifetime: (person: Person) => void,
 ): void {
   const all = people.map((person) => makeRow(library, person));
   const rows = all.filter(({ life, works }) => life || works.length > 0);
@@ -278,6 +288,8 @@ export function renderLives(
       ${others.length > 0 ? `<p class="lives-undated">Without a date: ${others.join(", ")}</p>` : ""}
     </div>
     <aside class="lives-side" aria-label="Chosen">${renderSide(library, chosen)}</aside>`;
+
+  if (chosen) wireAsk(container, () => onAskLifetime(chosen.person));
 
   const list = container.querySelector<HTMLElement>(".lives-rows");
   // The marks have a title of their own, so they lie over the link that fills their row.

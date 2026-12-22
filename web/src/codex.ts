@@ -1,5 +1,6 @@
 import { renderAuthorPage, renderWrote } from "./authors";
 import { hrefOf } from "./catalogue";
+import { renderLived, wireAsk } from "./lifetime";
 import {
   hrefOfEntry,
   hrefOfLives,
@@ -36,6 +37,7 @@ import type {
   LibraryOverview,
   NameAnswer,
   NameMatch,
+  Person,
   RemovedEntry,
   Words,
 } from "./types";
@@ -169,7 +171,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
   return `
     <h2 class="entry-name">${escapeHtml(card.label)}</h2>
     ${card.aliases.length > 0 ? `<p class="entry-about">${escapeHtml(card.aliases.join(", "))}</p>` : ""}
-    ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
+    ${renderLived(card)}
     ${texts.length > 0 ? `<p class="entry-about">In your library: ${texts.join(", ")}</p>` : ""}
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${standing}</p>` : ""}
@@ -199,6 +201,8 @@ export interface CodexCallbacks {
   onAnswerName: (match: NameMatch, answer: NameAnswer) => void;
   /** Asks for the words on an entry again, as far as the reader now wants them. */
   onQuoteInFull: () => void;
+  /** Asks when the person on the page lived. */
+  onAskLifetime: (person: Person) => void;
 }
 
 /** An entry, if there is one by that id, what is written about it, by everyone or by one `writer`,
@@ -311,6 +315,10 @@ export function renderCodex(
   wireLinks(article);
   wireShowAll(article);
   if (open?.kind === "words" && open.words) wireWords(article, open.words, cb.onQuoteInFull);
+  wireAsk(article, () => {
+    if (entry) cb.onAskLifetime({ name: entry.card.label, entry: entry.card.node_id });
+    else if (open?.kind === "author") cb.onAskLifetime(open.author);
+  });
   const perspectives = article.querySelector<HTMLElement>("[data-perspectives]");
   if (perspectives && entry) {
     wirePerspectives(perspectives, () => {

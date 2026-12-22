@@ -1,5 +1,6 @@
 import { describeReadTo, hrefOf, workProgress } from "./catalogue";
 import { nameOfYear, sayDates } from "./dates";
+import { renderAsk } from "./lifetime";
 import { hrefOfSearch, hrefOfWork, renderAuthors } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderLife } from "./relations";
@@ -157,6 +158,6 @@ export function renderAuthorPage(
   const works = renderWrote(library, wrote, (other) => other === name, null);
   return `
     <h2 class="entry-name">${escapeHtml(name)}</h2>
-    <p class="entry-about">Not in your codex yet. <a href="${hrefOfSearch(name)}">Look for this name in your books</a></p>
+    <p class="entry-about">Not in your codex yet. ${renderAsk("Add them")}, or <a href="${hrefOfSearch(name)}">look for this name in your books</a>.</p>
     ${works ? renderLife(library, works, { name, entry: null }, around) : `<p class="page-note">Nothing in your library is under this name.</p>`}`;
 }

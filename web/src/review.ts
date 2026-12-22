@@ -1,3 +1,4 @@
+import { renderLived, wireAsk } from "./lifetime";
 import {
   hrefOfItem,
   hrefOfQuestion,
@@ -29,6 +30,7 @@ import type {
   NameAnswer,
   NameMatch,
   NodeKind,
+  Person,
   ReviewedText,
   SourceRef,
   TextAnswer,
@@ -220,7 +222,7 @@ function nameOfText(shown: ReviewedText, count: number): string {
 
 /** What an entry is called, to read or to change. A wiki page has the last word on that. */
 function renderNames(review: EntryReview, isEditing: boolean): string {
-  const { label, aliases, names_in_codex: own, wiki_path, time_span } = review;
+  const { label, aliases, names_in_codex: own, wiki_path } = review;
   if (isEditing && !wiki_path) {
     return `
       <div class="note-form review-names">
@@ -230,18 +232,11 @@ function renderNames(review: EntryReview, isEditing: boolean): string {
       </div>`;
   }
   const others = own && own.aliases.length > 0 ? ` (${own.aliases.join(", ")})` : "";
-  const lines = [
-    aliases.join(", "),
-    time_span?.display ?? "",
-    own ? `The codex calls it ${own.label}${others}.` : "",
-  ];
   return `
     <h2 class="entry-name">${escapeHtml(label)}</h2>
-    ${lines
-      .filter(Boolean)
-      .map((line) => `<p class="entry-about">${escapeHtml(line)}</p>`)
-      .join("")}
-    ${own ? `<button type="button" class="link-btn" data-put-back-names>Put back the codex’s</button>` : ""}`;
+    ${aliases.length > 0 ? `<p class="entry-about">${escapeHtml(aliases.join(", "))}</p>` : ""}
+    ${renderLived(review)}
+    ${own ? `<p class="entry-about">The codex calls it ${escapeHtml(own.label + others)}.</p><button type="button" class="link-btn" data-put-back-names>Put back the codex’s</button>` : ""}`;
 }
 
 function renderEntry(library: LibraryOverview, review: EntryReview, isEditing: boolean): string {
@@ -353,6 +348,7 @@ export interface ReviewCallbacks {
   /** Saves an edit, and says what it comes to. */
   onEdit: (review: EntryReview, edit: EntryEdit, said: string) => void;
   onRemove: (review: EntryReview) => void;
+  onAskLifetime: (person: Person) => void;
   /** Says for some of the books in question whether they mean the entry. */
   onAnswerNames: (entry: EntryView, matches: NameMatch[], answer: NameAnswer) => void;
 }
@@ -578,6 +574,7 @@ function drawEntry(
       cb.onEdit(review, { answers }, "Put back the codex’s text");
     });
   }
+  wireAsk(article, () => cb.onAskLifetime({ name: label, entry: node_id }));
   article.querySelector("[data-put-back-names]")?.addEventListener("click", () => {
     cb.onEdit(review, { answers: [], names: null }, "Put back the codex’s name");
   });

@@ -125,6 +125,45 @@ test("lives are set side by side, with lines to whoever writes about the one cho
   await pinax.see(".lives-side", "Choose someone");
 });
 
+test("someone is given a lifetime, and an author without an entry is given both", async () => {
+  await using pinax = await Pinax.open("#codex/wd:Q9061");
+  await pinax.click(".entry [data-ask-life]");
+  await pinax.fill("#lived", "long ago");
+  await pinax.click("[data-save]");
+  await pinax.see(".lifetime .add-problem", "that isn’t clear");
+  await pinax.fill("#lived", "1818-1883");
+  await pinax.click("[data-save]");
+  await pinax.see(".entry-about", "1818–1883 Change");
+  await pinax.click(".notice button");
+  await pinax.see(".entry-about", "Say when they lived");
+
+  // Wikidata, as it would answer.
+  await pinax.go("#author/Fyodor Dostoyevsky");
+  await pinax.see(".entry", "Not in your codex yet");
+  await pinax.ask(() => {
+    const real = window.fetch;
+    const person = { description: "Russian novelist (1821–1881)", lived: "1821–1881", fits: true };
+    const namesake = { id: "Q1", label: "Another", description: null, lived: null, fits: false };
+    const found = [{ id: "Q991", label: "Fyodor Dostoevsky", ...person }, namesake];
+    window.fetch = ((url: string, init?: RequestInit) =>
+      url.endsWith("/wikidata/person") ? Promise.resolve(Response.json(found)) : real(url, init)
+    ) as typeof fetch;
+  });
+  await pinax.click(".entry [data-ask-life]");
+  await pinax.click("[data-look]");
+  await pinax.see(".lookup-options", "Fyodor Dostoevsky Russian novelist (1821–1881)");
+  expect(await pinax.ask(() => document.querySelector<HTMLInputElement>("#lived")!.value)).toBe(
+    "1821–1881",
+  );
+  await pinax.click("[data-save]");
+  await pinax.see(".entry-name", "Fyodor Dostoyevsky");
+  await pinax.see(".entry-about", "1821–1881");
+  expect(await pinax.ask(() => location.hash)).toBe("#codex/wd%3AQ991");
+  await pinax.see(".entry", "The Brothers Karamazov");
+  await pinax.go("#lives");
+  await pinax.see(".lives-rows li > a", "Fyodor Dostoyevsky, 1821–1881");
+});
+
 test("the codex keeps back what is ahead until it has been read", async () => {
   const zosima = `#codex/${encodeURIComponent(`work:${NOVEL}/zosima`)}`;
   await using pinax = await Pinax.open(zosima);

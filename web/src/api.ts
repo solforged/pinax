@@ -3,6 +3,7 @@ import type { TextSelection } from "./reader";
 import type {
   AboutWork,
   AddedBook,
+  AddedPerson,
   Around,
   BookCheck,
   BookToAdd,
@@ -15,6 +16,7 @@ import type {
   EntryReview,
   EntryView,
   FindResults,
+  FoundPerson,
   HorizonParam,
   KnownPerson,
   LibraryOverview,
@@ -24,6 +26,7 @@ import type {
   NoteChange,
   NoteView,
   PassageView,
+  Person,
   Quotation,
   QuoteAnswer,
   RailView,
@@ -184,12 +187,31 @@ export const api = {
     });
   },
 
-  /** Renames an entry, removes it, or puts it back. */
+  /** Renames an entry, says when a person lived, or removes the entry or puts it back. */
   editEntry(nodeId: string, change: EntryChange): Promise<unknown> {
     return fetchJson("/api/v1/events/edit-entry", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ node_id: nodeId, change }),
+    });
+  },
+
+  /** Gives an author without a codex entry one. */
+  addPerson(person: { name: string; item: string | null; lived: string }): Promise<AddedPerson> {
+    return fetchJson("/api/v1/events/add-person", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(person),
+    });
+  },
+
+  /** Finds who a person may be on Wikidata, the likeliest first. Blank `search` goes by their entry
+   * or name. */
+  lookUpPerson(asked: Person & { search: string }): Promise<FoundPerson[]> {
+    return fetchJson("/api/v1/wikidata/person", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(asked),
     });
   },
 

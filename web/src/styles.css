@@ -1412,6 +1412,50 @@ body {
   color: var(--ink-muted);
 }
 
+.lifetime {
+  width: min(34rem, calc(100vw - 2rem));
+}
+
+.lifetime #lifetime-form {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: 0.4rem 1rem;
+  align-items: center;
+}
+
+.lifetime .add-body > p + #lifetime-form,
+.lifetime .lookup-answer {
+  margin-top: 1rem;
+}
+
+.lifetime #lived {
+  padding: 0.45rem 0.6rem;
+  background: var(--paper-elev);
+  font-family: var(--serif);
+  font-size: 1.1rem;
+}
+
+.lifetime :is(#lived-help, #lifetime-form + p) {
+  grid-column: 2;
+  color: var(--ink-muted);
+}
+
+.lifetime #lifetime-form + p {
+  margin: 0.8rem 0 0 5rem;
+}
+
+.lifetime #lifetime-form + p .link-btn {
+  margin: 0;
+}
+
+.lifetime .lookup-options + p {
+  margin-top: 0.6rem;
+}
+
+.lifetime .lookup-options + p a {
+  color: var(--lapis);
+}
+
 .lookup-search summary {
   cursor: pointer;
 }
@@ -1787,6 +1831,14 @@ body {
 .entry-about {
   margin: 0.25rem 0 0;
   color: var(--ink-muted);
+}
+
+.entry-about .link-btn {
+  margin: 0;
+}
+
+.entry-about span + .link-btn {
+  margin-left: 0.45rem;
 }
 
 .entry-text {
