@@ -331,6 +331,21 @@ fn own_words_are_held_against_who_wrote_the_section() {
     // Two of those who wrote it may be one holder, and so may each of them.
     let three = ["Karl Marx", "Moses Hess", "Friedrich Engels"];
     assert_eq!(told(&three), ["", three.join(", ").as_str(), "", ""]);
+
+    // What the reader says of a section wins over the file, and one with no one left is by those
+    // of the work again.
+    let mut library = shelf.load();
+    for (names, others) in [(r#"["Ludwig Feuerbach"]"#, "Ludwig Feuerbach"), ("[]", ""), ("null", "")] {
+        library.events.push(
+            serde_json::from_str(&format!(
+                r#"{{"op":"set_details","schema":1,"ts":"2026-12-21T10:00:00Z","host":"test","doc_id":"marx-theses-on-feuerbach","edition_id":"public-domain-1845","section_id":"theses","changes":{{"authors":{names}}}}}"#
+            ))
+            .unwrap(),
+        );
+        let shown = entry(&library, "local:praxis").perspectives;
+        let marx = shown.iter().find(|p| p.gist == "a").unwrap();
+        assert_eq!(marx.says[0].by_others.join(", "), others, "{names}");
+    }
 }
 
 #[test]

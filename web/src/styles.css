@@ -1231,6 +1231,24 @@ body {
   margin-left: 1.4rem;
 }
 
+.chapter-authors {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--rule);
+}
+
+.chapter-authors summary {
+  color: var(--lapis);
+  cursor: pointer;
+}
+
+.chapter-authors p {
+  margin: 0.4rem 0 0.7rem;
+}
+
+.chapter-authors .fact:not(.is-open) {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 2.2rem 3.8rem;
+}
+
 .fact-value {
   font-family: var(--serif);
   font-size: 1.1rem;
@@ -4102,6 +4120,9 @@ b.rail-card-title {
 @media (max-width: 700px) {
   .fact {
     grid-template-columns: 6.3rem minmax(0, 1fr) auto;
+  }
+  .chapter-authors .fact:not(.is-open) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 3.8rem;
   }
   /* Where it came from goes under what it says. */
   .fact-from {

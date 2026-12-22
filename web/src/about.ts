@@ -37,6 +37,9 @@ interface Row {
   /** Tells the row from the others on the page. */
   key: string;
   editionId: string | null;
+  /** The section it says the authors of. */
+  sectionId: string | null;
+  /** As HTML. */
   label: string;
   /** What the row says, which for translators or editors is only part of the field. */
   detail: Detail;
@@ -81,6 +84,11 @@ function narrowTo(role: Contributor["role"], { field, from, value, imported }: D
     : { field, from, value: now, imported: { from: imported.from, value: before } };
 }
 
+/** Whether there are chapters that different people could have written. */
+function hasChapters({ sections }: AboutVersion): boolean {
+  return sections.length > 1;
+}
+
 function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
   const find = (details: Detail[], field: DetailField): Detail =>
     details.find((detail) => detail.field === field)!;
@@ -89,7 +97,7 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
       const detail = find(details, field);
       const isRequired = field === "title" || field === "authors";
       const ask = isYours ? "" : renderAsk(work, field, (_, other) => `or ${other}?`);
-      const row = { key: field, editionId: null, label, detail, whole: detail, ask };
+      const row = { key: field, editionId: null, sectionId: null, label, detail, whole: detail, ask };
       return { ...row, kind, isRequired, isYours };
     });
   const shared = [...ofWork(workRows, about.details, false), ...ofWork(yourRows, about.yours, true)];
@@ -102,6 +110,7 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
         return {
           key: `${edition_id}/${role ?? field}`,
           editionId: edition_id,
+          sectionId: null,
           label,
           detail: role ? narrowTo(role, whole) : whole,
           whole,
@@ -121,7 +130,23 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
         return isExpected || typedOf(detail.value) !== "";
       });
   });
-  return [...shared, ...versions];
+  const sections = about.versions.filter(hasChapters).flatMap(({ edition_id, sections }) =>
+    sections.map(
+      ({ section_id, title, authors }): Row => ({
+        key: `${edition_id}/section/${section_id}`,
+        editionId: edition_id,
+        sectionId: section_id,
+        label: escapeHtml(title),
+        detail: authors,
+        whole: authors,
+        kind: "names",
+        isRequired: false,
+        isYours: false,
+        ask: "",
+      }),
+    ),
+  );
+  return [...shared, ...versions, ...sections];
 }
 
 function valueOf({ kind, role, whole }: Row, typed: string): DetailValue {
@@ -242,7 +267,23 @@ function describePlaces(
     : "Numbered by its editors";
 }
 
-function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): string {
+/** Who wrote each chapter, folded away since most books are by the same people throughout. */
+function renderChapterAuthors(key: string, rows: Row[], isOpen: boolean): string {
+  const named = rows.filter((row) => typedOf(row.detail.value) !== "").length;
+  return `
+    <details class="chapter-authors" data-chapters-of="${escapeHtml(key)}"${isOpen ? " open" : ""}>
+      <summary>Chapter authors${named > 0 ? `, ${named} of ${rows.length} named` : ""}</summary>
+      <p>A chapter with no one named counts as by the authors of the work.</p>
+      <dl>${rows.map(renderRow).join("")}</dl>
+    </details>`;
+}
+
+function renderVersion(
+  work: WorkSummary,
+  about: AboutVersion,
+  rows: Row[],
+  opened: Set<string>,
+): string {
   const version = work.versions.find((v) => v.edition_id === about.edition_id)!;
   const isOnly = work.versions.length === 1;
   const nameOf = (id: string): string =>
@@ -251,6 +292,9 @@ function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): str
     `<div class="fact"><dt>${label}</dt><dd class="fact-value">${escapeHtml(value)}</dd></div>`;
   const chapters = about.chapters > 1 ? ` in ${numbers.format(about.chapters)} chapters` : "";
   const id = escapeHtml(about.edition_id);
+  const own = rows.filter((row) => row.editionId === about.edition_id);
+  const key = `${work.work_id}/${about.edition_id}`;
+  const ofSections = own.filter((row) => row.sectionId !== null);
   let removal = `<button type="button" class="link-btn" data-remove="${id}">Remove this version</button>`;
   if (isOnly) removal = "";
   else if (about.needed_by.length > 0) {
@@ -262,10 +306,11 @@ function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): str
     <section>
       <h2>${isOnly ? "This version" : escapeHtml(versionName(version))}</h2>
       <dl>
-        ${rows.filter((row) => row.editionId === about.edition_id).map(renderRow).join("")}
+        ${own.filter((row) => row.sectionId === null).map(renderRow).join("")}
         ${fact("Length", `${numbers.format(about.words)} words${chapters}`)}
         ${isOnly ? "" : fact("Side by side", describePlaces(version, about, nameOf))}
       </dl>
+      ${hasChapters(about) ? renderChapterAuthors(key, ofSections, opened.has(key)) : ""}
       <button type="button" class="link-btn" data-replace="${id}">Replace the file</button>
       ${removal}
     </section>`;
@@ -297,6 +342,9 @@ export function renderAbout(
   ]).flat();
   const shelves = shelvesOf(library.docs);
   const isMine = rows.some((row) => row.detail.imported && !row.isYours);
+  // Saving draws the page again, and should not fold away what the reader is working on.
+  const unfolded = container.querySelectorAll<HTMLElement>("[data-chapters-of][open]");
+  const opened = new Set([...unfolded].map((el) => el.dataset.chaptersOf!));
   const count = work.versions.length;
   const ofWork = (isYours: boolean): string =>
     rows
@@ -314,7 +362,7 @@ export function renderAbout(
       <h2>${count === 1 ? "The work" : "The work, in every version"}</h2>
       <dl>${ofWork(false)}${renderItem(work)}</dl>
     </section>
-    ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
+    ${about.versions.map((version) => renderVersion(work, version, rows, opened)).join("")}
     <section>
       <h2>Yours</h2>
       <dl>${ofWork(true)}</dl>
@@ -349,10 +397,10 @@ export function renderAbout(
       focusOn(row);
     };
     const save = async (value: DetailValue | null): Promise<void> => {
-      const { editionId, whole } = row;
+      const { editionId, sectionId, whole } = row;
       await cb.onSave(
-        [{ editionId, changes: { [whole.field]: value } }],
-        [undoOf(editionId, whole)],
+        [{ editionId, sectionId, changes: { [whole.field]: value } }],
+        [{ ...undoOf(editionId, whole), sectionId }],
       );
       if (container.querySelector(`[data-key="${CSS.escape(row.key)}"]`)) focusOn(row);
     };
@@ -389,11 +437,16 @@ export function renderAbout(
   container.querySelector("[data-undo-all]")?.addEventListener("click", () => {
     const edits: DetailEdit[] = [];
     const undo: DetailEdit[] = [];
+    const corrected = rows.filter((row) => row.detail.imported && !row.isYours);
+    for (const { editionId, sectionId, whole } of corrected.filter((row) => row.sectionId)) {
+      edits.push({ editionId, sectionId, changes: { [whole.field]: null } });
+      undo.push({ ...undoOf(editionId, whole), sectionId });
+    }
     for (const editionId of [null, ...about.versions.map((v) => v.edition_id)]) {
       // Translators and editors are one field.
       const mine = new Map(
-        rows
-          .filter((row) => row.editionId === editionId && row.detail.imported && !row.isYours)
+        corrected
+          .filter((row) => row.editionId === editionId && !row.sectionId)
           .map(({ whole }) => [whole.field, whole]),
       );
       if (mine.size === 0) continue;

@@ -884,6 +884,9 @@ pub enum UserEvent {
         doc_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         edition_id: Option<String>,
+        /// The section of that version whose `authors` they change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section_id: Option<String>,
         changes: DetailChanges,
         /// The item they were taken from, when the reader did not type them.
         #[serde(default, skip_serializing_if = "Option::is_none")]

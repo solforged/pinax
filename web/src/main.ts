@@ -1208,10 +1208,11 @@ interface Saving {
 
 async function saveDetails({ edits, said, onSaved }: Saving, undo: Saving | null): Promise<void> {
   try {
-    for (const { workId, editionId, changes, from, differs } of edits) {
+    for (const { workId, editionId, sectionId, changes, from, differs } of edits) {
       await api.setDetails({
         doc_id: workId,
         edition_id: editionId,
+        section_id: sectionId ?? null,
         changes,
         from: from ?? null,
         differs: differs ?? null,

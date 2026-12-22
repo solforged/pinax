@@ -529,9 +529,17 @@ export interface Detail extends Sourced {
   imported: Sourced | null;
 }
 
+export interface AboutSection {
+  section_id: string;
+  title: string;
+  /** None named means that it is by the authors of the work. */
+  authors: Detail;
+}
+
 export interface AboutVersion {
   edition_id: string;
   details: Detail[];
+  sections: AboutSection[];
   chapters: number;
   words: number;
   /** Versions lined up with this one, which cannot stay without it. */

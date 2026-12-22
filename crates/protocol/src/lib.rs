@@ -20,7 +20,7 @@ pub mod validate;
 pub mod wikidata;
 pub mod works;
 
-pub use about::{AboutVersion, AboutWork, describe_work};
+pub use about::{AboutSection, AboutVersion, AboutWork, describe_work};
 pub use across::{
     Connection, EntryList, EntrySummary, EntryView, FindQuery, FindResults, FoundEntry,
     FoundInWork, FoundNote, Mention, MentionsInWork, describe_entry, find_in_library, list_entries,
@@ -28,7 +28,7 @@ pub use across::{
 pub use authors::Author;
 pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
-    Sourced, check_changes, check_differences,
+    Sourced, check_changes, check_differences, check_section_changes,
 };
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,

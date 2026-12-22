@@ -1270,7 +1270,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 details_from: record.details_from,
                 versions,
                 block_count: base.block_count,
-                outline: base.outline.clone(),
+                outline: corrections.version(base).outline,
                 read_to: begun
                     .contains(work_id)
                     .then(|| resolve_reading_position(library, work_id, None, None))
