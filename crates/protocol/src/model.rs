@@ -332,10 +332,6 @@ impl CanonicalDoc {
         self.blocks.iter().find(|b| b.id == block_id)
     }
 
-    pub fn block_by_ord(&self, ord: u32) -> Option<&Block> {
-        self.blocks.iter().find(|b| b.ord == ord)
-    }
-
     /// Anchors `[start, end)` of one of this document's blocks; both must be character boundaries.
     pub fn anchor_at(&self, block: &Block, start: usize, end: usize) -> DualKeyAnchor {
         const CONTEXT_CHARS: usize = 24;
@@ -365,26 +361,8 @@ impl CanonicalDoc {
         anchor.doc_id == self.manifest.work_id && anchor.edition_id == self.manifest.edition_id
     }
 
-    /// Resolves a block ID, canonical citation (`cite`), or section ID (first block in that section).
-    pub fn resolve_locator(&self, locator: &str) -> Option<&Block> {
-        if let Some(block) = self.block_by_id(locator) {
-            return Some(block);
-        }
-        if let Some(block) = self
-            .blocks
-            .iter()
-            .find(|b| b.cite.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(locator)))
-        {
-            return Some(block);
-        }
-        if let Some(entry) = self.manifest.outline.iter().find(|o| o.id == locator) {
-            return self.block_by_ord(entry.start_ord);
-        }
-        self.blocks.iter().find(|b| b.section_id == locator)
-    }
-
-    /// Resolves a `reveal_at` marker (block ID, cite, or section ID) to its `(start_ord, end_ord)`
-    /// reading bounds. Single blocks return `(ord, ord)`; section IDs span all blocks in that section.
+    /// Resolves a block ID, cite, or section ID to its `(start_ord, end_ord)` reading bounds.
+    /// Single blocks return `(ord, ord)`; section IDs span all blocks in that section.
     pub fn marker_ord_bounds(&self, marker: &str) -> Option<(u32, u32)> {
         if let Some(block) = self.block_by_id(marker) {
             return Some((block.ord, block.ord));
@@ -413,11 +391,6 @@ impl CanonicalDoc {
             .iter()
             .find(|o| o.id == marker)
             .map(|o| (o.start_ord, o.start_ord))
-    }
-
-    /// Resolves a `reveal_at` marker (block ID or section ID) to its unlocking reading ordinal.
-    pub fn ord_of_marker(&self, marker: &str) -> Option<u32> {
-        self.marker_ord_bounds(marker).map(|(start, _)| start)
     }
 }
 

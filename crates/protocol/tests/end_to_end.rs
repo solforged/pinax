@@ -1,11 +1,12 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    BlockKind, CanonicalDoc, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState,
-    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage, Provenance,
+    Block, BlockKind, CanonicalDoc, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink,
+    LibraryState, LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage,
+    OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
-    names_to_check,
-    place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover, resolve_library_overview,
+    names_to_check, open_work,
+    place_anchors, reanchor_overlay, resolve_hover, resolve_library_overview,
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
 };
@@ -154,6 +155,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
     let cards = resolve_hover(
         &library,
         "kolakowski-main-currents-v1",
+        None,
         "ch06.p001",
         15,
         &HorizonCursor::Unrestricted,
@@ -171,7 +173,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
             _ => None,
         })
         .expect("Feuerbach summary should contain Thesis I passage link");
-    let passage = resolve_passage(&library, thesis_link.0, thesis_link.1, 0).unwrap();
+    let passage = resolve_passage(&library, thesis_link.0, None, thesis_link.1, 0).unwrap();
     assert_eq!(passage.target_block_id, "th01");
     assert!(passage.blocks[0].text.contains("sensuous human activity"));
 
@@ -179,6 +181,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
     let bk_cards = resolve_hover(
         &library,
         "brothers-karamazov",
+        None,
         "bk01.ch04.p001",
         135,
         &HorizonCursor::Unrestricted,
@@ -186,6 +189,7 @@ fn recursive_poe2_hover_and_cross_book_wikidata_identity() {
     let kol_cards = resolve_hover(
         &library,
         "kolakowski-main-currents-v1",
+        None,
         "ch06.p002",
         130,
         &HorizonCursor::Unrestricted,
@@ -200,6 +204,7 @@ fn viewport_synced_rail_projects_sorted_timeline_transclusions_and_notes() {
     let rail = resolve_rail(
         &library,
         "kolakowski-main-currents-v1",
+        None,
         1,
         2,
         &HorizonCursor::Unrestricted,
@@ -317,7 +322,7 @@ fn reading_gate_holds_for_wiki_pages_and_more_trusted_overlays() {
         Some("entities/elder-zosima.md")
     );
     let quotes_page = |horizon| {
-        resolve_rail(&library, "brothers-karamazov", 0, 5, &horizon)
+        resolve_rail(&library, "brothers-karamazov", None, 0, 5, &horizon)
             .unwrap()
             .notes
             .iter()
@@ -336,7 +341,7 @@ fn search_counts_matches_past_the_cursor_without_quoting_them() {
     let library = load_fixture_store().load().unwrap();
     // "Zosima" appears in the paragraphs at ord 3 and ord 5.
     let search = |horizon: &HorizonCursor, limit| {
-        let found = search_work(&library, "brothers-karamazov", "zosima", horizon, limit).unwrap();
+        let found = search_work(&library, BK, None, "zosima", horizon, limit).unwrap();
         let ords: Vec<u32> = found.blocks.iter().map(|b| b.ord).collect();
         (ords, found.later_blocks)
     };
@@ -390,7 +395,7 @@ fn move_mark(library: &mut LibraryState, minute: u32, block_id: &str, mark: Mark
 fn finishing_chapters_only_moves_the_mark_forward() {
     let mut library = load_fixture_store().load().unwrap();
     let read_to = |library: &LibraryState| {
-        let mark = resolve_reading_position(library, BK, None).unwrap().read_to?;
+        let mark = resolve_reading_position(library, BK, None, None).unwrap().read_to?;
         Some((mark.block_id, mark.section_id))
     };
     let at = |block: &str, section: Option<&str>| Some((block.into(), section.map(String::from)));
@@ -413,7 +418,7 @@ fn finishing_chapters_only_moves_the_mark_forward() {
     // Finishing the same chapter again is not a move, so it does not count as reading on.
     move_mark(&mut library, 55, "bk01.ch01.p001", MarkMove::Advance);
     assert_eq!(read_to(&library), at("bk01.ch01.p001", Some("bk01.ch01")));
-    let mark = resolve_reading_position(&library, BK, None).unwrap().read_to.unwrap();
+    let mark = resolve_reading_position(&library, BK, None, None).unwrap().read_to.unwrap();
     assert_eq!(mark.marked_at.to_rfc3339(), "2026-12-22T09:40:00+00:00");
 }
 
@@ -422,7 +427,7 @@ fn spoilers_show_through_the_open_chapter_only_when_it_is_next() {
     let mut library = load_fixture_store().load().unwrap();
     // Two blocks each: bk01.ch01 ends at ord 1, bk01.ch04 at 3, bk04.ch01 at 5.
     let limit = |library: &LibraryState, open| {
-        resolve_reading_position(library, BK, open).unwrap().limit
+        resolve_reading_position(library, BK, None, open).unwrap().limit
     };
 
     assert_eq!(limit(&library, Some("bk01.ch01")), 1);
@@ -450,7 +455,7 @@ fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
         }
     });
     let limit = |library: &LibraryState, open| {
-        resolve_reading_position(library, BK, Some(open)).unwrap().limit
+        resolve_reading_position(library, BK, None, Some(open)).unwrap().limit
     };
 
     assert_eq!(limit(&library, "chapter-1"), 5);
@@ -477,11 +482,11 @@ fn only_sections_of_headings_are_part_dividers() {
         }
     });
 
-    let view = resolve_doc_view(&library, BK).unwrap();
+    let view = open_work(&library, BK, OpenWork::default()).unwrap();
     assert_eq!(view.chapters, ["chapter-1-1", "epigraph", "chapter-2-1"]);
     // Once the chapter is finished, the epigraph is next, so nothing past it may show yet.
     move_mark(&mut library, 10, "bk01.ch01.p001", MarkMove::Advance);
-    assert_eq!(resolve_reading_position(&library, BK, None).unwrap().limit, 4);
+    assert_eq!(resolve_reading_position(&library, BK, None, None).unwrap().limit, 4);
 }
 
 #[test]
@@ -494,7 +499,7 @@ fn a_chapter_finished_in_a_translation_moves_the_one_mark_of_the_work() {
     assert_eq!(editions, ["public-domain-1845", "original-1845"]);
 
     let read_to = |library: &LibraryState| {
-        let position = resolve_reading_position(library, MARX, None).unwrap();
+        let position = resolve_reading_position(library, MARX, None, None).unwrap();
         position.read_to.map(|mark| mark.block_id)
     };
     let mut read = |minute: u32, edition: Option<&str>, block: &str| {
@@ -515,6 +520,191 @@ fn a_chapter_finished_in_a_translation_moves_the_one_mark_of_the_work() {
     assert_eq!(read(2, None, "th01").as_deref(), Some("th04"));
     // A version that has left the library no longer counts.
     assert_eq!(read(3, Some("sold-1920"), "de.p3").as_deref(), Some("th04"));
+}
+
+/// A poem of two books of 120 lines, and a prose translation that adds a preface. Both number
+/// their text natively, one block to a line, so a block's address ends its id.
+fn library_with_poem() -> LibraryState {
+    let mut library = load_fixture_store().load().unwrap();
+    let manifest = library.works[BK].base().doc.manifest.clone();
+    let version = |edition: &str, preface: bool| {
+        let mut blocks: Vec<Block> = Vec::new();
+        let mut outline: Vec<OutlineEntry> = Vec::new();
+        let mut places = Vec::new();
+        let mut add = |section: &str, id: String, kind: BlockKind| {
+            let ord = blocks.len() as u32;
+            if outline.last().is_none_or(|o| o.id != section) {
+                outline.push(OutlineEntry {
+                    id: section.into(),
+                    level: 1,
+                    label: section.into(),
+                    title: section.into(),
+                    start_ord: ord,
+                });
+            }
+            blocks.push(Block {
+                text: format!("{edition} {id}"),
+                id,
+                ord,
+                section_id: section.into(),
+                kind,
+                inline_marks: Vec::new(),
+                cite: None,
+                page_milestone: None,
+                asset_ref: None,
+            });
+        };
+        if preface {
+            add("preface", "preface.p1".into(), BlockKind::Paragraph);
+        }
+        for book in 1..=2 {
+            let section = format!("{edition}-{book}");
+            add(&section, format!("h{book}"), BlockKind::Heading);
+            for line in 1..=120 {
+                let id = format!("{edition}-{book}.{line}");
+                add(&section, id.clone(), BlockKind::Paragraph);
+                places.push(PlaceRow::Block {
+                    block: id,
+                    at: vec![(0, format!("{book}.{line}"))],
+                });
+            }
+        }
+        let mut manifest = manifest.clone();
+        manifest.work_id = "poem".into();
+        manifest.edition_id = edition.into();
+        manifest.block_count = blocks.len() as u32;
+        manifest.outline = outline;
+        manifest.places = Some(PlacesInfo::Native);
+        (CanonicalDoc { manifest, blocks }, places)
+    };
+    let record = WorkRecord {
+        work_id: "poem".into(),
+        levels: vec!["Book".into(), "Line".into()],
+        base: "greek".into(),
+        ..library.works[BK].record.clone()
+    };
+    let work = Work::new(record, vec![version("greek", false), version("prose", true)]).unwrap();
+    library.works.insert("poem".into(), work);
+    library
+}
+
+fn finish(library: &mut LibraryState, minute: u32, edition: &str, block: &str) {
+    library.events.push(UserEvent::Progress {
+        schema: 1,
+        ts: format!("2026-12-21T10:{minute:02}:00Z").parse().unwrap(),
+        host: "test".into(),
+        doc_id: "poem".into(),
+        edition_id: Some(edition.into()),
+        block_id: block.into(),
+        ord: 0,
+        mark: MarkMove::Advance,
+    });
+}
+
+#[test]
+fn every_version_opens_where_the_work_was_left_off() {
+    let mut library = library_with_poem();
+    let open = |library: &LibraryState, edition, section_id| {
+        let open = OpenWork {
+            edition_id: Some(edition),
+            section_id,
+            ..OpenWork::default()
+        };
+        let view = open_work(library, "poem", open).unwrap();
+        (view.active_section.clone().unwrap(), view)
+    };
+
+    // Unread, the translation opens on the poem and not on its own preface.
+    let (section, view) = open(&library, "prose", None);
+    assert_eq!(section, "prose-1");
+    assert_eq!(view.chapters, ["prose-1", "prose-2"]);
+    assert_eq!(view.versions[0].section_id.as_deref(), Some("greek-1"));
+    assert_eq!((view.reading.limit, view.reading.is_ahead), (120, false));
+    let (_, ahead) = open(&library, "prose", Some("prose-2"));
+    assert_eq!((ahead.reading.limit, ahead.reading.is_ahead), (0, true));
+    let (_, preface) = open(&library, "prose", Some("preface"));
+    assert!(!preface.reading.is_ahead);
+
+    finish(&mut library, 1, "prose", "preface.p1");
+    assert_eq!(open(&library, "greek", None).0, "greek-1");
+
+    // One book finished in the translation is finished in the original, and no more than that.
+    finish(&mut library, 2, "prose", "prose-1.120");
+    for edition in ["greek", "prose"] {
+        let (section, view) = open(&library, edition, None);
+        assert_eq!(section, format!("{edition}-2"));
+        let mark = view.reading.read_to.unwrap();
+        assert_eq!(mark.block_id, format!("{edition}-1.120"));
+        assert_eq!(mark.section_id, Some(format!("{edition}-1")));
+        assert_eq!((view.reading.limit, view.reading.is_ahead), (241, false));
+    }
+
+    let at_mark = HorizonCursor::ReadingOrder {
+        doc_id: "poem".into(),
+        ord: 120,
+    };
+    let found = search_work(&library, "poem", Some("prose"), ".119", &at_mark, 30).unwrap();
+    let ids: Vec<&str> = found.blocks.iter().map(|b| b.block_id.as_str()).collect();
+    assert_eq!((ids, found.later_blocks), (vec!["prose-1.119"], 1));
+}
+
+#[test]
+fn versions_open_side_by_side_and_share_highlights() {
+    let mut library = library_with_poem();
+    let prose = &library.works["poem"].version(Some("prose")).unwrap().doc;
+    let anchor = prose.anchor_at(prose.block_by_id("prose-2.7").unwrap(), 0, 5);
+    library.events.push(UserEvent::Highlight {
+        schema: 1,
+        ts: Utc::now(),
+        host: "test".into(),
+        id: "hl".into(),
+        anchor,
+        note: None,
+        tags: vec![],
+    });
+    let open = |edition_id, beside, section_id| {
+        let open = OpenWork {
+            edition_id,
+            beside,
+            section_id,
+        };
+        open_work(&library, "poem", open)
+    };
+
+    let alone = open(None, &[], Some("greek-2")).unwrap();
+    assert!(alone.text.highlights_by_block.is_empty());
+    assert_eq!(alone.text.matching_highlights["greek-2.7"][0].id, "hl");
+    let unrestricted = HorizonCursor::Unrestricted;
+    let rail = resolve_rail(&library, "poem", None, 122, 130, &unrestricted).unwrap();
+    assert!(matches!(&rail.notes[..], [RailNote::Highlight { block_id, .. }] if block_id == "greek-2.7"));
+
+    let both = open(None, &["prose"], Some("greek-2")).unwrap();
+    assert!(both.text.matching_highlights.is_empty());
+    let beside = both.beside.unwrap();
+    assert_eq!(beside.texts[0].blocks.len(), 121);
+    assert_eq!(beside.texts[0].highlights_by_block["prose-2.7"][0].id, "hl");
+    let ids = |row: usize| -> Vec<Vec<&str>> {
+        let cells = beside.rows[row].cells.iter();
+        cells
+            .map(|cell| cell.iter().map(|piece| piece.block_id.as_str()).collect())
+            .collect()
+    };
+    assert_eq!(beside.rows.len(), 120);
+    assert_eq!(ids(0), [["h2", "greek-2.1"], ["h2", "prose-2.1"]]);
+    assert_eq!(ids(6), [["greek-2.7"], ["prose-2.7"]]);
+    assert_eq!(beside.rows[6].address.as_deref(), Some("2.7"));
+
+    assert_eq!(open(Some("pope"), &[], None), Err(OpenError::NoVersion("pope".into())));
+    assert_eq!(open(None, &[], Some("prose-2")), Err(OpenError::NoSection("prose-2".into())));
+
+    // A passage is named by address, or by a block of the base version, whatever is on screen.
+    let passage = |edition, locator| {
+        resolve_passage(&library, "poem", edition, locator, 0).map(|p| p.target_block_id)
+    };
+    assert_eq!(passage(Some("prose"), "2.7").as_deref(), Some("prose-2.7"));
+    assert_eq!(passage(Some("prose"), "greek-2.7").as_deref(), Some("prose-2.7"));
+    assert_eq!(passage(None, "2.7").as_deref(), Some("greek-2.7"));
+    assert_eq!(passage(None, "2.121"), None);
 }
 
 #[test]
@@ -564,14 +754,14 @@ fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
     assert_eq!(asked(&library), []);
     assert_eq!(shared(&library), Some((vec!["Elder Zosima".into()], 0)));
     let hover = |offset| {
-        resolve_hover(&library, MARX, "th04", offset, &HorizonCursor::Unrestricted)
+        resolve_hover(&library, MARX, None, "th04", offset, &HorizonCursor::Unrestricted)
             .into_iter()
             .next()
             .map(|card| card.node_id)
     };
     assert_eq!(hover(0), Some(zosima.clone()), "the longer name is linked");
     assert_eq!(hover(27), None);
-    assert_eq!(resolve_hover(&library, MARX, "th01", 20, &HorizonCursor::Unrestricted), []);
+    assert_eq!(resolve_hover(&library, MARX, None, "th01", 20, &HorizonCursor::Unrestricted), []);
 
     // Going back to the start of the novel hides who it is again, but not that there is a link.
     move_mark(&mut library, 20, "bk01.ch01.h001", MarkMove::Set);
@@ -719,7 +909,7 @@ fn replacing_an_edition_moves_spans_and_highlights_or_sets_them_aside() {
     assert!(!validate_library(&library).is_ok());
 
     place_anchors(&mut library);
-    let view = resolve_doc_view(&library, "brothers-karamazov").unwrap();
+    let view = open_work(&library, BK, OpenWork::default()).unwrap().text;
     let text_of = |block_id: &str, start: usize, end: usize| {
         let block = view.blocks.iter().find(|b| b.id == block_id).unwrap();
         block.text[start..end].to_owned()

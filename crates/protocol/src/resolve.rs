@@ -7,12 +7,14 @@ use crate::model::{
     HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
     NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
-use crate::places::PlacesInfo;
+use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::reanchor::UnplacedAnchor;
-use crate::works::{Contributor, WorkRecord};
+use crate::works::{Contributor, Version, Work, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use thiserror::Error;
 
 /// How far a work has been read: everything up to and including `block_id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +28,13 @@ pub struct ReadMark {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadingPosition {
+    /// The mark, as a block of the version shown.
     pub read_to: Option<ReadMark>,
     /// Last block whose spoilers may show: the mark, or the end of the open chapter when no unread
-    /// chapter comes before it.
+    /// chapter comes before it. Always a block of the base version, for `HorizonCursor`.
     pub limit: u32,
+    /// The open chapter goes past `limit`, so names it introduces stay hidden.
+    pub is_ahead: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,14 +166,12 @@ pub fn fold_events(events: &[UserEvent]) -> FoldedEvents {
 
 /// Finds the block a work has been read to, and when the mark was put there. Finishing a chapter
 /// never moves the mark back; only the reader does.
-fn marked_block<'a>(
-    library: &LibraryState,
-    doc: &'a CanonicalDoc,
-) -> Option<(&'a Block, DateTime<Utc>)> {
-    let moves = library.events.iter().filter(
-        |ev| matches!(ev, UserEvent::Progress { doc_id, .. } if doc_id == doc.work_id()),
-    );
-    let work = library.works.get(doc.work_id())?;
+fn marked_block<'a>(library: &LibraryState, work: &'a Work) -> Option<(&'a Block, DateTime<Utc>)> {
+    let work_id = &work.record.work_id;
+    let moves = library
+        .events
+        .iter()
+        .filter(|ev| matches!(ev, UserEvent::Progress { doc_id, .. } if doc_id == work_id));
     let mut marked: Option<(&Block, DateTime<Utc>)> = None;
     for ev in in_log_order(moves) {
         let UserEvent::Progress {
@@ -180,10 +183,7 @@ fn marked_block<'a>(
         else {
             continue;
         };
-        let Some(block) = work
-            .base_block(edition_id.as_deref(), block_id)
-            .and_then(|b| doc.blocks.get(b.ord as usize))
-        else {
+        let Some(block) = work.base_block(edition_id.as_deref(), block_id) else {
             continue;
         };
         if *mark == MarkMove::Set || marked.is_none_or(|(m, _)| block.ord > m.ord) {
@@ -230,44 +230,65 @@ fn read_through(sections: &[Section<'_>], marked: Option<&Block>) -> u32 {
     marked.map_or(0, |b| b.ord).max(front_matter)
 }
 
-/// Resolves how far a work has been read and what may show while `open_section` is on screen
-/// (`None` when the whole work is).
+/// Resolves how far a work has been read and what may show while `open_section` of a version is
+/// on screen (`None` when the whole work is). The base version is meant when none is given.
 pub fn resolve_reading_position(
     library: &LibraryState,
     work_id: &str,
+    edition_id: Option<&str>,
     open_section: Option<&str>,
 ) -> Option<ReadingPosition> {
-    let doc = library.base(work_id)?;
-    let marked = marked_block(library, doc);
-    let sections = sections(doc);
-    let read = read_through(&sections, marked.map(|(block, _)| block));
+    let work = library.works.get(work_id)?;
+    let (base, shown) = (work.base(), work.version(edition_id)?);
+    let marked = marked_block(library, work);
+    let base_sections = sections(&base.doc);
+    let read = read_through(&base_sections, marked.map(|(block, _)| block));
+    let next = base_sections.iter().find(|s| s.is_chapter && s.last > read);
 
-    let next = sections.iter().find(|s| s.is_chapter && s.last > read);
+    // Everything is weighed in the base version's order. A preface that only the shown version has
+    // is nowhere in it.
+    let shown_sections = sections(&shown.doc);
     let open = match open_section {
-        Some(id) => sections.iter().find(|s| s.id == id),
-        None => next,
+        Some(id) => shown_sections
+            .iter()
+            .find(|s| s.id == id)
+            .and_then(|section| {
+                let last = base.reached_from(shown, section.last)?;
+                let before = section.first.checked_sub(1);
+                let before = before.and_then(|ord| base.reached_from(shown, ord));
+                Some((before.map_or(0, |ord| ord + 1), last))
+            }),
+        None => next.map(|s| (s.first, s.last)),
     };
     let limit = match (open, next) {
-        (Some(open), Some(next)) if open.first > next.first => read,
-        (Some(open), _) => read.max(open.last),
+        (Some((first, _)), Some(next)) if first > next.first => read,
+        (Some((_, last)), _) => read.max(last),
         (None, _) => read,
     };
 
-    let read_to = marked.map(|(block, marked_at)| ReadMark {
-        block_id: block.id.clone(),
-        ord: block.ord,
-        section_id: sections
-            .iter()
-            .rfind(|s| s.is_chapter && s.last <= block.ord)
-            .map(|s| s.id.to_owned()),
-        marked_at,
+    let read_to = marked.and_then(|(block, marked_at)| {
+        let ord = shown.reached_from(base, block.ord)?;
+        Some(ReadMark {
+            block_id: shown.doc.blocks[ord as usize].id.clone(),
+            ord,
+            section_id: shown_sections
+                .iter()
+                .rfind(|s| s.is_chapter && s.last <= ord)
+                .map(|s| s.id.to_owned()),
+            marked_at,
+        })
     });
-    Some(ReadingPosition { read_to, limit })
+    Some(ReadingPosition {
+        read_to,
+        limit,
+        is_ahead: open.is_some_and(|(_, last)| last > limit),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HorizonCursor {
-    /// Reading-order position inside a specific work (gates spoilers past `ord`).
+    /// Reading-order position inside a specific work (gates spoilers past `ord`). `ord` counts
+    /// blocks of the base version, whichever version is being read.
     ReadingOrder { doc_id: String, ord: u32 },
     /// Historical date cursor (gates era-scoped conceptual facets past `date`).
     HistoricalEra(HistoricalDate),
@@ -360,14 +381,18 @@ pub struct RailView {
 pub fn resolve_hover(
     library: &LibraryState,
     doc_id: &str,
+    edition_id: Option<&str>,
     block_id: &str,
     offset: usize,
     horizon: &HorizonCursor,
 ) -> Vec<ResolvedCard> {
+    let Some(shown) = library.works.get(doc_id).and_then(|w| w.version(edition_id)) else {
+        return Vec::new();
+    };
     let mut hits: Vec<(usize, Provenance, &NodeId)> = Vec::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if span.anchor.doc_id == doc_id
+            if shown.doc.holds(&span.anchor)
                 && span.anchor.block_id == block_id
                 && span.anchor.start <= offset
                 && offset < span.anchor.end
@@ -444,7 +469,7 @@ fn reading_gate<'a>(
     let (gating_work, read_to) = match node_id {
         NodeId::WorkScoped { work, .. } if work != doc_id => (
             work,
-            resolve_reading_position(library, work, None).map_or(0, |p| p.limit),
+            resolve_reading_position(library, work, None, None).map_or(0, |p| p.limit),
         ),
         _ => (doc_id, *ord),
     };
@@ -459,14 +484,14 @@ fn reading_gate<'a>(
     else {
         return ReadingGate::Open;
     };
-    let doc = library.base(gating_work);
+    let work = library.works.get(gating_work);
     node.horizons
         .iter()
         .filter_map(|facet| match facet {
             HorizonFacet::ReadingOrder {
                 work_id, reveal_at, ..
             } if work_id == gating_work => {
-                let revealed_ord = doc?.ord_of_marker(reveal_at)?;
+                let (revealed_ord, _) = work?.locate(work?.base(), reveal_at)?;
                 (revealed_ord <= read_to).then_some((revealed_ord, facet))
             }
             _ => None,
@@ -689,7 +714,7 @@ pub(crate) fn resolve_node_at_marks(
     for work_id in gating_works {
         let horizon = HorizonCursor::ReadingOrder {
             doc_id: work_id.to_owned(),
-            ord: resolve_reading_position(library, work_id, None).map_or(0, |p| p.limit),
+            ord: resolve_reading_position(library, work_id, None, None).map_or(0, |p| p.limit),
         };
         let card = resolve_node(library, node_id, &horizon)?;
         if card.spoiler_gated {
@@ -736,16 +761,20 @@ fn find_matching_wiki<'a>(
     }
 }
 
-/// Resolves a canonical passage and `window` blocks before/after from any loaded work.
+/// Resolves a passage and `window` blocks before/after from any loaded work, in a version of it
+/// (the base when none is given).
 pub fn resolve_passage(
     library: &LibraryState,
     work_id: &str,
+    edition_id: Option<&str>,
     locator: &str,
     window: usize,
 ) -> Option<PassageView> {
-    let doc = library.base(work_id)?;
-    let target = doc.resolve_locator(locator)?;
-    let idx = doc.blocks.iter().position(|b| b.id == target.id)?;
+    let work = library.works.get(work_id)?;
+    let version = work.version(edition_id)?;
+    let doc = &version.doc;
+    let idx = work.locate(version, locator)?.0 as usize;
+    let target = doc.blocks.get(idx)?;
     let lo = idx.saturating_sub(window);
     let hi = (idx + window + 1).min(doc.blocks.len());
     Some(PassageView {
@@ -757,31 +786,39 @@ pub fn resolve_passage(
     })
 }
 
-/// Resolves the viewport-synced companion rail for visible blocks `[start_ord, end_ord]`.
+/// Resolves the viewport-synced companion rail for visible blocks `[start_ord, end_ord]` of a
+/// version (the base when none is given). What was anchored in another version shows beside the
+/// matching text.
 pub fn resolve_rail(
     library: &LibraryState,
     doc_id: &str,
+    edition_id: Option<&str>,
     start_ord: u32,
     end_ord: u32,
     horizon: &HorizonCursor,
 ) -> Option<RailView> {
-    let doc = library.base(doc_id)?;
-    let visible_blocks: BTreeSet<&str> = doc
-        .blocks
-        .iter()
-        .filter(|b| b.ord >= start_ord && b.ord <= end_ord)
-        .map(|b| b.id.as_str())
-        .collect();
+    let work = library.works.get(doc_id)?;
+    let shown = work.version(edition_id)?;
+    let visible = start_ord..end_ord.saturating_add(1);
+    let visible_block = |anchor: &DualKeyAnchor| -> Option<String> {
+        if anchor.doc_id != doc_id {
+            return None;
+        }
+        let from = work.version_or_base(&anchor.edition_id);
+        shown
+            .first_block_under(from, anchor, &visible)
+            .map(|b| b.id.clone())
+    };
 
     // Map anchored NodeId -> list of visible block IDs where it appears.
     let mut anchored_nodes: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if doc.holds(&span.anchor) && visible_blocks.contains(span.anchor.block_id.as_str()) {
+            if let Some(block_id) = visible_block(&span.anchor) {
                 anchored_nodes
                     .entry(span.target.clone())
                     .or_default()
-                    .insert(span.anchor.block_id.clone());
+                    .insert(block_id);
             }
         }
     }
@@ -847,7 +884,7 @@ pub fn resolve_rail(
                 if let InlineLink::Passage { work_id, locator } = &pl.link {
                     let key = (work_id.clone(), locator.clone());
                     if seen_passages.insert(key) {
-                        let excerpt = resolve_passage(library, work_id, locator, 0)
+                        let excerpt = resolve_passage(library, work_id, None, locator, 0)
                             .and_then(|pv| pv.blocks.into_iter().next().map(|b| b.text));
                         passages.push(RailPassage {
                             surface: pl.surface.clone(),
@@ -879,10 +916,10 @@ pub fn resolve_rail(
     // Add user highlights and crystallized Q&As inside the visible range.
     let folded = fold_events(&library.events);
     for hl in folded.highlights {
-        if doc.holds(&hl.anchor) && visible_blocks.contains(hl.anchor.block_id.as_str()) {
+        if let Some(block_id) = visible_block(&hl.anchor) {
             notes.push(RailNote::Highlight {
                 id: hl.id,
-                block_id: hl.anchor.block_id,
+                block_id,
                 quote: hl.anchor.quote.exact,
                 note: hl.note,
                 tags: hl.tags,
@@ -890,10 +927,10 @@ pub fn resolve_rail(
         }
     }
     for cr in folded.crystallized {
-        if doc.holds(&cr.anchor) && visible_blocks.contains(cr.anchor.block_id.as_str()) {
+        if let Some(block_id) = visible_block(&cr.anchor) {
             notes.push(RailNote::Crystallized {
                 id: cr.id,
-                block_id: cr.anchor.block_id,
+                block_id,
                 question: cr.question,
                 answer: cr.answer,
                 model: cr.model,
@@ -1001,16 +1038,63 @@ pub struct InlineMarkView {
     pub end_utf16: usize,
 }
 
+/// Blocks of one version, with what is drawn on them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocView {
-    pub work: WorkRecord,
+pub struct TextView {
     pub manifest: DocManifest,
     pub blocks: Vec<Block>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
+    /// Highlights made in versions not on screen, by the first block with the matching passage.
+    pub matching_highlights: BTreeMap<String, Vec<HighlightState>>,
+}
+
+/// Part of a block. A verse block is cut between lines where the text beside it needs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PieceView {
+    pub block_id: String,
+    pub start_utf16: usize,
+    pub end_utf16: usize,
+}
+
+/// Matching text in every version on screen, the leading one first.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowView {
+    pub address: Option<String>,
+    /// A version that lacks this passage has an empty cell.
+    pub cells: Vec<Vec<PieceView>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BesideView {
+    pub texts: Vec<TextView>,
+    pub rows: Vec<RowView>,
+}
+
+/// A version of the open work, and where to go on reading in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionLink {
+    #[serde(flatten)]
+    pub summary: VersionSummary,
+    /// Whether it lines up with the others, and so can be shown beside them.
+    pub is_lined_up: bool,
+    /// Its section with the text the open one starts with.
+    pub section_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DocView {
+    pub work: WorkRecord,
+    /// The leading text. Sections and ordinals below are its own.
+    #[serde(flatten)]
+    pub text: TextView,
+    pub beside: Option<BesideView>,
+    /// Every version of the work, the base first.
+    pub versions: Vec<VersionLink>,
     pub reading: ReadingPosition,
-    /// Sections with something to read, so the mark can be put at their end.
+    /// Sections the mark can be put at the end of. A part divider has nothing to read, and a
+    /// preface that only this version has is no part of the work's order.
     pub chapters: Vec<String>,
     pub era_dates: Vec<HistoricalDate>,
     pub active_section: Option<String>,
@@ -1090,7 +1174,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                     .collect(),
                 block_count: base.block_count,
                 outline: base.outline.clone(),
-                read_to: resolve_reading_position(library, work_id, None)
+                read_to: resolve_reading_position(library, work_id, None, None)
                     .and_then(|position| position.read_to),
                 codex_count: entries
                     .get(work_id.as_str())
@@ -1185,69 +1269,212 @@ fn shared_entries(library: &LibraryState, work_id: &str) -> Vec<SharedEntries> {
     shared
 }
 
-/// Builds a full-document view (backwards-compatible wrapper returning all blocks).
-pub fn resolve_doc_view(library: &LibraryState, work_id: &str) -> Option<DocView> {
-    resolve_doc_view_section(library, work_id, None, false)
+/// What to show of a work. By default, its base version from the first unread chapter.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OpenWork<'a> {
+    pub edition_id: Option<&'a str>,
+    /// Versions to line up beside it.
+    pub beside: &'a [&'a str],
+    /// A section of the leading version, or `*` for all of them. When none is given, a text of
+    /// more than `WHOLE_TEXT_BLOCKS` opens on one chapter.
+    pub section_id: Option<&'a str>,
 }
 
-/// Builds a reader-ready document bundle, optionally paginated to one `section_id`.
-/// When `auto_paginate` is true and `section_id` is `None`, books with >200 blocks open on
-/// the first unread chapter.
-pub fn resolve_doc_view_section(
+const WHOLE_TEXT_BLOCKS: usize = 200;
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum OpenError {
+    #[error("work '{0}' not found")]
+    NoWork(String),
+    #[error("the work has no version '{0}'")]
+    NoVersion(String),
+    #[error("version '{0}' is not lined up with the others")]
+    NotLinedUp(String),
+    #[error("the version has no section '{0}'")]
+    NoSection(String),
+}
+
+/// Builds the view of a work that a reader draws.
+pub fn open_work(
     library: &LibraryState,
     work_id: &str,
-    section_id: Option<&str>,
-    auto_paginate: bool,
-) -> Option<DocView> {
-    let doc = library.base(work_id)?;
+    open: OpenWork,
+) -> Result<DocView, OpenError> {
+    let work = library
+        .works
+        .get(work_id)
+        .ok_or_else(|| OpenError::NoWork(work_id.to_owned()))?;
+    let version = |id: Option<&str>| {
+        work.version(id)
+            .ok_or_else(|| OpenError::NoVersion(id.unwrap_or_default().to_owned()))
+    };
+    let shown = version(open.edition_id)?;
+    let mut on_screen = vec![shown];
+    for id in open.beside {
+        on_screen.push(version(Some(*id))?);
+    }
+    if !open.beside.is_empty()
+        && let Some(apart) = on_screen.iter().find(|v| v.places.is_empty())
+    {
+        let id = apart.doc.manifest.edition_id.clone();
+        return Err(OpenError::NotLinedUp(id));
+    }
+
+    let doc = &shown.doc;
+    let outline = &doc.manifest.outline;
+    let sections = sections(doc);
+    let active_section: Option<String> = match open.section_id {
+        Some("*" | "") => None,
+        Some(id) => Some(id.to_owned()),
+        None if doc.blocks.len() > WHOLE_TEXT_BLOCKS && !outline.is_empty() => {
+            Some(pick_opening_section(library, work, shown))
+        }
+        None => None,
+    };
+    let entry = active_section
+        .as_deref()
+        .and_then(|id| outline.iter().find(|o| o.id == id));
+    let range = match &active_section {
+        None => 0..doc.blocks.len() as u32,
+        Some(id) => match (sections.iter().find(|s| s.id == id), entry) {
+            (Some(section), _) => section.first..section.last + 1,
+            (None, Some(entry)) => entry.start_ord..entry.start_ord,
+            (None, None) => return Err(OpenError::NoSection(id.clone())),
+        },
+    };
+    let (prev_section, next_section) = active_section
+        .as_deref()
+        .map_or((None, None), |id| neighbor_content_sections(doc, id));
+
     let folded = fold_events(&library.events);
-    let total_blocks = doc.blocks.len();
-
-    // Determine active section when paginated.
-    let chosen_section: Option<String> = if let Some(sec) = section_id {
-        if sec == "*" || sec.is_empty() {
-            None
-        } else {
-            Some(sec.to_owned())
-        }
-    } else if auto_paginate && total_blocks > 200 && !doc.manifest.outline.is_empty() {
-        let marked = marked_block(library, doc).map(|(block, _)| block);
-        Some(pick_opening_section(doc, marked))
-    } else {
-        None
+    let corrections = Corrections::new(&library.events);
+    let text_view = |version: &Version, range: Range<u32>| {
+        let manifest = corrections.version(&version.doc.manifest);
+        text_view(library, work, version, range, &on_screen, &folded, manifest)
     };
-
-    let (blocks, active_section_title, prev_section, next_section) = match chosen_section {
-        Some(ref sec) => {
-            let filtered: Vec<Block> = doc
-                .blocks
+    let beside = (!open.beside.is_empty()).then(|| {
+        let texts: Vec<(&[Block], &Places)> = on_screen
+            .iter()
+            .map(|v| (v.doc.blocks.as_slice(), &v.places))
+            .collect();
+        let rows = parallel_rows(&texts, range.clone());
+        // The cells of one version follow on from each other.
+        let covered = |v: usize| match (rows.first(), rows.last()) {
+            (Some(first), Some(last)) => {
+                let ((start, _), (end, offset)) = (first.cells[v].0, last.cells[v].1);
+                start..end + u32::from(offset > 0)
+            }
+            _ => 0..0,
+        };
+        BesideView {
+            texts: (1..on_screen.len())
+                .map(|v| text_view(on_screen[v], covered(v)))
+                .collect(),
+            rows: rows
                 .iter()
-                .filter(|b| &b.section_id == sec)
-                .cloned()
-                .collect();
-            let title = doc
-                .manifest
-                .outline
-                .iter()
-                .find(|o| &o.id == sec)
-                .map(|o| o.title.clone());
-            let (prev, next) = neighbor_content_sections(doc, sec);
-            (filtered, title, prev, next)
+                .map(|row| RowView {
+                    address: row.address.clone(),
+                    cells: row
+                        .cells
+                        .iter()
+                        .zip(&on_screen)
+                        .map(|((start, end), version)| pieces(&version.doc, *start, *end))
+                        .collect(),
+                })
+                .collect(),
         }
-        None => (doc.blocks.clone(), None, None, None),
-    };
+    });
 
-    let visible_block_ids: BTreeSet<&str> = blocks.iter().map(|b| b.id.as_str()).collect();
+    let section_beside = |version: &Version| {
+        let active = active_section.as_deref()?;
+        let last = range.end.checked_sub(1)?.max(range.start);
+        let (first, _) = version.blocks_beside(shown, range.start, last)?;
+        if std::ptr::eq(version, shown) {
+            return Some(active.to_owned());
+        }
+        Some(version.doc.blocks.get(first as usize)?.section_id.clone())
+    };
+    let base = work.base();
+    Ok(DocView {
+        work: corrections.work(&work.record),
+        text: text_view(shown, range.clone()),
+        beside,
+        versions: work
+            .versions()
+            .map(|version| VersionLink {
+                summary: VersionSummary::new(corrections.version(&version.doc.manifest)),
+                is_lined_up: !version.places.is_empty(),
+                section_id: section_beside(version),
+            })
+            .collect(),
+        reading: resolve_reading_position(
+            library,
+            work_id,
+            open.edition_id,
+            active_section.as_deref(),
+        )
+        .ok_or_else(|| OpenError::NoWork(work_id.to_owned()))?,
+        chapters: sections
+            .iter()
+            .filter(|s| s.is_chapter && base.reached_from(shown, s.last).is_some())
+            .map(|s| s.id.to_owned())
+            .collect(),
+        era_dates: collect_era_dates(library, work_id),
+        active_section_title: entry.map(|o| o.title.clone()),
+        active_section,
+        prev_section,
+        next_section,
+        total_blocks: doc.blocks.len(),
+    })
+}
+
+/// The text from `start` up to `end`, block by block.
+fn pieces(doc: &CanonicalDoc, start: Position, end: Position) -> Vec<PieceView> {
+    if start >= end {
+        return Vec::new();
+    }
+    doc.blocks[start.0 as usize..]
+        .iter()
+        .take_while(|block| (block.ord, 0) < end)
+        .filter_map(|block| {
+            let from = if block.ord == start.0 { start.1 } else { 0 };
+            let to = if block.ord == end.0 {
+                // The line break belongs to neither row.
+                block.text[..end.1].trim_end_matches('\n').len()
+            } else {
+                block.text.len()
+            };
+            Some(PieceView {
+                block_id: block.id.clone(),
+                start_utf16: utf8_byte_to_utf16(&block.text, from)?,
+                end_utf16: utf8_byte_to_utf16(&block.text, to)?,
+            })
+        })
+        .collect()
+}
+
+fn text_view(
+    library: &LibraryState,
+    work: &Work,
+    version: &Version,
+    range: Range<u32>,
+    on_screen: &[&Version],
+    folded: &FoldedEvents,
+    manifest: DocManifest,
+) -> TextView {
+    let doc = &version.doc;
+    let blocks = doc.blocks[range.start as usize..range.end as usize].to_vec();
+    let visible = |anchor: &DualKeyAnchor| {
+        doc.holds(anchor)
+            .then(|| version.block(&anchor.block_id))
+            .flatten()
+            .filter(|block| range.contains(&block.ord))
+    };
 
     let mut spans_by_block: BTreeMap<String, Vec<BlockSpanView>> = BTreeMap::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if !doc.holds(&span.anchor)
-                || !visible_block_ids.contains(span.anchor.block_id.as_str())
-            {
-                continue;
-            }
-            let Some(block) = doc.block_by_id(&span.anchor.block_id) else {
+            let Some(block) = visible(&span.anchor) else {
                 continue;
             };
             let (Some(start_utf16), Some(end_utf16)) = (
@@ -1313,50 +1540,56 @@ pub fn resolve_doc_view_section(
     }
 
     let mut highlights_by_block: BTreeMap<String, Vec<HighlightState>> = BTreeMap::new();
-    for hl in folded.highlights {
-        if doc.holds(&hl.anchor) && visible_block_ids.contains(hl.anchor.block_id.as_str()) {
-            highlights_by_block
-                .entry(hl.anchor.block_id.clone())
-                .or_default()
-                .push(hl);
+    let mut matching_highlights: BTreeMap<String, Vec<HighlightState>> = BTreeMap::new();
+    for hl in &folded.highlights {
+        if hl.anchor.doc_id != work.record.work_id {
+            continue;
+        }
+        let from = work.version_or_base(&hl.anchor.edition_id);
+        let list = if std::ptr::eq(from, version) {
+            &mut highlights_by_block
+        } else if on_screen.iter().any(|shown| std::ptr::eq(*shown, from)) {
+            continue;
+        } else {
+            &mut matching_highlights
+        };
+        if let Some(block) = version.first_block_under(from, &hl.anchor, &range) {
+            list.entry(block.id.clone()).or_default().push(hl.clone());
         }
     }
 
-    let reading = resolve_reading_position(library, work_id, chosen_section.as_deref())?;
-
-    let corrections = Corrections::new(&library.events);
-    Some(DocView {
-        work: corrections.work(&library.works.get(work_id)?.record),
-        manifest: corrections.version(&doc.manifest),
+    TextView {
+        manifest,
         blocks,
         spans_by_block,
         inline_marks_by_block,
         highlights_by_block,
-        reading,
-        chapters: sections(doc)
-            .into_iter()
-            .filter(|s| s.is_chapter)
-            .map(|s| s.id.to_owned())
-            .collect(),
-        era_dates: collect_era_dates(library, work_id),
-        active_section: chosen_section,
-        active_section_title,
-        prev_section,
-        next_section,
-        total_blocks,
-    })
+        matching_highlights,
+    }
 }
 
 /// The first unread chapter, or the last one in a finished book.
-fn pick_opening_section(doc: &CanonicalDoc, marked: Option<&Block>) -> String {
-    let sections = sections(doc);
-    let read = read_through(&sections, marked);
-    let mut chapters = sections.iter().filter(|s| s.is_chapter);
+fn pick_opening_section(library: &LibraryState, work: &Work, shown: &Version) -> String {
+    let base = work.base();
+    let marked = marked_block(library, work).map(|(block, _)| block);
+    let read = read_through(&sections(&base.doc), marked);
+    let sections = sections(&shown.doc);
+    // Chapters by the base version's block their end reaches; a preface of this version alone has
+    // none, and in a version that is not lined up nothing does.
+    let mut chapters = sections
+        .iter()
+        .filter(|s| s.is_chapter)
+        .filter_map(|s| Some((s, base.reached_from(shown, s.last)?)));
     chapters
         .clone()
-        .find(|s| s.last > read)
+        .find(|(_, last)| *last > read)
         .or_else(|| chapters.next_back())
-        .map_or_else(|| doc.manifest.outline[0].id.clone(), |s| s.id.to_owned())
+        .map(|(section, _)| section)
+        .or_else(|| opening_chapter(&sections))
+        .map_or_else(
+            || shown.doc.manifest.outline[0].id.clone(),
+            |s| s.id.to_owned(),
+        )
 }
 
 fn neighbor_content_sections(
@@ -1431,16 +1664,19 @@ fn node_kind_rank(kind: NodeKind) -> u8 {
     }
 }
 
-/// Case-insensitive search across codex nodes/aliases and canonical blocks. At a reading cursor,
-/// matches further on are only counted.
+/// Case-insensitive search across codex nodes/aliases and the blocks of a version (the base when
+/// none is given). At a reading cursor, matches further on are only counted.
 pub fn search_work(
     library: &LibraryState,
     work_id: &str,
+    edition_id: Option<&str>,
     query: &str,
     horizon: &HorizonCursor,
     limit: usize,
 ) -> Option<SearchResults> {
-    let doc = library.base(work_id)?;
+    let work = library.works.get(work_id)?;
+    let shown = work.version(edition_id)?;
+    let doc = &shown.doc;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Some(SearchResults {
@@ -1471,13 +1707,15 @@ pub fn search_work(
         .collect();
 
     let last_visible = match horizon {
-        HorizonCursor::ReadingOrder { doc_id, ord } if doc_id == work_id => *ord,
-        _ => u32::MAX,
+        HorizonCursor::ReadingOrder { doc_id, ord } if doc_id == work_id => {
+            shown.reached_from(work.base(), *ord)
+        }
+        _ => Some(u32::MAX),
     };
     let mut blocks = Vec::new();
     let mut later_blocks = 0;
     for blk in &doc.blocks {
-        let is_later = blk.ord > last_visible;
+        let is_later = last_visible.is_none_or(|last| blk.ord > last);
         if !is_later && blocks.len() >= limit {
             continue;
         }
