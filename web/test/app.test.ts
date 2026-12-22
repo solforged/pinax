@@ -20,7 +20,15 @@ test("an author leads to what they wrote, and back", async () => {
   await using pinax = await Pinax.open("#library");
   await pinax.click(`tr[data-work="${THESES}"] .author-link`);
   await pinax.see(".entry-name", "Karl Marx");
-  await pinax.see(".wrote", "Theses on Feuerbach");
+  await pinax.see(".chart li", "Theses on Feuerbach 1845");
+  // Its two texts came out long after it was written, the later one further along.
+  expect(await pinax.text(".chart li > span")).toContain("1888, 1924");
+  const marks = await pinax.ask(() =>
+    [...document.querySelectorAll(".chart li .track i:not(.is-wait)")]
+      .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x)
+      .map((mark) => (mark as HTMLElement).title),
+  );
+  expect(marks).toEqual(["Written 1845", "First printed 1888", "First printed 1924"]);
   await pinax.back();
   await pinax.see(".catalogue", "Theses on Feuerbach");
 

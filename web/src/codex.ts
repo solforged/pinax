@@ -162,7 +162,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${standing}</p>` : ""}
     ${renderSheetProblems(library.sheet_problems.filter((p) => p.subject === card.node_id))}
-    ${renderWrote(library, wrote, isThem)}
+    ${renderWrote(library, wrote, isThem, card.time_span ?? null)}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
     ${renderHeld(entry)}
     ${perspectives_ahead > 0 ? `<p class="further-on">${perspectives_ahead} ${perspectives_ahead === 1 ? "perspective" : "perspectives"} further on</p>` : ""}

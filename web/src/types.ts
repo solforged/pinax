@@ -84,6 +84,12 @@ export type PlacesInfo =
   | { source: "native" }
   | { source: "aligned"; via: string; within: number };
 
+/** The same year twice when something was done within it. Those before Christ are negative. */
+export interface Years {
+  from: number;
+  to: number;
+}
+
 export interface WorkSummary {
   work_id: string;
   title: string;
@@ -91,8 +97,10 @@ export interface WorkSummary {
   authors: string[];
   language: string | null;
   written: string | null;
-  /** When the first of its versions to be printed was. */
-  first_printed: string | null;
+  /** The years that `written` gives. */
+  written_in: Years | null;
+  /** The years in which the texts of its versions first came out, in order. */
+  printed_in: number[];
   details_from: Record<string, string>;
   /** Shelves the reader has put it on, and why they have it. */
   shelves: string[];
