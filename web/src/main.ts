@@ -91,7 +91,6 @@ root.innerHTML = `
         <select id="horizon-select" class="ctrl-select"></select>
       </label>
     </div>
-    <button type="button" id="reload-btn" class="ctrl-btn" title="Reload library and ~/wiki from disk">Reload</button>
     <button type="button" id="find-btn" class="ctrl-btn">Find</button>
   </header>
   <main class="library" id="library"><p>Loading library…</p></main>
@@ -123,7 +122,6 @@ const versionsMenu = document.querySelector<HTMLDetailsElement>("#versions-menu"
 const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
 const noticeEl = document.querySelector<HTMLElement>("#notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
-const reloadBtn = document.querySelector<HTMLButtonElement>("#reload-btn")!;
 const findBtn = document.querySelector<HTMLButtonElement>("#find-btn")!;
 const backdrop = document.querySelector<HTMLElement>("#backdrop")!;
 const barRuler = document.querySelector<HTMLElement>("#bar-ruler")!;
@@ -144,9 +142,7 @@ const tooltips = new TooltipStack(tooltipLayer, {
   onJumpToPassage: (workId, locator) => {
     void jumpToPassage(workId, locator);
   },
-  onLibraryMutated: async () => {
-    await refreshAll();
-  },
+  onLibraryMutated: refreshCurrentDoc,
 });
 
 let noticeTimer: number | undefined;
@@ -817,10 +813,12 @@ function showLocation(): void {
   });
 }
 
-async function refreshAll(): Promise<void> {
-  const library = await api.reload();
-  if (root.dataset.view === "library") showLibrary(library);
-  else await refreshCurrentDoc();
+/** Shows books added while the reader was in another window. */
+async function refreshLibrary(): Promise<void> {
+  if (root.dataset.view !== "library" || !state.library) return;
+  const library = await api.getLibrary().catch(() => null);
+  if (!library || root.dataset.view !== "library") return;
+  if (JSON.stringify(library) !== JSON.stringify(state.library)) showLibrary(library);
 }
 
 tocToggle.addEventListener("click", () => {
@@ -869,10 +867,6 @@ horizonSelect.addEventListener("change", () => {
   void refreshSearch();
 });
 
-reloadBtn.addEventListener("click", () => {
-  void refreshAll();
-});
-
 document.addEventListener("pointerdown", (ev) => {
   if (!versionsMenu.contains(ev.target as Node)) versionsMenu.open = false;
 });
@@ -904,4 +898,5 @@ if ("serviceWorker" in navigator) {
 }
 history.scrollRestoration = "manual"; // `places` does this, once the chapter has loaded.
 window.addEventListener("hashchange", showLocation);
+window.addEventListener("focus", () => void refreshLibrary());
 showLocation();

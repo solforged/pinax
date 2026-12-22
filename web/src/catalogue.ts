@@ -122,6 +122,11 @@ function byLastRead(a: WorkSummary, b: WorkSummary): number {
   return readAt(b) - readAt(a) || a.title.localeCompare(b.title);
 }
 
+function renderUnread(library: LibraryOverview): string {
+  if (library.unread_changes === null) return "";
+  return `<p class="library-unread" role="status">Something in the library has changed but can’t be read yet: ${escapeHtml(library.unread_changes)}</p>`;
+}
+
 function renderUnplaced(library: LibraryOverview): string {
   if (library.unplaced.length === 0) return "";
   const items = library.unplaced
@@ -146,7 +151,8 @@ export function renderCatalogue(
   if (library.docs.length === 0) {
     container.innerHTML = `
       <h1>Library</h1>
-      <p>No books yet. Add an EPUB from the command line, then press Reload:</p>
+      ${renderUnread(library)}
+      <p>No books yet. Add an EPUB from the command line:</p>
       <pre>pinax ingest book.epub --work-id my-book</pre>`;
     return;
   }
@@ -180,6 +186,7 @@ export function renderCatalogue(
   container.innerHTML = `
     <h1>Library</h1>
     <p>${books}</p>
+    ${renderUnread(library)}
     ${renderUnplaced(library)}
     <table class="catalogue" role="table">
       <thead role="rowgroup">

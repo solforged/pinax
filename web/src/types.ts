@@ -139,6 +139,8 @@ export interface LibraryOverview {
   overlays: OverlaySummary[];
   wiki_page_count: number;
   unplaced: UnplacedAnchor[];
+  /** Why files changed since the library was loaded are not shown yet. */
+  unread_changes: string | null;
 }
 
 export interface InlineMark {

@@ -797,6 +797,10 @@ pub struct LibraryState {
     pub wiki_pages: Vec<crate::interop::OkfPage>,
     /// Anchors set aside by `place_anchors` because the loaded edition has no unique match.
     pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,
+    /// The files all this was read from.
+    pub files: crate::store::FileStamps,
+    /// Why files changed since then could not be read.
+    pub unread_changes: Option<String>,
 }
 
 impl LibraryState {

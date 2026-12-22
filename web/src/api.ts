@@ -103,10 +103,6 @@ export const api = {
     return fetchJson(`/api/v1/passage?${params.toString()}`);
   },
 
-  reload(): Promise<LibraryOverview> {
-    return fetchJson("/api/v1/reload", { method: "POST" });
-  },
-
   promoteWiki(nodeId: string): Promise<{ ok: boolean; path: string }> {
     return fetchJson("/api/v1/promote-wiki", {
       method: "POST",

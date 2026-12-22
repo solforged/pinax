@@ -117,10 +117,6 @@ body {
   color: var(--ink-muted);
 }
 
-#reload-btn {
-  margin-left: auto;
-}
-
 /* Narrow screens only; see the end of this file. */
 #find-btn,
 .bottombar,
@@ -1639,7 +1635,7 @@ body {
     padding: 0 0.85rem;
     font-size: 0.86rem;
   }
-  [data-view="read"] :is(.brand-mark, #reload-btn),
+  [data-view="read"] .brand-mark,
   [data-view] #toc-toggle,
   [data-view="library"] :is(#library-link, #find-btn) {
     display: none;
