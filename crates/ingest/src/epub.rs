@@ -506,7 +506,7 @@ fn build_notes_overlay(
                 let slug = sanitize_slug(fn_block_id);
                 let id = NodeId::WorkScoped {
                     work: work_id.to_owned(),
-                    slug: format!("fn-{slug}"),
+                    slug: format!("fn-{edition_id}-{slug}"),
                 };
                 nodes.push(Node {
                     id: id.clone(),
@@ -558,7 +558,7 @@ fn build_notes_overlay(
     Some(OverlayBundle {
         manifest: OverlayManifest {
             schema: SCHEMA_VERSION,
-            overlay_id: format!("{work_id}-notes"),
+            overlay_id: format!("{work_id}-{edition_id}-notes"),
             kind: OverlayKind::Editorial,
             target_works: vec![work_id.to_owned()],
             provenance: Provenance::Grounded,
@@ -2248,6 +2248,71 @@ mod tests {
             .map(|v| v.doc.manifest.edition_id.as_str())
             .collect();
         assert_eq!(editions, ["pdf-conv", "new-translation"]);
+        let _ = fs::remove_dir_all(&library);
+    }
+
+    #[test]
+    fn two_editions_with_endnotes_keep_separate_overlays() {
+        let make_epub = |note_text: &str| {
+            build_test_epub(&[
+                (
+                    "META-INF/container.xml",
+                    r#"<container version="1.0"><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#,
+                ),
+                (
+                    "content.opf",
+                    r#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Book</dc:title><dc:creator>Author</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="en" href="endnotes.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="en"/></spine></package>"#,
+                ),
+                (
+                    "ch1.xhtml",
+                    r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><p>Text<a epub:type="noteref" href="endnotes.xhtml#n1">1</a>.</p></body></html>"#,
+                ),
+                (
+                    "endnotes.xhtml",
+                    &format!(
+                        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><section epub:type="endnotes"><ol><li id="n1"><p>{note_text}</p></li></ol></section></body></html>"#
+                    ),
+                ),
+            ])
+        };
+
+        let library = std::env::temp_dir().join(format!("pinax-notes-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&library);
+        let store = LibraryStore::new(library.clone(), None, "test".into());
+
+        let first = ingest_epub_reader(
+            make_epub("First edition note."),
+            &EpubIngestOptions {
+                work_id: "notes-test".into(),
+                edition_id: "ed-a".into(),
+                include_boilerplate: false,
+            },
+            "aa".repeat(32),
+        )
+        .unwrap();
+        let second = ingest_epub_reader(
+            make_epub("Second edition note."),
+            &EpubIngestOptions {
+                work_id: "notes-test".into(),
+                edition_id: "ed-b".into(),
+                include_boilerplate: false,
+            },
+            "bb".repeat(32),
+        )
+        .unwrap();
+
+        write_ingested(&store, &first).unwrap();
+        write_ingested(&store, &second).unwrap();
+
+        let state = store.load().unwrap();
+        assert!(state.overlays.contains_key("notes-test-ed-a-notes"));
+        assert!(state.overlays.contains_key("notes-test-ed-b-notes"));
+        assert_ne!(
+            state.overlays["notes-test-ed-a-notes"].nodes[0].id,
+            state.overlays["notes-test-ed-b-notes"].nodes[0].id
+        );
+        let report = validate_library(&state);
+        assert_eq!(report.errors(), 0, "issues: {:?}", report.issues);
         let _ = fs::remove_dir_all(&library);
     }
 }
