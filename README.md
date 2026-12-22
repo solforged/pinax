@@ -29,6 +29,8 @@ nix develop -c cargo run -p pinax -- --library .local/library ingest-glossa reci
 # --align-via lines the new version up by comparing it with one in the same language that is placed.
 nix develop -c cargo run -p pinax -- --library .local/library ingest butler.epub --work-id iliad --edition-id butler-1898 --translator "Samuel Butler" --published 1898 --align-via murray-1924
 nix develop -c cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-id my-book --edition-id my-ed
+# A book that numbers its sections (--numbered Section), so that §36 is the same passage in every translation.
+recipes/beyond-good-and-evil.sh target/release/pinax .local/library
 nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```
 
