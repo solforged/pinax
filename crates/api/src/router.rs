@@ -17,6 +17,7 @@ use pinax_protocol::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[derive(Clone, Debug)]
 pub struct ApiResponse {
@@ -186,7 +187,7 @@ pub fn answer_api(
     target: &str,
     body: &[u8],
 ) -> ApiResponse {
-    if (method, target) == ("GET", "/api/v1/library") {
+    if matches!((method, target), ("GET", "/api/v1/library" | "/api/v1/library/revision")) {
         notice_changes(library, store);
     }
     let answer = dispatch_api(library, store, host, method, target, body);
@@ -227,6 +228,14 @@ fn notice_changes(library: &mut LibraryState, store: &LibraryStore) {
     }
 }
 
+/// Differs whenever the library may: all of it comes from its files and the events, and this device
+/// only ever adds to its own.
+fn revision_of(library: &LibraryState) -> String {
+    let mut hasher = DefaultHasher::new();
+    (&library.files, library.events.len(), &library.unread_changes).hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
 /// Pure/in-process HTTP router for `/api/v1/*` so every endpoint can be tested without sockets.
 fn dispatch_api(
     library: &mut LibraryState,
@@ -256,6 +265,10 @@ fn dispatch_api(
             }),
         ),
         ("GET", "/api/v1/library") => ApiResponse::json(200, &resolve_library_overview(library)),
+        // The library itself is long, and whoever has it need not ask again while this is the same.
+        ("GET", "/api/v1/library/revision") => {
+            ApiResponse::json(200, &serde_json::json!({ "revision": revision_of(library) }))
+        }
         ("GET", "/api/v1/links") => {
             let doc_id = query.get("doc_id").map_or("", String::as_str);
             match resolve_work_links(library, doc_id) {
@@ -730,7 +743,7 @@ fn dispatch_api(
                 return ApiResponse::error(500, format!("failed to write details: {err}"));
             }
             library.events.push(event);
-            ApiResponse::json(200, &resolve_library_overview(library))
+            ApiResponse::json(201, &serde_json::json!({ "ok": true }))
         }
         ("POST", "/api/v1/events/name-match") => {
             let req: NameMatchReq = match serde_json::from_slice(body) {
@@ -1207,6 +1220,42 @@ mod tests {
     }
 
     #[test]
+    fn the_revision_changes_when_the_library_does_and_only_then() {
+        let temp = std::env::temp_dir().join(format!("pinax-revision-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        copy_dir(&fixture_root().join("fixtures/library"), &temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let mut lib = store.load_placed().unwrap();
+        let mut ask = |method: &str, target: &str, body: &str| {
+            let resp = answer_api(&mut lib, &store, "test-host", method, target, body.as_bytes());
+            assert!(resp.status < 400, "{target}");
+            let revision = "/api/v1/library/revision";
+            answer_api(&mut lib, &store, "test-host", "GET", revision, b"").body
+        };
+        let theses = "/api/v1/docs/marx-theses-on-feuerbach";
+
+        let first = ask("GET", "/api/v1/library", "");
+        assert_eq!(ask("GET", theses, ""), first);
+
+        // What this device records, what another one does, and a book that cannot be read yet.
+        let title = r#"{"doc_id":"marx-theses-on-feuerbach","changes":{"title":"Eleven Theses"}}"#;
+        let corrected = ask("POST", "/api/v1/events/details", title);
+        assert_ne!(corrected, first);
+        assert_eq!(ask("GET", theses, ""), corrected);
+        fs::write(temp.join("events/phone-2026-12.jsonl"), "{}\n").unwrap();
+        let from_phone = ask("GET", theses, "");
+        assert_ne!(from_phone, corrected);
+        fs::create_dir_all(temp.join("docs/half-copied/en")).unwrap();
+        fs::write(temp.join("docs/half-copied/en/doc.json"), "{").unwrap();
+        let half_copied = ask("GET", theses, "");
+        assert_ne!(half_copied, from_phone);
+        assert_eq!(ask("GET", theses, ""), half_copied);
+        fs::remove_dir_all(temp.join("docs/half-copied")).unwrap();
+        assert_eq!(ask("GET", theses, ""), from_phone);
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
     fn a_book_can_be_removed_and_put_back() {
         const MARX: &str = "marx-theses-on-feuerbach";
         let temp = std::env::temp_dir().join(format!("pinax-removed-{}", std::process::id()));
@@ -1319,15 +1368,11 @@ mod tests {
             );
             let path = "/api/v1/events/details";
             let resp = dispatch_api(&mut lib, &store, "test-host", "POST", path, body.as_bytes());
-            let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
-            let work = json["docs"]
-                .as_array()
-                .and_then(|docs| docs.iter().find(|d| d["work_id"] == "marx-theses-on-feuerbach"));
-            (resp.status, work.cloned().unwrap_or_default())
+            (resp.status, listed_work(&lib, "marx-theses-on-feuerbach"))
         };
 
         let (status, work) = post("null", r#"{"written":"Brussels, 1845","authors":["K. Marx"]}"#);
-        assert_eq!(status, 200);
+        assert_eq!(status, 201);
         assert_eq!(work["written"], "Brussels, 1845");
         assert_eq!(work["written_in"], serde_json::json!({ "from": 1845, "to": 1845 }));
         assert_eq!(work["authors"][0], "K. Marx");
@@ -1442,7 +1487,7 @@ mod tests {
             "title":[{"value":"Ad Feuerbach"}],
             "authors":[{"value":["K. H. Marx"]}]}"#;
         // The work says 1845 as well, so there is nothing to settle about that.
-        assert_eq!(open("{}", looked_up), (200, vec!["authors".into(), "title".into()]));
+        assert_eq!(open("{}", looked_up), (201, vec!["authors".into(), "title".into()]));
 
         // Keeping what the file says settles it as much as changing it, until that is undone.
         assert_eq!(open(r#"{"authors":["Karl Marx"]}"#, "").1, ["title"]);
@@ -1476,10 +1521,13 @@ mod tests {
         let body = format!(r#"{{"doc_id":"{id}","edition_id":null,"changes":{changes}{more}}}"#);
         let path = "/api/v1/events/details";
         let resp = dispatch_api(lib, store, "test-host", "POST", path, body.as_bytes());
-        let json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
-        let docs = json["docs"].as_array().cloned().unwrap_or_default();
-        let work = docs.into_iter().find(|doc| doc["work_id"] == id);
-        (resp.status, work.unwrap_or_default())
+        (resp.status, listed_work(lib, id))
+    }
+
+    /// A work as the library page has it.
+    fn listed_work(lib: &LibraryState, id: &str) -> serde_json::Value {
+        let docs = resolve_library_overview(lib).docs;
+        serde_json::to_value(docs.into_iter().find(|doc| doc.work_id == id)).unwrap()
     }
 
     #[test]

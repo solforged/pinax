@@ -1669,7 +1669,10 @@ async function refreshLibrary(): Promise<void> {
     await showCodex(library, true).catch(() => {});
     return;
   }
-  if (JSON.stringify(library) !== JSON.stringify(state.library)) await showLibrary(library);
+  if (library === state.library) return;
+  // Not everything recorded shows on this page, and drawing it again would lose the reader's place.
+  if (JSON.stringify(library) === JSON.stringify(state.library)) state.library = library;
+  else await showLibrary(library);
 }
 
 for (const btn of openers) {
