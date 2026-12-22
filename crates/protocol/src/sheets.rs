@@ -9,8 +9,8 @@ use crate::model::{
     Bearing, DualKeyAnchor, Evidence, HistoricalDate, LibraryState, Node, NodeId, NodeKind,
     OwnWords, Perspective, Provenance, ReviewStatus, TextQuoteSelector, is_valid_id,
 };
+use crate::names::{Called, Names};
 use crate::reanchor::anchor_words;
-use crate::search::fold_text;
 use crate::works::Work;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -140,8 +140,15 @@ pub(crate) fn parse_sheet(path: String, raw: &str) -> Sheet {
         let reading = parse_reading(heading, &lines, &mut sheet.problems);
         sheet.readings.extend(reading);
     }
+    if page.kind.is_none() {
+        let why = format!(
+            "`type: {}` says too little; it is a person, group, place, thing, concept, event, or work",
+            page.doc_type
+        );
+        sheet.problems.push((1, why));
+    }
     sheet.subject = Some(Subject {
-        kind: page.node_kind(),
+        kind: page.kind.unwrap_or(NodeKind::Thing),
         status: page.review_status(),
         id: page.x_pinax_id,
         title: page.title,
@@ -471,58 +478,14 @@ fn plain_citations(text: &str) -> String {
     format!("{before}{surface}{place}{}", plain_citations(after))
 }
 
-/// What entries are called, to find them by name.
-struct Names {
-    known: BTreeSet<NodeId>,
-    by_name: BTreeMap<String, BTreeSet<NodeId>>,
-}
-
-impl Names {
-    fn of(library: &LibraryState) -> Self {
-        let mut names = Self {
-            known: BTreeSet::new(),
-            by_name: BTreeMap::new(),
-        };
-        for node in library.overlays.values().flat_map(|overlay| &overlay.nodes) {
-            if node.kind != NodeKind::Passage {
-                names.add(&node.id, node.aliases.iter().chain([&node.label]));
-            }
-        }
-        for page in &library.wiki_pages {
-            if let Some(id) = &page.x_pinax_id {
-                names.add(id, page.aliases.iter().chain([&page.title]));
-            }
-        }
-        names
-    }
-
-    fn add<'a>(&mut self, id: &NodeId, called: impl Iterator<Item = &'a String>) {
-        self.known.insert(id.clone());
-        // The entry "Alienation (Entfremdung)" also goes by its id, `local:alienation`.
-        let slug = match id {
-            NodeId::Local(slug) => Some(slug.replace('-', " ")),
-            NodeId::Wikidata(_) | NodeId::WorkScoped { .. } => None,
-        };
-        let called: BTreeSet<String> = called
-            .map(|name| fold_text(name.trim()))
-            .chain(slug)
-            .collect();
-        for name in called {
-            self.by_name.entry(name).or_default().insert(id.clone());
-        }
-    }
-
-    /// The one entry of that name, none, or why it cannot be told.
-    fn find(&self, name: &str) -> Result<Option<NodeId>, String> {
-        let found = self.by_name.get(&fold_text(name.trim()));
-        let ids: Vec<&NodeId> = found.into_iter().flatten().collect();
-        match ids.as_slice() {
-            [] => Ok(None),
-            [id] => Ok(Some((*id).clone())),
-            several => {
-                let ids: Vec<String> = several.iter().map(|id| format!("`{id}`")).collect();
-                Err(format!("“{name}” could be {}", ids.join(" or ")))
-            }
+/// The one entry of that name, none, or why it cannot be told.
+fn find_entry(names: &Names, name: &str) -> Result<Option<NodeId>, String> {
+    match names.find(name) {
+        Called::Nothing => Ok(None),
+        Called::One(id) => Ok(Some(id.clone())),
+        Called::Several(ids) => {
+            let ids: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
+            Err(format!("“{name}” could be {}", ids.join(" or ")))
         }
     }
 }
@@ -544,7 +507,7 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
         if let (Some(id), Some(overlay)) = (&subject, library.overlays.get_mut(overlay_id))
             && let Some(node) = describe_subject(sheet, id, overlay.manifest.provenance)
         {
-            names.add(id, node.aliases.iter().chain([&node.label]));
+            names.add(id, node.kind, node.aliases.iter().chain([&node.label]));
             if let (Some(path), Some((_, text))) = (&node.body_file, sheet.outside.take()) {
                 overlay.bodies.insert(path.clone(), text);
             }
@@ -556,11 +519,12 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
         for reading in &sheet.readings {
             if let (Some(id), Some(overlay)) =
                 (&reading.holder_id, library.overlays.get_mut(overlay_id))
-                && !names.known.contains(id)
+                && !names.has(id)
             {
-                names.add(id, std::iter::once(&reading.holder));
+                let kind = NodeKind::Person;
+                names.add(id, kind, std::iter::once(&reading.holder));
                 let provenance = overlay.manifest.provenance;
-                overlay.nodes.push(new_node(id, NodeKind::Entity, &reading.holder, provenance));
+                overlay.nodes.push(new_node(id, kind, &reading.holder, provenance));
             }
         }
     }
@@ -586,7 +550,7 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
             }
             let holder = match &reading.holder_id {
                 Some(id) => Ok(id.clone()),
-                None => names.find(&reading.holder).and_then(|found| {
+                None => find_entry(&names, &reading.holder).and_then(|found| {
                     let name = &reading.holder;
                     found.ok_or_else(|| {
                         format!(
@@ -663,9 +627,9 @@ fn find_subject(names: &Names, sheet: &mut Sheet) -> Option<NodeId> {
     } = sheet.subject.as_ref()?;
     let found = match id {
         Some(id) => Ok(Some(id.clone()).filter(|id| {
-            names.known.contains(id) || !description.is_empty()
+            names.has(id) || !description.is_empty()
         })),
-        None => names.find(title),
+        None => find_entry(names, title),
     };
     let why = match found {
         Ok(Some(id)) => return Some(id),

@@ -1,9 +1,10 @@
 //! Looking across every book at once. No one book is open here, so each shows only what the
 //! reader's mark in it allows, and the rest is counted.
 
-use crate::authors::{People, works_by, works_that_are};
+use crate::authors::{works_by, works_that_are};
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
+use crate::names::Names;
 use crate::notes::{NoteContent, NotePlace, list_notes};
 use crate::perspectives::{PerspectiveView, find_perspectives};
 use crate::resolve::{
@@ -152,12 +153,12 @@ pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryV
             names_to_check: Vec::new(),
         });
     }
-    let people = People::of(library);
-    let found = find_perspectives(library, &people, node_id);
+    let names = Names::of(library);
+    let found = find_perspectives(library, &names, node_id);
     Some(EntryView {
         card,
         in_library: works_that_are(library, node_id),
-        wrote: works_by(library, &people, node_id),
+        wrote: works_by(library, &names, node_id),
         perspectives: found.on_it,
         holds: found.held,
         perspectives_ahead: found.ahead,

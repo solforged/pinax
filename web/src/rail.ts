@@ -1,5 +1,6 @@
 import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { type PassageLink, wirePassageLinks } from "./links";
+import { kindNames } from "./names";
 import { hrefOfNote } from "./notes";
 import type { TooltipStack } from "./tooltips";
 import type { NodeKind, QuoteAnswer, RailView, ResolvedCard, SearchResults } from "./types";
@@ -293,22 +294,17 @@ function renderCodexBody(
   lockedCount: number,
   filter: "all" | NodeKind,
 ): string {
-  const filters: Array<{ key: "all" | NodeKind; label: string }> = [
-    { key: "all", label: "All" },
-    { key: "entity", label: "People & Places" },
-    { key: "concept", label: "Concepts" },
-    { key: "event", label: "Events" },
-    { key: "passage", label: "Notes" },
-  ];
-
-  const filterBar = `<div class="codex-filters">${filters
+  const held = Object.entries(kindNames).filter(([kind]) => revealed.some((c) => c.kind === kind));
+  // The kind chosen in one book may have no entries in the next.
+  const active = held.some(([kind]) => kind === filter) ? filter : "all";
+  const filterBar = `<div class="codex-filters">${[["all", "All"], ...held]
     .map(
-      (f) =>
-        `<button type="button" class="codex-filter${filter === f.key ? " is-active" : ""}" data-filter="${f.key}">${f.label}</button>`,
+      ([key, label]) =>
+        `<button type="button" class="codex-filter${active === key ? " is-active" : ""}" data-filter="${key}">${label}</button>`,
     )
     .join("")}</div>`;
 
-  const shown = filter === "all" ? revealed : revealed.filter((c) => c.kind === filter);
+  const shown = active === "all" ? revealed : revealed.filter((c) => c.kind === active);
   const cardsHtml =
     shown.length === 0
       ? `<p class="rail-empty">No entries of this kind so far.</p>`

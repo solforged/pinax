@@ -242,7 +242,7 @@ Validation is offline and only checks that a QID is well formed. `pinax validate
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | `NodeId` | Yes | Canonical node identifier |
-| `kind` | `enum` | Yes | `entity`, `concept`, `event`, `work`, or `passage` |
+| `kind` | `enum` | Yes | `person` (characters too), `group` (several who act or write as one: a school, a party, two authors), `place`, `thing` (anything else with a name), `concept`, `event`, `work`, or `passage` (a note that came with an edition) |
 | `label` | `string` | Yes | Primary display title |
 | `aliases` | `string[]` | No | Alternate names, patronymics, nicknames, and epithets |
 | `siglum` | `string?` | No | Stands for the entry in the margin beside its perspectives (§5.8), such as `NML`; without one, the first three letters of its last name do |
@@ -359,8 +359,8 @@ source:: *Reform or Revolution*, ch. 8
 gist:: …
 ```
 
-- **Front matter** follows OKF (§6.2), with `type: work` for a sheet about a book, whose `x-pinax-id` is then its Wikidata item (§3.6). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
-- **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
+- **Front matter** follows OKF (§6.2), but its `type` is the entry's `kind` (§5.3). For a sheet about a book, that is `work`, and `x-pinax-id` is its Wikidata item (§3.6). The sheet is about the entry with that `x-pinax-id`, or else the one called by its `title` (§5.10). With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
+- **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it as a `person` when there is none.
 - **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
 - **`> [!says]`** quotes the holder's own words for the reading, **`> [!passage]`** evidence for it, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph of evidence may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words, and one of the holder's own words with `via:: [Haruki Wada](node:…)`, which says how they come to be in a text by someone else.
 - A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
@@ -368,13 +368,17 @@ gist:: …
 
 `provenance` is the overlay's. What cannot be made out is left out and reported with its line, as an error in validation; the rest of the sheet still shows.
 
+### 5.10 Names
+
+An author in `work.json`, a holder in a sheet, and a wiki page without `x-pinax-id` say which entry they mean by name alone. An entry goes by its label, its aliases, the title and aliases of its wiki page, and the slug of a `local:` id. Case and accents make no difference. A name that several entries go by means none of them. An author is a `person` or a `group`, and never an entry of one work (`work:`), so a novelist is not taken for a character of the same name.
+
 ## 6. Epistemic cascade, `~/wiki`, and Mneme interop
 
 ### 6.1 Precedence stack
 
 Resolving a `NodeId` merges available layers in strict order:
 
-1. **Curated (`curated`):** User `node_override` events from `events/*.jsonl`, then matching OKF v0.3 pages in `~/wiki` (matched by `x-pinax-id` frontmatter or case-insensitive title/alias match when unambiguous).
+1. **Curated (`curated`):** User `node_override` events from `events/*.jsonl`, then matching OKF v0.3 pages in `~/wiki` (the one with its `x-pinax-id`, or else the only one without any that goes by one of its names, §5.10).
 2. **Grounded (`grounded`):** Overlays with `provenance: "grounded"` (local reference packs or primary-source library overlays).
 3. **Generated (`generated`):** Book-compiled overlays (`draft` or `reviewed`), visibly tagged with provenance and sources.
 
@@ -385,7 +389,7 @@ At a reading cursor, wiki pages and base summaries have no reveal point, so a re
 ### 6.2 OKF v0.3 wiki promotion
 
 Promoting a node to `~/wiki` emits an OKF v0.3 page under `entities/<slug>.md` or `concepts/<slug>.md` with:
-- `type: entity` or `type: concept`
+- `type: concept`, or `type: entity` with the node's `kind` in `x-pinax-kind:` (such as `person`), since a wiki has one type for all of these
 - `status: draft`
 - `description:` concise one-line summary
 - `aliases:` node aliases for `memo recall`

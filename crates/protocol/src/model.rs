@@ -529,7 +529,12 @@ pub struct OverlayManifest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeKind {
-    Entity,
+    Person,
+    /// Several people who act or write as one: a school, a party, two authors.
+    Group,
+    Place,
+    /// Anything else with a name.
+    Thing,
     Concept,
     Event,
     Work,

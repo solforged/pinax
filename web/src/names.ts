@@ -1,5 +1,17 @@
 import { escapeHtml, renderSnippet } from "./markdown";
-import type { LibraryOverview, NameAnswer, NameMatch, WorkLinks } from "./types";
+import type { LibraryOverview, NameAnswer, NameMatch, NodeKind, WorkLinks } from "./types";
+
+/** What the kinds of entries are called, in the order they are listed. */
+export const kindNames: Record<NodeKind, string> = {
+  person: "People",
+  group: "Groups",
+  place: "Places",
+  thing: "Things",
+  concept: "Ideas",
+  event: "Events",
+  work: "Works",
+  passage: "Notes",
+};
 
 export function titleOf(library: LibraryOverview, workId: string): string {
   return library.docs.find((work) => work.work_id === workId)?.title ?? workId;
