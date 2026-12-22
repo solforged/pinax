@@ -265,8 +265,18 @@ fn respond(request: Request, resp: ApiResponse) {
     let mut http_resp = Response::from_data(resp.body)
         .with_status_code(StatusCode(resp.status))
         .with_header(Header::from_bytes("Content-Type", resp.content_type).unwrap());
-    if request.url().starts_with("/api/v1/") {
-        http_resp = http_resp.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap());
+    // The page names the files it needs after what is in them, so it alone has to be fresh for the
+    // reader to get a new version of the app. Fonts do not change.
+    let url = request.url();
+    let caching = if url.starts_with("/api/v1/") {
+        Some("no-store")
+    } else if url.starts_with("/assets/") || url.starts_with("/fonts/") {
+        None
+    } else {
+        Some("no-cache")
+    };
+    if let Some(caching) = caching {
+        http_resp = http_resp.with_header(Header::from_bytes("Cache-Control", caching).unwrap());
     }
     let _ = request.respond(http_resp);
 }
