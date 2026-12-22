@@ -19,9 +19,9 @@ pub enum DetailField {
     Authors,
     Language,
     Written,
-    FirstPrinted,
     Name,
     Contributors,
+    FirstPrinted,
     Published,
     License,
     Credits,
@@ -96,9 +96,6 @@ fn set_in_work(record: &mut WorkRecord, field: DetailField, value: &DetailValue)
         (DetailField::Authors, DetailValue::Names(names)) => record.authors.clone_from(names),
         (DetailField::Language, DetailValue::Text(text)) => record.language = optional(text),
         (DetailField::Written, DetailValue::Text(text)) => record.written = optional(text),
-        (DetailField::FirstPrinted, DetailValue::Text(text)) => {
-            record.first_printed = optional(text);
-        }
         (DetailField::Wikidata, DetailValue::Text(text)) => {
             let item = text.parse().ok().filter(|id| matches!(id, NodeId::Wikidata(_)));
             if item.is_none() && !text.is_empty() {
@@ -138,6 +135,9 @@ fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &Detail
         (DetailField::Contributors, DetailValue::Names(names)) if names.is_empty() => {
             manifest.contributors.clear();
         }
+        (DetailField::FirstPrinted, DetailValue::Text(text)) => {
+            manifest.first_printed = optional(text);
+        }
         (DetailField::Published, DetailValue::Text(text)) => manifest.published = optional(text),
         (DetailField::License, DetailValue::Text(text)) => manifest.license = optional(text),
         (DetailField::Credits, DetailValue::Text(text)) => manifest.credits = optional(text),
@@ -154,7 +154,6 @@ fn get_in_work(record: &WorkRecord, field: DetailField) -> Option<DetailValue> {
         DetailField::Authors => Some(DetailValue::Names(record.authors.clone())),
         DetailField::Language => text(&record.language),
         DetailField::Written => text(&record.written),
-        DetailField::FirstPrinted => text(&record.first_printed),
         DetailField::Wikidata => text(&record.wikidata.as_ref().map(NodeId::to_string)),
         _ => None,
     }
@@ -169,6 +168,7 @@ fn get_in_version(manifest: &DocManifest, field: DetailField) -> Option<DetailVa
         DetailField::Contributors => {
             Some(DetailValue::Contributors(manifest.contributors.clone()))
         }
+        DetailField::FirstPrinted => text(&manifest.first_printed),
         DetailField::Published => text(&manifest.published),
         DetailField::License => text(&manifest.license),
         DetailField::Credits => text(&manifest.credits),
@@ -216,7 +216,6 @@ pub fn check_changes(
                 DetailField::OriginalTitle
                     | DetailField::Authors
                     | DetailField::Written
-                    | DetailField::FirstPrinted
                     | DetailField::Shelves
                     | DetailField::WhyHere
                     | DetailField::Wikidata
@@ -225,6 +224,7 @@ pub fn check_changes(
                 field,
                 DetailField::Name
                     | DetailField::Contributors
+                    | DetailField::FirstPrinted
                     | DetailField::Published
                     | DetailField::License
                     | DetailField::Credits
@@ -409,12 +409,11 @@ impl<'a> Corrections<'a> {
 
     /// Every detail of a work, in the order a page shows them.
     pub fn describe_work(&self, record: &WorkRecord) -> Vec<Detail> {
-        const FIELDS: [DetailField; 6] = [
+        const FIELDS: [DetailField; 5] = [
             DetailField::Title,
             DetailField::OriginalTitle,
             DetailField::Authors,
             DetailField::Written,
-            DetailField::FirstPrinted,
             DetailField::Language,
         ];
         let corrected = self.work(record);
@@ -432,10 +431,11 @@ impl<'a> Corrections<'a> {
 
     /// Every detail of a version, in the order a page shows them.
     pub fn describe_version(&self, manifest: &DocManifest) -> Vec<Detail> {
-        const FIELDS: [DetailField; 7] = [
+        const FIELDS: [DetailField; 8] = [
             DetailField::Name,
             DetailField::Contributors,
             DetailField::Language,
+            DetailField::FirstPrinted,
             DetailField::Published,
             DetailField::Title,
             DetailField::License,

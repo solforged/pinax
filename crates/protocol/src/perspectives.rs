@@ -131,16 +131,17 @@ fn view(
         })
     };
     let holder = name(&perspective.holder)?;
-    let in_print_from = |work_id: &str| {
-        let record = corrections.work(&library.works.get(work_id)?.record);
-        let printed = HistoricalDate::first_in(&record.first_printed?)?.year;
+    let in_print_from = |anchor: &DualKeyAnchor| {
+        let version = library.works.get(&anchor.doc_id)?.version(Some(&anchor.edition_id))?;
+        let first_printed = corrections.version(&version.doc.manifest).first_printed?;
+        let printed = HistoricalDate::first_in(&first_printed)?.year;
         (printed > perspective.dated?.year).then_some(printed)
     };
     let quoted = |anchor: &DualKeyAnchor| QuotedPassage {
         work_id: anchor.doc_id.clone(),
         quote: anchor.quote.exact.clone(),
         place: find_place(library, anchor).map(|(_, place)| place),
-        in_print_from: in_print_from(&anchor.doc_id),
+        in_print_from: in_print_from(anchor),
     };
     let says = perspective.says.iter().map(|words| OwnWordsView {
         passage: quoted(&words.anchor),

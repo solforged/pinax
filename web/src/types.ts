@@ -91,6 +91,7 @@ export interface WorkSummary {
   authors: string[];
   language: string | null;
   written: string | null;
+  /** When the first of its versions to be printed was. */
   first_printed: string | null;
   details_from: Record<string, string>;
   /** Shelves the reader has put it on, and why they have it. */
