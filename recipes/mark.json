@@ -1,0 +1,192 @@
+{
+  "work": {
+    "schema": 1,
+    "work_id": "mark",
+    "title": "The Gospel of Mark",
+    "original_title": "Κατὰ Μᾶρκον",
+    "authors": [
+      "Mark"
+    ],
+    "language": "grc",
+    "written": "about AD 70",
+    "levels": [
+      "Chapter",
+      "Verse"
+    ],
+    "base": "tischendorf-1869",
+    "details_from": {
+      "written": "recipe"
+    }
+  },
+  "versions": [
+    {
+      "edition_id": "tischendorf-1869",
+      "title": "Κατὰ Μᾶρκον",
+      "contributors": [
+        {
+          "name": "Constantin von Tischendorf",
+          "role": "editor"
+        }
+      ],
+      "language": "grc",
+      "published": "1869–72",
+      "license": "Public domain",
+      "credits": "Eighth critical edition (1869–72), edited digitally by Ulrik Sandborg-Petersen, by way of Glossa",
+      "reader": "greek-bible",
+      "slugs": [
+        "mark"
+      ],
+      "side": "grc"
+    },
+    {
+      "edition_id": "kjv-1611",
+      "title": "The Gospel According to Saint Mark",
+      "contributors": [],
+      "language": "en",
+      "published": "1611",
+      "license": "Public domain",
+      "credits": "King James Version, by way of Project Gutenberg and Glossa",
+      "reader": "greek-bible",
+      "slugs": [
+        "mark"
+      ],
+      "side": "en"
+    },
+    {
+      "edition_id": "vulgate",
+      "title": "Evangelium secundum Marcum",
+      "contributors": [
+        {
+          "name": "Jerome",
+          "role": "translator"
+        }
+      ],
+      "language": "la",
+      "published": "383–384",
+      "license": "CC BY-NC-SA 4.0",
+      "credits": "PROIEL treebank’s Vulgate (Dag Haug and others), by way of Glossa",
+      "reader": "vulgate",
+      "slugs": [
+        "mark"
+      ],
+      "side": "la",
+      "joined": [
+        "4.41",
+        "6.7",
+        "8.19"
+      ],
+      "renumber": [
+        {
+          "from": "8.39",
+          "is": "9.1"
+        },
+        {
+          "section": "9",
+          "plus": 1
+        }
+      ]
+    },
+    {
+      "edition_id": "douay-rheims",
+      "title": "The Holy Gospel of Jesus Christ According to St. Mark",
+      "contributors": [],
+      "language": "en",
+      "published": "1582, revised 1749–1752",
+      "license": "Public domain",
+      "credits": "Douay-Rheims Bible, by way of Glossa",
+      "reader": "vulgate",
+      "slugs": [
+        "mark"
+      ],
+      "side": "en",
+      "joined": [
+        "4.41",
+        "6.7",
+        "8.19"
+      ],
+      "renumber": [
+        {
+          "from": "8.39",
+          "is": "9.1"
+        },
+        {
+          "section": "9",
+          "plus": 1
+        }
+      ]
+    },
+    {
+      "edition_id": "wulfila",
+      "title": "Aiwaggeljo þairh Marku",
+      "contributors": [
+        {
+          "name": "Wulfila",
+          "role": "translator"
+        },
+        {
+          "name": "Wilhelm Streitberg",
+          "role": "editor"
+        }
+      ],
+      "language": "got",
+      "published": "4th century, edited 1919",
+      "license": "CC BY-NC-SA 4.0",
+      "credits": "PROIEL treebank’s Gothic Bible, after Streitberg, by way of Glossa",
+      "reader": "gothic",
+      "slugs": [
+        "mark"
+      ],
+      "side": "got"
+    },
+    {
+      "edition_id": "codex-marianus",
+      "title": "The Gospel of Mark (Codex Marianus)",
+      "contributors": [
+        {
+          "name": "Vatroslav Jagić",
+          "role": "editor"
+        }
+      ],
+      "language": "cu",
+      "published": "about 1000, edited 1883",
+      "license": "CC BY-NC-SA 4.0",
+      "credits": "PROIEL treebank’s Codex Marianus (Eckhoff, Majer and others), after Jagić, by way of Glossa",
+      "reader": "slavonic",
+      "slugs": [
+        "mark"
+      ],
+      "side": "cu",
+      "joined": [
+        "2.28"
+      ]
+    },
+    {
+      "edition_id": "west-saxon",
+      "title": "The West-Saxon Gospel of Mark",
+      "contributors": [
+        {
+          "name": "Walter W. Skeat",
+          "role": "editor"
+        }
+      ],
+      "language": "ang",
+      "published": "about 1000, edited 1871–1887",
+      "license": "CC BY-NC-SA 4.0",
+      "credits": "ISWOC treebank (Bech and Eide), after Skeat, by way of Glossa",
+      "reader": "oldenglish",
+      "slugs": [
+        "mark"
+      ],
+      "side": "ang",
+      "joined": [
+        "1.33",
+        "2.16",
+        "2.26",
+        "4.36",
+        "5.26",
+        "6.9",
+        "7.22"
+      ]
+    }
+  ]
+}

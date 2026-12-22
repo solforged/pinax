@@ -1,0 +1,138 @@
+{
+  "work": {
+    "schema": 1,
+    "work_id": "iliad",
+    "title": "The Iliad",
+    "original_title": "Ἰλιάς",
+    "authors": [
+      "Homer"
+    ],
+    "language": "grc",
+    "written": "8th century BC",
+    "levels": [
+      "Book",
+      "Line"
+    ],
+    "base": "monro-allen-1920",
+    "details_from": {
+      "written": "recipe"
+    }
+  },
+  "section_titles": [
+    "The wrath of Achilles",
+    "The dream, and the catalogue of ships",
+    "The duel of Paris and Menelaus",
+    "The breaking of the oaths",
+    "The deeds of Diomedes",
+    "Hector and Andromache",
+    "The duel of Hector and Ajax",
+    "The interrupted battle",
+    "The embassy to Achilles",
+    "The night raid",
+    "The deeds of Agamemnon",
+    "The battle at the wall",
+    "The battle at the ships",
+    "Zeus deceived",
+    "The Trojans at the ships",
+    "Patroclus",
+    "The fight over Patroclus",
+    "The shield of Achilles",
+    "The end of the wrath",
+    "The battle of the gods",
+    "The fight at the river",
+    "The death of Hector",
+    "The funeral games",
+    "The ransom of Hector"
+  ],
+  "versions": [
+    {
+      "edition_id": "monro-allen-1920",
+      "title": "Ἰλιάς",
+      "contributors": [
+        {
+          "name": "D. B. Monro",
+          "role": "editor"
+        },
+        {
+          "name": "T. W. Allen",
+          "role": "editor"
+        }
+      ],
+      "language": "grc",
+      "published": "1920",
+      "license": "Public domain",
+      "credits": "Oxford text of 1920, via the Perseus Digital Library and Glossa",
+      "reader": "greek",
+      "slugs": [
+        "iliad-1",
+        "iliad-2",
+        "iliad-3",
+        "iliad-4",
+        "iliad-5",
+        "iliad-6",
+        "iliad-7",
+        "iliad-8",
+        "iliad-9",
+        "iliad-10",
+        "iliad-11",
+        "iliad-12",
+        "iliad-13",
+        "iliad-14",
+        "iliad-15",
+        "iliad-16",
+        "iliad-17",
+        "iliad-18",
+        "iliad-19",
+        "iliad-20",
+        "iliad-21",
+        "iliad-22",
+        "iliad-23",
+        "iliad-24"
+      ],
+      "side": "grc"
+    },
+    {
+      "edition_id": "murray-1924",
+      "title": "The Iliad",
+      "contributors": [
+        {
+          "name": "A. T. Murray",
+          "role": "translator"
+        }
+      ],
+      "language": "en",
+      "published": "1924",
+      "license": "Public domain",
+      "credits": "Loeb Classical Library, via the Perseus Digital Library and Glossa",
+      "reader": "greek",
+      "slugs": [
+        "iliad-1",
+        "iliad-2",
+        "iliad-3",
+        "iliad-4",
+        "iliad-5",
+        "iliad-6",
+        "iliad-7",
+        "iliad-8",
+        "iliad-9",
+        "iliad-10",
+        "iliad-11",
+        "iliad-12",
+        "iliad-13",
+        "iliad-14",
+        "iliad-15",
+        "iliad-16",
+        "iliad-17",
+        "iliad-18",
+        "iliad-19",
+        "iliad-20",
+        "iliad-21",
+        "iliad-22",
+        "iliad-23",
+        "iliad-24"
+      ],
+      "side": "en",
+      "line_marks": ".cache/sources/greek/homer/iliad-murray.xml"
+    }
+  ]
+}
