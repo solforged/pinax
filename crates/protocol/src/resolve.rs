@@ -11,6 +11,7 @@ use crate::model::{
 use crate::notes::deleted_notes;
 use crate::places::{Places, PlacesInfo, Position, parallel_rows};
 use crate::reanchor::UnplacedAnchor;
+use crate::search::{Needle, SearchHitBlock, search_text};
 use crate::works::{Contributor, Version, Work, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -1150,15 +1151,6 @@ pub struct DocView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchHitBlock {
-    pub block_id: String,
-    pub section_id: String,
-    pub section_title: String,
-    pub ord: u32,
-    pub snippet: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResults {
     pub query: String,
     pub nodes: Vec<ResolvedCard>,
@@ -1740,8 +1732,8 @@ pub(crate) fn node_kind_rank(kind: NodeKind) -> u8 {
     }
 }
 
-/// Case-insensitive search across codex nodes/aliases and the blocks of a version (the base when
-/// none is given). At a reading cursor, matches further on are only counted.
+/// Searches codex nodes/aliases and the blocks of a version (the base when none is given). At a
+/// reading cursor, matches further on are only counted.
 pub fn search_work(
     library: &LibraryState,
     work_id: &str,
@@ -1752,24 +1744,23 @@ pub fn search_work(
 ) -> Option<SearchResults> {
     let work = library.works.get(work_id)?;
     let shown = work.version(edition_id)?;
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
+    let Some(needle) = Needle::new(query) else {
         return Some(SearchResults {
             query: String::new(),
             nodes: Vec::new(),
             blocks: Vec::new(),
             later_blocks: 0,
         });
-    }
+    };
 
     let codex = resolve_codex(library, work_id, horizon);
     let nodes: Vec<ResolvedCard> = codex
         .into_iter()
         .filter(|c| {
             !c.spoiler_gated
-                && (c.label.to_lowercase().contains(&needle)
-                    || c.aliases.iter().any(|a| a.to_lowercase().contains(&needle))
-                    || c.summary.to_lowercase().contains(&needle))
+                && (needle.is_in(&c.label)
+                    || c.aliases.iter().any(|a| needle.is_in(a))
+                    || needle.is_in(&c.summary))
         })
         .take(limit)
         .collect();
@@ -1788,96 +1779,6 @@ pub fn search_work(
         blocks: found.blocks,
         later_blocks: found.later,
     })
-}
-
-/// Blocks of one version that contain a text.
-pub(crate) struct TextMatches {
-    /// The first of those the reader may see, quoted.
-    pub blocks: Vec<SearchHitBlock>,
-    /// How many the reader may see.
-    pub seen: usize,
-    /// How many come after that.
-    pub later: usize,
-}
-
-/// Looks for `needle`, which is lowercase, and quotes up to `limit` matches. The reader may see
-/// none of a version when `last_visible` is not known.
-pub(crate) fn search_text(
-    doc: &CanonicalDoc,
-    needle: &str,
-    last_visible: Option<u32>,
-    limit: usize,
-) -> TextMatches {
-    let mut found = TextMatches {
-        blocks: Vec::new(),
-        seen: 0,
-        later: 0,
-    };
-    for block in &doc.blocks {
-        let Some(pos) = block.text.to_lowercase().find(needle) else {
-            continue;
-        };
-        if last_visible.is_none_or(|last| block.ord > last) {
-            found.later += 1;
-            continue;
-        }
-        found.seen += 1;
-        if found.blocks.len() < limit {
-            found.blocks.push(quote_block(doc, block, pos, needle.len()));
-        }
-    }
-    found
-}
-
-/// Says where a block is, and quotes it around `len` bytes from `start`.
-pub(crate) fn quote_block(
-    doc: &CanonicalDoc,
-    block: &Block,
-    start: usize,
-    len: usize,
-) -> SearchHitBlock {
-    let section = doc.manifest.outline.iter().find(|o| o.id == block.section_id);
-    SearchHitBlock {
-        block_id: block.id.clone(),
-        section_id: block.section_id.clone(),
-        section_title: section.map_or(&block.section_id, |o| &o.title).clone(),
-        ord: block.ord,
-        snippet: build_snippet(&block.text, start, len),
-    }
-}
-
-pub(crate) fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: usize) -> String {
-    // Walk char boundaries safely even if lowercasing shifted byte length slightly.
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= 160 {
-        return text.to_owned();
-    }
-    let approx_char = text
-        .char_indices()
-        .take_while(|(b, _)| *b < approx_lower_byte)
-        .count();
-    // Cut between words, unless there is no space near by, as in a script written without them.
-    let is_space = |at: &usize| chars[*at].is_whitespace();
-    let start = match approx_char.saturating_sub(55) {
-        0 => 0,
-        cut => (cut..approx_char).find(is_space).map_or(cut, |at| at + 1),
-    };
-    let after = approx_char + needle_len;
-    let end = match after + 85 {
-        cut if cut >= chars.len() => chars.len(),
-        cut => (after..cut).rfind(is_space).unwrap_or(cut),
-    };
-    let mut out = String::new();
-    if start > 0 {
-        out.push('…');
-    }
-    for ch in &chars[start..end] {
-        out.push(*ch);
-    }
-    if end < chars.len() {
-        out.push('…');
-    }
-    out
 }
 
 fn collect_era_dates(library: &LibraryState, work_id: &str) -> Vec<HistoricalDate> {

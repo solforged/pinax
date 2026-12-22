@@ -4,7 +4,7 @@ import {
   type PassageLink,
   wirePassageLinks,
 } from "./links";
-import { escapeHtml, markMatches, renderProtocolMarkdown } from "./markdown";
+import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { describeSpellings, titleOf } from "./names";
 import { wireProtocolLinks } from "./rail";
 import type { TooltipStack } from "./tooltips";
@@ -79,7 +79,7 @@ function renderMentions(
       sectionId: mention.section_id,
       blockId: mention.block_id,
     });
-    return `<li${i >= FIRST_MENTIONS ? " hidden" : ""}><a class="passage-link" ${link}><small>${escapeHtml(mention.section_title)}</small><q>${markMatches(mention.snippet, mention.name)}</q></a></li>`;
+    return `<li${i >= FIRST_MENTIONS ? " hidden" : ""}><a class="passage-link" ${link}><small>${escapeHtml(mention.section_title)}</small><q>${renderSnippet(mention.snippet)}</q></a></li>`;
   });
   const more =
     mentions.length > FIRST_MENTIONS
@@ -102,7 +102,7 @@ function renderQuestion(library: LibraryOverview, match: NameMatch, index: numbe
   return `
     <section class="found-work" data-question="${index}">
       <h3 id="question-${index}">${title}</h3>
-      ${match.quote ? `<p class="passage-quote"><q>${markMatches(match.quote, match.spellings[0] ?? "")}</q></p>` : ""}
+      ${match.quote ? `<p class="passage-quote"><q>${renderSnippet(match.quote)}</q></p>` : ""}
       <p>Has ${describeSpellings(match)}. Is it the same?</p>
       <div class="name-answers" role="group" aria-labelledby="question-${index}">
         <button type="button" class="ctrl-btn" data-answer="same">Same</button>

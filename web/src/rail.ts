@@ -1,4 +1,4 @@
-import { escapeHtml, renderProtocolMarkdown } from "./markdown";
+import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
 import { hrefOfNote } from "./notes";
 import type { TooltipStack } from "./tooltips";
 import type { NodeKind, RailView, ResolvedCard, SearchResults } from "./types";
@@ -369,7 +369,7 @@ function renderSearchBody(query: string, results: SearchResults | null): string 
             <div class="rail-card-head">
               <button type="button" class="rail-block-link" data-section-id="${escapeHtml(b.section_id)}" data-block-id="${escapeHtml(b.block_id)}">${escapeHtml(b.section_title)}</button>
             </div>
-            <p class="rail-note-body">${escapeHtml(b.snippet)}</p>
+            <p class="rail-note-body">${renderSnippet(b.snippet)}</p>
           </article>`,
           )
           .join("")}</section>`;

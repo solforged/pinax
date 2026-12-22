@@ -23,9 +23,26 @@ const oldLanguages: Record<string, string> = {
   grc: "Ancient Greek",
 };
 
+/** What a plain keyboard has for letters and signs it lacks, where they are not just accented. */
+const plainLetters: Record<string, string> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  æ: "ae",
+  œ: "oe",
+  ß: "ss",
+  ς: "σ",
+  "‘": "'",
+  "’": "'",
+};
+
 /** Lowercase without accents or curly apostrophes, so that a plain keyboard finds any name. */
 export function fold(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'").toLowerCase();
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[łøđæœßς‘’]/g, (letter) => plainLetters[letter]!);
 }
 
 /** The language itself, without the region or script a tag may add. */

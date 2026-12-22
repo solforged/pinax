@@ -1,4 +1,4 @@
-import { escapeHtml } from "./markdown";
+import { escapeHtml, renderSnippet } from "./markdown";
 import type { LibraryOverview, NameAnswer, NameMatch, WorkLinks } from "./types";
 
 export function titleOf(library: LibraryOverview, workId: string): string {
@@ -27,7 +27,7 @@ function renderNameMatch(library: LibraryOverview, match: NameMatch, index: numb
     <li>
       <h4 id="name-${index}">${escapeHtml(match.label)}</h4>
       <p>${known.length > 0 ? `In the codex for ${known.join(" and ")}. ` : ""}<cite>${escapeHtml(titleOf(library, match.doc_id))}</cite> has ${describeSpellings(match)}.</p>
-      ${match.quote ? `<blockquote>${escapeHtml(match.quote)}</blockquote>` : ""}
+      ${match.quote ? `<blockquote>${renderSnippet(match.quote)}</blockquote>` : ""}
       <div class="name-answers" role="group" aria-labelledby="name-${index}">
         <button type="button" class="ctrl-btn" data-name="${index}" data-answer="same">Same</button>
         <button type="button" class="ctrl-btn" data-name="${index}" data-answer="different">Different</button>
