@@ -272,7 +272,7 @@ Since it names an address, a quotation holds in every version of the quoted work
 
 `pinax suggest-quotes WORK_ID [--in WORK_ID ...]` writes candidate quotations to `overlays/<WORK_ID>-suggested-quotes/`. It searches the base version of each other work if that version shares a language with an exactly addressed version of the quoted work, otherwise the first version that does. Repeat `--in` to search only selected works. For each candidate the command prints the quoting words and their match for review. The candidate names the most specific address the quoted version has, which may be much coarser than the words matched. The matcher can find different renderings in one language, but it cannot establish attribution: paraphrases and two authors quoting a third can look like quotations.
 
-Generated records do not appear in the reading view and never establish that an excerpt skips an address. Check each candidate's attribution, boundaries, and `in_part`, then change its `provenance` to `grounded` in `quotes.jsonl` to include it in the reading view. Rerunning the command replaces generated records for the selected works, but keeps checked records and does not suggest the same span again. An unchecked candidate that was deleted may be suggested again.
+A `generated` quotation is only a suggestion. A client lists it apart, for the reader to keep or dismiss (§7.3), and it never establishes that a work quotes an address or that an excerpt skips one. Rerunning the command replaces the suggestions for the works it searches. It keeps the answers, and suggests nothing again that is recorded, kept or dismissed.
 
 What an excerpt skips is never stored. Two quotations in the order of the quoting text belong to one excerpt when the second quotes the same address or a later one, and they are in the same block, or in neighboring blocks with no words between them. The addresses between the two are skipped. This says only that the excerpt lacks them, not why, nor that the author passes over them elsewhere.
 
@@ -376,6 +376,7 @@ Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `crystallize` (`id`, `anchor`, `question`, `answer`, `model?`, `target_node?`)
 - `edit_note` (`id`, `change`): what the reader did to a highlight or crystallized note. `change.kind` is `highlight` (new `note?` and `tags`), `question` (new `question` and `answer`), `deleted`, or `restored`. These apply after all notes have been added, so a clock that runs ahead on another device cannot undo them.
 - `name_match` (`doc_id`, `node_id`, `answer`): whether a name in `doc_id` means that codex entry (§7.2)
+- `quote_check` (`quotation`, `answer`): whether a suggested quotation is one (§7.3). `quotation` is the whole record (§5.7).
 - `promote_wiki` (`node_id`, `rel_path`)
 - `capture_card` (`deck_id`, `card_id`, `source_locator`)
 
@@ -404,6 +405,15 @@ The latest `name_match.answer` stands:
 - `unsure`: withdraws the earlier answer.
 
 Outside any one open book, a node shows only if every work whose `reading_order` facets gate it already shows it at that work's own `limit`. Until then `names_to_check` leaves it out, and `WorkSummary.shares_with` counts it without its name. A mention is quoted only within the `limit` of the book it is in.
+
+### 7.3 Suggested quotations
+
+The latest `quote_check.answer` to a suggestion stands:
+- `kept`: it counts as recorded by hand.
+- `dismissed`: it is neither shown nor suggested again.
+- `unsure`: withdraws the earlier answer.
+
+An answer is to every record that says the same words quote the same address: those with the same `work_id` and `address` whose anchors overlap in one block. So it stands when a later run of the matcher puts the boundaries elsewhere, and when no overlay has the suggestion any more.
 
 ## 8. Query protocol (3 lenses)
 

@@ -114,8 +114,8 @@ struct StoredAnchor<'a> {
     anchor: &'a mut DualKeyAnchor,
 }
 
-/// Fits every overlay span, quotation, piece of evidence, and user highlight to its own version, or
-/// to the base once that is gone, in memory only.
+/// Fits every overlay span, quotation, piece of evidence, user highlight, and checked suggestion to
+/// its own version, or to the base once that is gone, in memory only.
 /// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets, and
 /// their events to `library.set_aside`.
 /// Anchors into works that are not loaded are left alone.
@@ -155,6 +155,9 @@ pub fn place_anchors(library: &mut LibraryState) {
     let in_events = events.iter_mut().filter_map(|event| match event {
         UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
             Some((None, id.as_str(), anchor))
+        }
+        UserEvent::QuoteCheck { quotation, .. } => {
+            Some((None, quotation.address.as_str(), &mut quotation.anchor))
         }
         _ => None,
     });
@@ -215,7 +218,9 @@ pub fn place_anchors(library: &mut LibraryState) {
     let (kept, not_placed) = std::mem::take(events)
         .into_iter()
         .partition(|event| match event {
-            UserEvent::Highlight { .. } | UserEvent::Crystallize { .. } => is_placed(),
+            UserEvent::Highlight { .. }
+            | UserEvent::Crystallize { .. }
+            | UserEvent::QuoteCheck { .. } => is_placed(),
             _ => true,
         });
     *events = kept;

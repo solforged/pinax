@@ -5,21 +5,99 @@
 //! stored.
 
 use crate::details::Corrections;
-use crate::model::{HistoricalDate, LibraryState, Provenance, Quotation};
+use crate::model::{
+    HistoricalDate, LibraryState, Provenance, Quotation, QuoteAnswer, UserEvent,
+};
 use crate::places::{Place, Position};
-use crate::resolve::{PieceView, utf8_byte_to_utf16};
+use crate::resolve::{PieceView, in_log_order, utf8_byte_to_utf16};
 use crate::works::{Version, Work};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
+
+/// The quotations of a work, by what is known of them. Each is in one list only.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Quotations<'a> {
+    /// Recorded by hand, or suggested and kept by the reader.
+    pub checked: Vec<&'a Quotation>,
+    /// Suggested, and not answered yet.
+    pub to_check: Vec<&'a Quotation>,
+    pub dismissed: Vec<&'a Quotation>,
+}
+
+/// Whether two records say that the same words quote the same address.
+pub fn is_same_quotation(a: &Quotation, b: &Quotation) -> bool {
+    let (x, y) = (&a.anchor, &b.anchor);
+    (&a.work_id, &a.address) == (&b.work_id, &b.address)
+        && (&x.doc_id, &x.edition_id, &x.block_id) == (&y.doc_id, &y.edition_id, &y.block_id)
+        && x.start < y.end
+        && y.start < x.end
+}
+
+/// Finds the quotations of a work in the overlays and in the reader's answers. The latest answer
+/// to a suggestion stands, even once no overlay has it.
+pub fn quotations_of<'a>(library: &'a LibraryState, work_id: &str) -> Quotations<'a> {
+    let recorded = library.overlays.values().flat_map(|overlay| &overlay.quotes);
+    let (checked, suggested): (Vec<_>, Vec<_>) = recorded
+        .filter(|quote| quote.work_id == work_id)
+        .partition(|quote| quote.provenance > Provenance::Generated);
+    let mut answers: Vec<(&Quotation, QuoteAnswer)> = Vec::new();
+    for event in in_log_order(library.events.iter()) {
+        if let UserEvent::QuoteCheck { quotation, answer, .. } = event
+            && quotation.work_id == work_id
+        {
+            answers.retain(|(earlier, _)| !is_same_quotation(earlier, quotation));
+            answers.push((quotation, *answer));
+        }
+    }
+
+    let mut found = Quotations { checked, ..Quotations::default() };
+    let unanswered = suggested.into_iter().map(|quote| (quote, QuoteAnswer::Unsure));
+    for (quote, answer) in answers.into_iter().chain(unanswered) {
+        let known = [&found.checked, &found.to_check, &found.dismissed];
+        if known.into_iter().flatten().any(|other| is_same_quotation(other, quote)) {
+            continue;
+        }
+        match answer {
+            QuoteAnswer::Kept => found.checked.push(quote),
+            QuoteAnswer::Unsure => found.to_check.push(quote),
+            QuoteAnswer::Dismissed => found.dismissed.push(quote),
+        }
+    }
+    found
+}
 
 /// The open text and the works that quote it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuotedView {
     /// Works that quote some of the open text, in the order they were written.
     pub readers: Vec<QuotingWork>,
-    /// The open text. A block that anyone quotes or skips is cut where addresses begin.
+    /// The open text. A block that anyone quotes or skips, or may quote, is cut where addresses
+    /// begin.
     pub rows: Vec<QuotedRow>,
+    /// Suggestions about the open text. They say nothing yet of what anyone quotes or skips.
+    pub to_check: Vec<SuggestedQuote>,
+    /// The other sections that have some, in the order of the text.
+    pub to_check_elsewhere: Vec<SectionToCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestedQuote {
+    /// To send back with the reader's answer.
+    pub quotation: Quotation,
+    /// Index of the row it may quote.
+    pub row: usize,
+    /// The quoting work, with this quotation alone.
+    pub by: QuotingWork,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionToCheck {
+    pub section_id: String,
+    pub title: String,
+    /// Where the first of them is.
+    pub block_id: String,
+    pub count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,8 +150,9 @@ struct Quoted<'a> {
     place: &'a Place,
 }
 
-/// Lines the open text up with the works that quote it. None when no one quotes this part of it,
-/// or when the version's places are too rough to tell one address from the next.
+/// Lines the open text up with the works that quote it. None when no one quotes this part of it
+/// and there is nothing to check, or when the version's places are too rough to tell one address
+/// from the next.
 pub(crate) fn quoted_view(
     library: &LibraryState,
     corrections: &Corrections,
@@ -84,28 +163,35 @@ pub(crate) fn quoted_view(
     if !version.places.is_exact() {
         return None;
     }
+    let read = |reader_id: &str, quotes: Vec<&Quotation>| {
+        let source = library.works.get(reader_id)?;
+        let record = corrections.work(&source.record);
+        let reader = QuotingWork {
+            work_id: record.work_id,
+            title: record.title,
+            authors: record.authors,
+            written: record.written,
+            quotes: Vec::new(),
+        };
+        Some((reader, in_excerpts(source, quotes, work, version)))
+    };
+    let Quotations { checked, to_check, .. } = quotations_of(library, &work.record.work_id);
     let mut by_reader: BTreeMap<&str, Vec<&Quotation>> = BTreeMap::new();
-    for quote in library.overlays.values().flat_map(|o| &o.quotes) {
-        // Suggestions are for review. They cannot establish a quotation or an omission.
-        if quote.work_id == work.record.work_id && quote.provenance != Provenance::Generated {
-            by_reader.entry(&quote.anchor.doc_id).or_default().push(quote);
-        }
+    for quote in checked {
+        by_reader.entry(&quote.anchor.doc_id).or_default().push(quote);
     }
     let mut readers: Vec<(QuotingWork, Vec<Quoted>)> = by_reader
         .into_iter()
-        .filter_map(|(reader_id, quotes)| {
-            let source = library.works.get(reader_id)?;
-            let record = corrections.work(&source.record);
-            let reader = QuotingWork {
-                work_id: record.work_id,
-                title: record.title,
-                authors: record.authors,
-                written: record.written,
-                quotes: Vec::new(),
-            };
-            Some((reader, in_excerpts(source, quotes, work, version)))
+        .filter_map(|(reader_id, quotes)| read(reader_id, quotes))
+        .collect();
+    let mut suggested: Vec<(&Quotation, QuotingWork, Quoted)> = to_check
+        .into_iter()
+        .filter_map(|quote| {
+            let (reader, mut quoted) = read(&quote.anchor.doc_id, vec![quote])?;
+            Some((quote, reader, quoted.pop()?))
         })
         .collect();
+    suggested.sort_by_key(|(.., quoted)| quoted.place.at);
     readers.sort_by_key(|(reader, _)| {
         let date = reader.written.as_deref().and_then(HistoricalDate::first_in);
         (date.is_none(), date)
@@ -139,7 +225,8 @@ pub(crate) fn quoted_view(
                 row(start, start + block.text[start..end].trim_end().len())
             })
             .collect();
-        if cut.iter().flat_map(|r| &r.uses).all(|u| *u == QuoteUse::Outside) {
+        let is_suggested = suggested.iter().any(|(.., quoted)| quoted.place.at.0 == block.ord);
+        if !is_suggested && cut.iter().flat_map(|r| &r.uses).all(|u| *u == QuoteUse::Outside) {
             rows.extend(row(0, block.text.len()));
         } else {
             rows.extend(cut);
@@ -149,8 +236,33 @@ pub(crate) fn quoted_view(
     let is_here: Vec<bool> = (0..readers.len())
         .map(|i| rows.iter().any(|row| row.uses[i] != QuoteUse::Outside))
         .collect();
-    if !is_here.contains(&true) {
+    if !is_here.contains(&true) && suggested.is_empty() {
         return None;
+    }
+
+    let mut to_check = Vec::new();
+    let mut to_check_elsewhere: Vec<SectionToCheck> = Vec::new();
+    for (quotation, reader, quoted) in suggested {
+        let Quoted { view, place } = quoted;
+        let is_quoted = |row: &QuotedRow| row.address.as_ref() == Some(&place.address);
+        if let Some(row) = rows.iter().position(is_quoted) {
+            to_check.push(SuggestedQuote {
+                quotation: quotation.clone(),
+                row,
+                by: QuotingWork { quotes: vec![view], ..reader },
+            });
+            continue;
+        }
+        let block = &version.doc.blocks[place.at.0 as usize];
+        match to_check_elsewhere.last_mut() {
+            Some(section) if section.section_id == block.section_id => section.count += 1,
+            _ => to_check_elsewhere.push(SectionToCheck {
+                section_id: block.section_id.clone(),
+                title: version.doc.section_title(block).to_owned(),
+                block_id: block.id.clone(),
+                count: 1,
+            }),
+        }
     }
     for row in &mut rows {
         let mut here = is_here.iter();
@@ -167,6 +279,8 @@ pub(crate) fn quoted_view(
             })
             .collect(),
         rows,
+        to_check,
+        to_check_elsewhere,
     })
 }
 

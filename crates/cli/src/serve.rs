@@ -4,9 +4,10 @@ use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
     LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError,
-    OpenError, OpenWork, SCHEMA_VERSION, StoreError, UserEvent, check_changes, check_note_change,
-    describe_entry, describe_work, find_in_library, link_confirmed_names, list_entries, list_notes,
-    open_work, resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
+    OpenError, OpenWork, Quotation, Quotations, QuoteAnswer, SCHEMA_VERSION, StoreError, UserEvent,
+    check_changes, check_note_change, describe_entry, describe_work, find_in_library,
+    link_confirmed_names, list_entries, list_notes, open_work, quotations_of, resolve_codex,
+    resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, search_work, validate_library,
 };
@@ -123,6 +124,13 @@ struct NameMatchReq {
     doc_id: String,
     node_id: NodeId,
     answer: NameAnswer,
+}
+
+#[derive(Deserialize)]
+struct QuoteCheckReq {
+    /// One the reader was shown.
+    quotation: Quotation,
+    answer: QuoteAnswer,
 }
 
 #[derive(Deserialize)]
@@ -805,6 +813,29 @@ pub fn dispatch_api(
             link_confirmed_names(library);
             ApiResponse::json(200, &resolve_work_links(library, &doc_id))
         }
+        ("POST", "/api/v1/events/quote-check") => {
+            let req: QuoteCheckReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            let Quotations { checked, to_check, dismissed } =
+                quotations_of(library, &req.quotation.work_id);
+            if ![checked, to_check, dismissed].concat().contains(&&req.quotation) {
+                return ApiResponse::error(404, "that suggestion is no longer there");
+            }
+            let event = UserEvent::QuoteCheck {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                quotation: req.quotation,
+                answer: req.answer,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write answer: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(201, &serde_json::json!({ "ok": true }))
+        }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
                 Ok(r) => r,
@@ -1104,6 +1135,52 @@ mod tests {
         assert!(!is_same_origin(Some("http://127.0.0.1:9999"), host));
         assert!(!is_same_origin(Some("null"), host));
         assert!(!is_same_origin(Some("http://127.0.0.1:4324"), None));
+    }
+
+    #[test]
+    fn only_a_quotation_the_reader_was_shown_can_be_answered() {
+        let temp = std::env::temp_dir().join(format!("pinax-quote-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let (_, mut lib) = load_fixtures();
+        let work = lib.works.get("brothers-karamazov").unwrap();
+        let theses = lib.works.get("marx-theses-on-feuerbach").unwrap();
+        let block = &work.base().doc.blocks[1];
+        let quotation = Quotation {
+            anchor: work.base().doc.anchor_at(block, 0, block.text.len()),
+            work_id: "marx-theses-on-feuerbach".into(),
+            address: theses.base().places.points()[0].address.clone(),
+            in_part: false,
+            provenance: pinax_protocol::Provenance::Generated,
+        };
+        let post = |lib: &mut LibraryState, answer: &str| {
+            let body = serde_json::json!({ "quotation": quotation, "answer": answer }).to_string();
+            let path = "/api/v1/events/quote-check";
+            dispatch_api(lib, &store, "test-host", "POST", path, body.as_bytes()).status
+        };
+        let counts = |lib: &LibraryState| {
+            let Quotations { checked, to_check, dismissed } =
+                quotations_of(lib, "marx-theses-on-feuerbach");
+            (checked.len(), to_check.len(), dismissed.len())
+        };
+
+        assert_eq!(post(&mut lib, "kept"), 404);
+        assert!(!temp.join("events").exists());
+
+        lib.overlays.values_mut().next().unwrap().quotes.push(quotation.clone());
+        assert_eq!(counts(&lib), (0, 1, 0));
+        assert_eq!(post(&mut lib, "kept"), 201);
+        assert_eq!(counts(&lib), (1, 0, 0));
+        assert_eq!(post(&mut lib, "unsure"), 201);
+        assert_eq!(counts(&lib), (0, 1, 0));
+        assert_eq!(post(&mut lib, "dismissed"), 201);
+        assert_eq!(counts(&lib), (0, 0, 1));
+        assert_eq!(post(&mut lib, "maybe"), 400);
+
+        // What was written is what a restarted server reads.
+        let saved = store.load().unwrap().events;
+        assert_eq!(saved, lib.events[lib.events.len() - 3..]);
+        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]

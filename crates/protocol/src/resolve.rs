@@ -168,6 +168,7 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
             UserEvent::Progress { .. }
             | UserEvent::Bookmark { .. }
             | UserEvent::EditNote { .. }
+            | UserEvent::QuoteCheck { .. }
             | UserEvent::SetDetails { .. }
             | UserEvent::CaptureCard { .. } => {}
         }

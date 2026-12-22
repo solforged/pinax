@@ -9,7 +9,7 @@ import { openLookup } from "./lookup";
 import { escapeHtml } from "./markdown";
 import { renderLinks, titleOf } from "./names";
 import { parseTags, renderNotes } from "./notes";
-import { quotesShown, renderQuotes, showQuotes } from "./quotes";
+import { quotesShown, renderQuotes, sameRow, shortName, showQuotes } from "./quotes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, markChosen, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
@@ -34,9 +34,11 @@ import type {
   NodeKind,
   NoteChange,
   NoteView,
+  QuoteAnswer,
   RailView,
   ResolvedCard,
   SearchResults,
+  SuggestedQuote,
 } from "./types";
 
 interface AppState {
@@ -280,8 +282,12 @@ function drawRail(): void {
       onOpenPassage: openPassage,
       onChooseQuoted: (row) => {
         chooseQuoted(row);
-        readerCol.querySelector(".is-chosen")?.scrollIntoView({ block: "center" });
+        if (row === null) return;
+        const chosen = readerCol.querySelector(".is-chosen");
+        if (chosen) chosen.scrollIntoView({ block: "center" });
+        else focusBlock(quoted!.rows[row]!.piece.block_id);
       },
+      onCheckQuote: (index, answer) => void checkQuote(quoted!.to_check[index]!, answer),
       onJumpToBlock: (sectionId, blockId) => {
         if (!state.doc) return;
         if (state.doc.active_section === sectionId || !state.doc.active_section) {
@@ -312,8 +318,8 @@ function drawRail(): void {
   );
 }
 
-/** Shows in the margin who quotes a row of the open text. */
-function chooseQuoted(row: number): void {
+/** Shows in the margin who quotes a row of the open text, or all of it. */
+function chooseQuoted(row: number | null): void {
   state.quotedRow = row;
   state.railTab = "quotes";
   markChosen(readerCol, row);
@@ -825,7 +831,8 @@ async function openWork(
     saveVersions(workId, []);
     doc = await api.getDoc(workId, []);
   }
-  if (!state.doc || hashOf(state.doc) !== hashOf(doc)) state.quotedRow = null;
+  const isSamePage = state.doc !== null && hashOf(state.doc) === hashOf(doc);
+  state.quotedRow = isSamePage ? sameRow(state.doc!, state.quotedRow, doc) : null;
   state.doc = doc;
   state.docIsStale = false;
   state.endFinishesChapter = endFinishesChapter;
@@ -935,6 +942,32 @@ async function answerName(match: NameMatch, answer: NameAnswer): Promise<void> {
   showNotice(
     answer === "same" ? `Linked ${match.label}` : `Kept ${match.label} separate`,
     () => void answerName(match, "unsure"),
+  );
+}
+
+async function checkQuote(suggestion: SuggestedQuote, answer: QuoteAnswer): Promise<void> {
+  const { quotation, by } = suggestion;
+  try {
+    await api.checkQuote(quotation, answer);
+  } catch (err) {
+    showNotice(`Could not save your answer: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  // Undo can come after the reader has gone on to another book or page.
+  if (state.doc?.manifest.work_id === quotation.work_id) {
+    if (root.dataset.view === "read") {
+      await refreshCurrentDoc();
+      if (narrow.matches) showSheet("margin");
+      railCol.querySelector<HTMLElement>("[data-check-quote]")?.focus({ preventScroll: true });
+    } else {
+      state.docIsStale = true;
+    }
+  }
+  if (answer === "unsure") return;
+  const { name } = shortName(by);
+  showNotice(
+    answer === "kept" ? `Kept as a quotation by ${name}` : `Dismissed the one by ${name}`,
+    () => void checkQuote(suggestion, "unsure"),
   );
 }
 

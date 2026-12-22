@@ -41,7 +41,10 @@ pub use places::{
     AddressKey, ParallelRow, Place, PlaceError, PlaceRow, Places, PlacesInfo, Position,
     parallel_rows,
 };
-pub use quotes::{QuoteUse, QuoteView, QuotedRow, QuotedView, QuotingWork};
+pub use quotes::{
+    Quotations, QuoteUse, QuoteView, QuotedRow, QuotedView, QuotingWork, SectionToCheck,
+    SuggestedQuote, is_same_quotation, quotations_of,
+};
 pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
     UnplacedAnchor, place_anchors, reanchor_anchor, reanchor_overlay,

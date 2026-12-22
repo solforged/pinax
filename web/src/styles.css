@@ -2871,6 +2871,30 @@ b.rail-card-title {
   margin: 0;
 }
 
+/* A suggestion is not part of the record until it is kept, so its card is only outlined. */
+.rail-card.is-suggested {
+  border-style: dashed;
+  background: none;
+}
+
+.row-address.is-suggested {
+  text-decoration: underline dotted;
+  text-underline-offset: 0.25em;
+}
+
+.quotes-to-check:not(:first-child) {
+  margin-top: 1.4rem;
+}
+
+.rail-sections {
+  margin: 0.3rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--ui);
+  font-size: 0.82rem;
+  line-height: 1.7;
+}
+
 .quote-gap {
   display: inline-block;
   padding: 0 0.4rem;

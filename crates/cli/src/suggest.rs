@@ -2,8 +2,8 @@
 
 use pinax_ingest::{FoundQuote, find_quotes};
 use pinax_protocol::{
-    LibraryStore, OverlayKind, OverlayManifest, Provenance, Quotation, ReviewStatus,
-    SCHEMA_VERSION, Version, Work,
+    LibraryStore, OverlayKind, OverlayManifest, Provenance, Quotation, Quotations, ReviewStatus,
+    SCHEMA_VERSION, Version, Work, is_same_quotation, quotations_of,
 };
 use std::collections::BTreeSet;
 
@@ -59,12 +59,7 @@ pub fn suggest_quotes(
         Some(_) => return Err(format!("'{}' is not a matcher draft", manifest.overlay_id).into()),
         None => &[],
     };
-    let checked: Vec<&Quotation> = library
-        .overlays
-        .values()
-        .flat_map(|overlay| &overlay.quotes)
-        .filter(|quote| quote.work_id == work_id && is_checked(quote))
-        .collect();
+    let Quotations { checked, dismissed, .. } = quotations_of(&library, work_id);
     let mut quotes: Vec<Quotation> = kept
         .iter()
         .filter(|quote| is_checked(quote) || !readers.contains(&quote.anchor.doc_id.as_str()))
@@ -88,11 +83,14 @@ pub fn suggest_quotes(
             .collect();
         let again = known
             .iter()
-            .filter(|old| found.iter().any(|f| is_same(old, &f.quotation)))
+            .filter(|old| found.iter().any(|f| is_same_quotation(old, &f.quotation)))
             .count();
         let suggested: Vec<_> = found
             .into_iter()
-            .filter(|new| !known.iter().any(|old| is_same(old, &new.quotation)))
+            .filter(|new| {
+                let mut answered = known.iter().chain(&dismissed);
+                !answered.any(|old| is_same_quotation(old, &new.quotation))
+            })
             .collect();
         if !selected && known.is_empty() && suggested.is_empty() {
             continue;
@@ -126,19 +124,14 @@ pub fn suggest_quotes(
     });
     let dir = store.write_quotes(&manifest, &quotes)?;
     println!("wrote {new} suggestions to {}", dir.display());
+    if new > 0 {
+        println!("keep or dismiss them in the reader, in the Quotes tab of '{work_id}'");
+    }
     Ok(())
 }
 
 fn is_checked(quote: &Quotation) -> bool {
     quote.provenance > Provenance::Generated
-}
-
-/// Whether two records say that the same words quote the same address.
-fn is_same(a: &Quotation, b: &Quotation) -> bool {
-    a.address == b.address
-        && (&a.anchor.edition_id, &a.anchor.block_id) == (&b.anchor.edition_id, &b.anchor.block_id)
-        && a.anchor.start < b.anchor.end
-        && b.anchor.start < a.anchor.end
 }
 
 /// The reader's own version if the work is there in its language, or else its first that is.
