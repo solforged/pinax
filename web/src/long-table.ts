@@ -1,5 +1,6 @@
 /** Draws the rows of a long table only near the screen, so that it takes no longer than a short one.
- * The rest are left out in groups, each as tall as its rows were, or else as most rows are. */
+ * The rest are left out in groups, each as tall as its rows were, or else as most rows are. A place
+ * in it is therefore a row, as how far down the page that is can change. */
 
 /** Rows that are drawn, and left out, together. They fill more than a screen. */
 const GROUP_ROWS = 50;
@@ -7,16 +8,25 @@ const GROUP_ROWS = 50;
 export interface LongTableOptions {
   /** What rows look like, since it decides how tall they are. */
   look: string;
-  /** What each row is of. */
-  keys: string[];
+  rowCount: number;
   renderRow: (index: number) => string;
   /** Rows were drawn, here or for the first time. */
   onDrawn: (rows: HTMLElement) => void;
 }
 
+/** The first row on screen, and how far below the top of the screen it starts. */
+export interface PlaceInTable {
+  index: number;
+  top: number;
+}
+
 export interface LongTable {
   /** Draws what is near the screen by now, before the browser gets to show it empty. */
   drawNear: () => void;
+  /** Where the page is scrolled to; null unless that is past the start of the table. */
+  place: () => PlaceInTable | null;
+  /** Scrolls to a place, or as near as there are rows, and draws what is there. */
+  returnTo: (place: PlaceInTable) => void;
   /** Draws a row and those around it, however far from the screen, and gives it. */
   draw: (index: number) => HTMLElement;
   stop: () => void;
@@ -29,25 +39,20 @@ interface Group {
   isDrawn: boolean;
 }
 
-/** How tall rows are, kept while the table looks the same: a page drawn again is then as long as
- * it was, so a place to scroll back to still has the same rows. */
-let heights = { look: "", usual: 0, known: new Map<string, number>() };
+/** How tall most rows are, kept while the table looks the same so as not to draw rows to find out. */
+let usual = { look: "", height: 0 };
 
 export function fillLongTable(
   table: HTMLTableElement,
-  { look, keys, renderRow, onDrawn }: LongTableOptions,
+  { look, rowCount, renderRow, onDrawn }: LongTableOptions,
 ): LongTable {
-  const lookNow = `${look} ${table.clientWidth}`;
-  if (heights.look !== lookNow) heights = { look: lookNow, usual: 0, known: new Map() };
-  const { known } = heights;
-
   for (const body of [...table.tBodies]) body.remove();
-  table.ariaRowCount = String(keys.length + 1);
+  table.ariaRowCount = String(rowCount + 1);
   const groups: Group[] = [];
-  for (let from = 0; from < keys.length; from += GROUP_ROWS) {
+  for (let from = 0; from < rowCount; from += GROUP_ROWS) {
     const body = table.createTBody();
     body.setAttribute("role", "rowgroup");
-    groups.push({ body, from, to: Math.min(from + GROUP_ROWS, keys.length), isDrawn: false });
+    groups.push({ body, from, to: Math.min(from + GROUP_ROWS, rowCount), isDrawn: false });
   }
 
   const leaveOut = (group: Group, height: number): void => {
@@ -57,17 +62,16 @@ export function fillLongTable(
     group.body.style.cssText = `display: block; height: ${height}px`;
   };
 
-  const draw = (group: Group): void => {
+  const drawGroup = (group: Group): void => {
     if (group.isDrawn) return;
     const { body, from, to } = group;
     const before = body.getBoundingClientRect();
     group.isDrawn = true;
     body.style.cssText = "";
-    body.innerHTML = keys.slice(from, to).map((_, i) => renderRow(from + i)).join("");
+    body.innerHTML = Array.from({ length: to - from }, (_, i) => renderRow(from + i)).join("");
     onDrawn(body);
     [...body.rows].forEach((row, i) => {
       row.ariaRowIndex = String(from + i + 2); // After the headings.
-      known.set(keys[from + i]!, row.getBoundingClientRect().height);
     });
     // What is on screen stays where it is when rows above it turn out taller or shorter.
     const grown = body.getBoundingClientRect().height - before.height;
@@ -78,8 +82,14 @@ export function fillLongTable(
     const screen = window.innerHeight;
     for (const group of groups) {
       const { top, bottom } = group.body.getBoundingClientRect();
-      if (bottom > -screen && top < 2 * screen) draw(group);
+      if (bottom > -screen && top < 2 * screen) drawGroup(group);
     }
+  };
+
+  const draw = (index: number): HTMLElement => {
+    const at = Math.floor(index / GROUP_ROWS);
+    for (const group of groups.slice(Math.max(at - 1, 0), at + 2)) drawGroup(group);
+    return groups[at]!.body.rows[index % GROUP_ROWS]!;
   };
 
   const groupOf = new Map<Element, Group>(groups.map((group) => [group.body, group]));
@@ -88,7 +98,7 @@ export function fillLongTable(
       for (const { target, isIntersecting } of entries) {
         const group = groupOf.get(target)!;
         const { height } = target.getBoundingClientRect();
-        if (isIntersecting) draw(group);
+        if (isIntersecting) drawGroup(group);
         // Not while another page is shown, nor from under the reader's cursor.
         else if (group.isDrawn && height > 0 && !target.contains(document.activeElement)) {
           leaveOut(group, height);
@@ -98,27 +108,36 @@ export function fillLongTable(
     { rootMargin: "100% 0px" },
   );
 
-  if (heights.usual === 0) {
+  const lookNow = `${look} ${table.clientWidth}`;
+  if (usual.look !== lookNow) {
     const first = groups[0]!;
-    draw(first);
-    heights.usual = first.body.getBoundingClientRect().height / (first.to - first.from);
+    drawGroup(first);
+    usual = { look: lookNow, height: first.body.getBoundingClientRect().height / first.to };
   }
-  const { usual } = heights;
   for (const group of groups) {
-    if (group.isDrawn) continue;
-    const rows = keys.slice(group.from, group.to);
-    leaveOut(group, rows.reduce((sum, key) => sum + (known.get(key) ?? usual), 0));
+    if (!group.isDrawn) leaveOut(group, (group.to - group.from) * usual.height);
   }
   drawNear();
   for (const { body } of groups) near.observe(body);
 
   return {
     drawNear,
-    draw: (index) => {
-      const at = Math.floor(index / GROUP_ROWS);
-      for (const group of groups.slice(Math.max(at - 1, 0), at + 2)) draw(group);
-      return groups[at]!.body.rows[index % GROUP_ROWS]!;
+    place: () => {
+      if (table.getBoundingClientRect().top >= 0) return null;
+      for (const { body, from } of groups) {
+        for (const [i, row] of [...body.rows].entries()) {
+          const { top, bottom } = row.getBoundingClientRect();
+          if (bottom > 0) return { index: from + i, top };
+        }
+      }
+      return null;
     },
+    returnTo: ({ index, top }) => {
+      const row = draw(Math.min(index, rowCount - 1));
+      window.scrollBy({ top: row.getBoundingClientRect().top - top, behavior: "instant" });
+      drawNear();
+    },
+    draw,
     stop: () => near.disconnect(),
   };
 }
