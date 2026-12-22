@@ -38,6 +38,11 @@ export function hrefOfPerson({ name, entry }: Person): string {
   return entry ? hrefOfEntry(entry) : hrefOfAuthor(name);
 }
 
+/** Everyone against the years they lived in, with what ties one of them to the others. */
+export function hrefOfLives(chosen?: Person): string {
+  return chosen ? `#lives/${encodeURIComponent(chosen.entry ?? chosen.name)}` : "#lives";
+}
+
 /** What everyone writes about an entry, or only `writer`. */
 export function hrefOfWords(nodeId: string, writer?: Person): string {
   const parts = writer ? [nodeId, writer.entry ?? writer.name] : [nodeId];

@@ -1,6 +1,7 @@
 import { sayWritten } from "./dates";
 import {
   hrefOfEntry,
+  hrefOfLives,
   hrefOfPerson,
   hrefOfQuestion,
   hrefOfWords,
@@ -65,7 +66,7 @@ function renderPeople(
 
 /** Whom someone writes about, and who writes about them. `booksToCheck` use the name of someone
  * with an entry, and may mean them. */
-function renderAround(
+export function renderAround(
   library: LibraryOverview,
   self: Person,
   { writes_about, written_about_by, names_to_check }: Around,
@@ -94,7 +95,7 @@ function renderAround(
         ${entry ? renderBooksToCheck(entry, booksToCheck) : ""}
       </section>`);
   }
-  return parts.length > 0 ? `<div class="around">${parts.join("")}</div>` : "";
+  return parts.join("");
 }
 
 function renderBooksToCheck(nodeId: string, count: number): string {
@@ -110,7 +111,10 @@ export function renderLife(
   around: Around,
   booksToCheck = 0,
 ): string {
-  const people = renderAround(library, self, around, booksToCheck);
+  const lists = renderAround(library, self, around, booksToCheck);
+  const people =
+    lists &&
+    `<div class="around">${lists}<p><a href="${escapeHtml(hrefOfLives(self))}">See them on a timeline</a></p></div>`;
   return works || people ? `<div class="life">${works}${people}</div>` : "";
 }
 

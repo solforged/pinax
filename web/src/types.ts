@@ -200,6 +200,15 @@ export interface Person {
   entry: string | null;
 }
 
+/** Someone the library knows of, with what sets them in time. */
+export interface KnownPerson extends Person {
+  /** What to call them where there is little room; the whole name when two would share one. */
+  short_name: string;
+  lifetime: TimeSpan | null;
+  /** Ids of the works they are an author of, oldest first. */
+  wrote: string[];
+}
+
 /** Someone who writes about a person, or whom that person writes about. */
 export interface Relation extends Person {
   /** Ids of the works where the one writes about the other, oldest first. */
