@@ -4,7 +4,7 @@
 
 use crate::wikidata::{Claim, Client, Entity, Value, parse_qid};
 use pinax_protocol::{
-    Corrections, DetailField, DetailValue, LibraryState, NodeId, WorkRecord, fold_text,
+    Corrections, DetailField, DetailValue, LibraryState, NodeId, Said, WorkRecord, fold_text,
 };
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -79,14 +79,7 @@ pub struct Finding {
     /// Whether that is what the work has already.
     pub agrees: bool,
     /// Empty when the item does not say.
-    pub options: Vec<Choice>,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct Choice {
-    pub value: DetailValue,
-    /// Tells apart what the item says more than once.
-    pub note: Option<&'static str>,
+    pub options: Vec<Said>,
 }
 
 impl Question {
@@ -235,9 +228,9 @@ fn key(text: &str) -> String {
 fn compare(question: &Question, work: &Entity, names: &BTreeMap<u64, Vec<String>>) -> Candidate {
     let record = &question.record;
     let label = work.names().into_iter().next();
-    let says = |field, agrees, options: Vec<Choice>| Finding { field, agrees, options };
-    let one = |value: Option<DetailValue>| -> Vec<Choice> {
-        value.into_iter().map(|value| Choice { value, note: None }).collect()
+    let says = |field, agrees, options: Vec<Said>| Finding { field, agrees, options };
+    let one = |value: Option<DetailValue>| -> Vec<Said> {
+        value.into_iter().map(|value| Said { value, note: None }).collect()
     };
 
     let title = says(
@@ -314,7 +307,7 @@ fn original_title(work: &Entity, tag: &str) -> Option<String> {
 }
 
 /// When a work came out and when it was begun, the better answer to "when was it written" first.
-fn dates(work: &Entity) -> Vec<Choice> {
+fn dates(work: &Entity) -> Vec<Said> {
     let earliest = |property| {
         best(work, property)
             .filter_map(|claim| match claim.value()? {
@@ -341,7 +334,7 @@ fn dates(work: &Entity) -> Vec<Choice> {
     }
     dates
         .into_iter()
-        .map(|(_, text, note)| Choice { value: DetailValue::Text(text), note: Some(note) })
+        .map(|(_, text, note)| Said { value: DetailValue::Text(text), note: Some(note.to_owned()) })
         .collect()
 }
 
@@ -502,13 +495,10 @@ mod tests {
             "P577": [year("+1559-00-00T00:00:00Z", 9), year("+1558-00-00T00:00:00Z", 9)],
             "P571": [about("+0170-00-00T00:00:00Z")],
         } }));
-        let said: Vec<_> = dates(&ancient).into_iter().map(|c| (c.value, c.note)).collect();
+        let said = |value, note: &str| Said { value: text(value), note: Some(note.to_owned()) };
         assert_eq!(
-            said,
-            [
-                (text("about AD 170"), Some("written")),
-                (text("1558"), Some("first published")),
-            ]
+            dates(&ancient),
+            [said("about AD 170", "written"), said("1558", "first published")]
         );
     }
 

@@ -1,3 +1,14 @@
+import {
+  type DetailEdit,
+  type DetailKind,
+  openQuestion,
+  renderAsk,
+  shownOf,
+  sourceName,
+  typedOf,
+  undoOf,
+  workRows,
+} from "./details";
 import { hrefOfItem } from "./links";
 import { escapeHtml } from "./markdown";
 import { matchShelf, shelvesOf, sortShelves } from "./shelves";
@@ -6,7 +17,6 @@ import type {
   AboutWork,
   Contributor,
   Detail,
-  DetailChanges,
   DetailField,
   DetailValue,
   LibraryOverview,
@@ -16,25 +26,12 @@ import type {
 import {
   isSameLanguage,
   joinNames,
-  languageName,
   renderLanguages,
   splitNames,
   versionName,
 } from "./versions";
 
 const numbers = new Intl.NumberFormat("en");
-
-/** Changes to the work, or to the version named. */
-export interface DetailEdit {
-  editionId: string | null;
-  changes: DetailChanges;
-  /** Where the values are from, such as `wd:Q8275`, when the reader did not type them. */
-  from?: string;
-}
-
-export interface WorkEdit extends DetailEdit {
-  workId: string;
-}
 
 interface Row {
   /** Tells the row from the others on the page. */
@@ -45,28 +42,22 @@ interface Row {
   detail: Detail;
   /** The field as it is saved. */
   whole: Detail;
-  kind: "text" | "names" | "language" | "shelves";
+  kind: DetailKind;
   /** Which of the contributors it lists. */
   role?: Contributor["role"];
   isRequired: boolean;
   /** Whether it is something the reader keeps about the work, which no file says. */
   isYours: boolean;
+  /** Asks about it when Wikidata gives it otherwise. */
+  ask: string;
 }
 
-export const workRows: [DetailField, string, Exclude<Row["kind"], "shelves">][] = [
-  ["title", "Title", "text"],
-  ["original_title", "Original title", "text"],
-  ["authors", "Author", "names"],
-  ["written", "Written", "text"],
-  ["language", "Written in", "language"],
-];
-
-const yourRows: [DetailField, string, Row["kind"]][] = [
+const yourRows: [DetailField, string, DetailKind][] = [
   ["shelves", "Shelf", "shelves"],
   ["why_here", "Why it’s here", "text"],
 ];
 
-const versionRows: [DetailField, string, Row["kind"], Contributor["role"]?][] = [
+const versionRows: [DetailField, string, DetailKind, Contributor["role"]?][] = [
   ["title", "Title", "text"],
   ["name", "Known as", "text"],
   ["contributors", "Translator", "names", "translator"],
@@ -97,7 +88,8 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
     rows.map(([field, label, kind]) => {
       const detail = find(details, field);
       const isRequired = field === "title" || field === "authors";
-      const row = { key: field, editionId: null, label, detail, whole: detail };
+      const ask = isYours ? "" : renderAsk(work, field, (_, other) => `or ${other}?`);
+      const row = { key: field, editionId: null, label, detail, whole: detail, ask };
       return { ...row, kind, isRequired, isYours };
     });
   const shared = [...ofWork(workRows, about.details, false), ...ofWork(yourRows, about.yours, true)];
@@ -117,6 +109,7 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
           ...(role ? { role } : {}),
           isRequired: field === "title" || field === "language",
           isYours: false,
+          ask: "",
         };
       })
       .filter((row) => {
@@ -131,33 +124,12 @@ function rowsOf(work: WorkSummary, about: AboutWork): Row[] {
   return [...shared, ...versions];
 }
 
-/** A value as it is typed, which for a language is its tag. */
-function typedOf(value: DetailValue | null): string {
-  if (value === null || typeof value === "string") return value ?? "";
-  return joinNames(value.map((item) => (typeof item === "string" ? item : item.name)));
-}
-
-export function shownOf({ kind }: Pick<Row, "kind">, value: DetailValue | null): string {
-  const typed = typedOf(value);
-  return kind === "language" && typed ? languageName(typed) : typed;
-}
-
 function valueOf({ kind, role, whole }: Row, typed: string): DetailValue {
   if (kind !== "names" && kind !== "shelves") return typed;
   const names = splitNames(typed);
   if (!role) return names;
   const others = (whole.value as Contributor[]).filter((person) => person.role !== role);
   return [...others, ...names.map((name) => ({ name, role }))];
-}
-
-/** Brings back what a field says now, once it has been changed. */
-export function undoOf(
-  editionId: string | null,
-  { field, from, value, imported }: Detail,
-): DetailEdit {
-  if (!imported) return { editionId, changes: { [field]: null } };
-  const edit = { editionId, changes: { [field]: value ?? "" } };
-  return from === null || from === "reader" ? edit : { ...edit, from };
 }
 
 function renderSource(from: string | null): string {
@@ -168,20 +140,13 @@ function renderSource(from: string | null): string {
   return from === null ? "File" : escapeHtml(from[0]!.toUpperCase() + from.slice(1));
 }
 
-/** Names a source within a sentence. */
-export function sourceName(from: string | null): string {
-  if (from === "reader") return "you";
-  return from?.startsWith("wd:") ? "Wikidata" : `the ${from ?? "file"}`;
-}
-
-function renderRow(row: Row): string {
-  const { key, label, detail } = row;
-  const shown = shownOf(row, detail.value);
+function renderRow({ key, label, detail, kind, ask }: Row): string {
+  const shown = shownOf(kind, detail.value);
   const source = shown || detail.from ? renderSource(detail.from) : "";
   return `
     <div class="fact" data-key="${escapeHtml(key)}">
       <dt>${label}</dt>
-      <dd class="fact-value${shown ? "" : " is-absent"}">${escapeHtml(shown || "Not given")}</dd>
+      <dd class="fact-value${shown ? "" : " is-absent"}">${escapeHtml(shown || "Not given")} ${ask}</dd>
       <dd class="fact-from">${source}</dd>
       <dd><button type="button" class="link-btn" data-change aria-label="${shown ? "Change" : "Add"}: ${label}">${shown ? "Change" : "Add"}</button></dd>
     </div>`;
@@ -232,9 +197,13 @@ function renderForm(row: Row, languages: string[], shelves: string[]): string {
     text: () => inputOf(row, typed),
   }[kind]();
   const imported = isYours ? null : detail.imported;
-  const before = imported && shownOf(row, imported.value);
+  const before = imported && shownOf(kind, imported.value);
+  let back = `Go back to “${before}”, from ${sourceName(imported?.from ?? null)}`;
+  if (!before) back = "Leave it empty again";
+  // The reader kept it when Wikidata gave it otherwise.
+  else if (before === shownOf(kind, detail.value)) back = "Leave it open again";
   const restore = imported
-    ? `<button type="button" class="link-btn" data-restore>${before ? `Go back to “${escapeHtml(before)}”, from ${sourceName(imported.from)}` : "Leave it empty again"}</button>`
+    ? `<button type="button" class="link-btn" data-restore>${escapeHtml(back)}</button>`
     : "";
   return `
     <dt>${label}</dt>
@@ -406,6 +375,15 @@ export function renderAbout(
     if (input instanceof HTMLInputElement) input.select();
   };
   rows.forEach(wire);
+  container.querySelector("dl")!.addEventListener("click", (ev) => {
+    const button = (ev.target as HTMLElement).closest<HTMLElement>("[data-ask]");
+    if (!button) return;
+    const row = rows.find(({ key }) => key === button.dataset.ask)!;
+    openQuestion(button, work, async (edit, undo) => {
+      await cb.onSave([edit], [undo]);
+      focusOn(row);
+    });
+  });
 
   container.querySelector("[data-undo-all]")?.addEventListener("click", () => {
     const edits: DetailEdit[] = [];

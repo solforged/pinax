@@ -1,7 +1,7 @@
 //! What a work's own page says of it: every detail with where it came from, and what each version
 //! holds.
 
-use crate::details::{Corrections, Detail};
+use crate::details::{Corrections, Detail, Differences};
 use crate::model::{DocManifest, LibraryState};
 use crate::places::PlacesInfo;
 use crate::resolve::count_chapters;
@@ -14,6 +14,8 @@ pub struct AboutWork {
     pub details: Vec<Detail>,
     /// What the reader keeps about the work: its shelves, why it is here, and its Wikidata item.
     pub yours: Vec<Detail>,
+    /// Details that Wikidata gives otherwise, for the reader to settle.
+    pub differs: Differences,
     /// The base first.
     pub versions: Vec<AboutVersion>,
 }
@@ -52,6 +54,7 @@ pub fn describe_work(library: &LibraryState, work_id: &str) -> Option<AboutWork>
         work_id: work_id.to_owned(),
         details: corrections.describe_work(record),
         yours: corrections.describe_readers_own(record),
+        differs: corrections.differs(record),
         versions,
     })
 }

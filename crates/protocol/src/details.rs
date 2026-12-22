@@ -43,6 +43,18 @@ pub enum DetailValue {
 /// New values by field; `None` restores the imported one.
 pub type DetailChanges = BTreeMap<DetailField, Option<DetailValue>>;
 
+/// One thing Wikidata says of a detail.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub value: DetailValue,
+    /// Tells it apart from the others, when there are several.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+/// What Wikidata says of the details that it gives otherwise than the work does.
+pub type Differences = BTreeMap<DetailField, Vec<Said>>;
+
 /// A detail as it is shown.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Detail {
@@ -223,6 +235,15 @@ pub fn check_changes(
     Ok(())
 }
 
+/// Checks that `differs` says what a work's details may be.
+pub fn check_differences(work: &Work, differs: &Differences) -> Result<(), DetailError> {
+    let mut record = work.record.clone();
+    let misfit = differs.iter().find(|(field, options)| {
+        !options.iter().all(|said| set_in_work(&mut record, **field, &said.value))
+    });
+    misfit.map_or(Ok(()), |(&field, _)| Err(DetailError { field, of_version: false }))
+}
+
 struct Correction<'a> {
     value: &'a DetailValue,
     from: Option<&'a NodeId>,
@@ -234,10 +255,12 @@ impl Correction<'_> {
     }
 }
 
-/// The corrections in force, by work and version (`None` for the work itself).
-pub struct Corrections<'a>(
-    BTreeMap<(&'a str, Option<&'a str>), BTreeMap<DetailField, Correction<'a>>>,
-);
+pub struct Corrections<'a> {
+    /// The corrections in force, by work and version (`None` for the work itself).
+    in_force: BTreeMap<(&'a str, Option<&'a str>), BTreeMap<DetailField, Correction<'a>>>,
+    /// What Wikidata said otherwise when each work was last looked up.
+    differs: BTreeMap<&'a str, &'a Differences>,
+}
 
 impl<'a> Corrections<'a> {
     pub fn new(events: &'a [UserEvent]) -> Self {
@@ -245,17 +268,22 @@ impl<'a> Corrections<'a> {
             .iter()
             .filter(|ev| matches!(ev, UserEvent::SetDetails { .. }));
         let mut in_force: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        let mut differs = BTreeMap::new();
         for event in in_log_order(edits) {
             let UserEvent::SetDetails {
                 doc_id,
                 edition_id,
                 changes,
                 from,
+                differs: said,
                 ..
             } = event
             else {
                 continue;
             };
+            if let Some(said) = said {
+                differs.insert(doc_id.as_str(), said);
+            }
             let fields = in_force
                 .entry((doc_id.as_str(), edition_id.as_deref()))
                 .or_default();
@@ -269,13 +297,13 @@ impl<'a> Corrections<'a> {
                 };
             }
         }
-        Self(in_force)
+        Self { in_force, differs }
     }
 
     pub fn work(&self, record: &WorkRecord) -> WorkRecord {
         let mut corrected = record.clone();
         let key = (record.work_id.as_str(), None);
-        for (&field, correction) in self.0.get(&key).into_iter().flatten() {
+        for (&field, correction) in self.in_force.get(&key).into_iter().flatten() {
             if set_in_work(&mut corrected, field, correction.value) {
                 corrected
                     .details_from
@@ -308,8 +336,21 @@ impl<'a> Corrections<'a> {
         }
     }
 
+    /// The details of a work that Wikidata gives otherwise and that the reader has not settled, by
+    /// keeping them or by putting something else in their place. `record` is the work as imported.
+    pub fn differs(&self, record: &WorkRecord) -> Differences {
+        let said = self.differs.get(record.work_id.as_str()).copied();
+        let is_open = |(field, options): &(&DetailField, &Vec<Said>)| {
+            let has = get_in_work(record, **field);
+            !self.corrects(&record.work_id, None, **field)
+                && !options.iter().any(|said| Some(&said.value) == has.as_ref())
+        };
+        let open = said.into_iter().flatten().filter(is_open);
+        open.map(|(field, options)| (*field, options.clone())).collect()
+    }
+
     fn readers_own(&self, work_id: &str, field: DetailField) -> Option<&'a DetailValue> {
-        Some(self.0.get(&(work_id, None))?.get(&field)?.value)
+        Some(self.in_force.get(&(work_id, None))?.get(&field)?.value)
     }
 
     /// What the reader keeps about a work. No file has a field for it, though the item may show in
@@ -338,7 +379,7 @@ impl<'a> Corrections<'a> {
     }
 
     fn corrects(&self, work_id: &str, edition_id: Option<&str>, field: DetailField) -> bool {
-        let fields = self.0.get(&(work_id, edition_id));
+        let fields = self.in_force.get(&(work_id, edition_id));
         fields.is_some_and(|fields| fields.contains_key(&field))
     }
 
@@ -395,7 +436,7 @@ impl<'a> Corrections<'a> {
             manifest.work_id.as_str(),
             Some(manifest.edition_id.as_str()),
         );
-        for (&field, correction) in self.0.get(&key).into_iter().flatten() {
+        for (&field, correction) in self.in_force.get(&key).into_iter().flatten() {
             if set_in_version(&mut corrected, field, correction.value) {
                 corrected
                     .details_from

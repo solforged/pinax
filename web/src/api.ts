@@ -5,6 +5,7 @@ import type {
   BookCheck,
   BookToAdd,
   DetailChanges,
+  Differences,
   DocView,
   EntryList,
   EntryView,
@@ -250,6 +251,8 @@ export const api = {
     /** The Wikidata item the values are from, as `wd:Q8275`. */
     from: string | null;
     changes: DetailChanges;
+    /** What Wikidata says otherwise, when the work was just looked up. */
+    differs: Differences | null;
   }): Promise<LibraryOverview> {
     return fetchJson("/api/v1/events/details", {
       method: "POST",

@@ -1,4 +1,4 @@
-import { type DetailEdit, renderAbout, undoOf, type WorkEdit } from "./about";
+import { renderAbout } from "./about";
 import { openAddBook, openReplaceFile } from "./add-book";
 import { api } from "./api";
 import {
@@ -9,6 +9,7 @@ import {
   selectWork,
 } from "./catalogue";
 import { renderCodex } from "./codex";
+import { type DetailEdit, undoOf, type WorkEdit } from "./details";
 import { renderFind } from "./find";
 import type { PassageLink } from "./links";
 import { openLookup } from "./lookup";
@@ -1077,6 +1078,11 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
         );
       },
       onLookUp: (workIds, after) => void lookUp(workIds, after),
+      onSettle: (workId, edit, undo) =>
+        saveDetails(
+          { edits: [{ workId, ...edit }], said: "Saved" },
+          { edits: [{ workId, ...undo }], said: "Undone" },
+        ),
       onSelect: () => {
         if (!narrow.matches) return;
         showSheet("work");
@@ -1109,7 +1115,8 @@ async function lookUp(workIds: string[], after?: Aftermath): Promise<void> {
   const works = await describeWorks(workIds);
   if (!works) return;
   openLookup(works, (edits, undo) => {
-    const said = edits.length === 1 ? "Saved" : `Saved ${edits.length} works`;
+    const count = new Set(edits.map(({ workId }) => workId)).size;
+    const said = count === 1 ? "Saved" : `Saved ${count} works`;
     void saveDetails(
       { edits, said, onSaved: after?.onDone },
       { edits: undo, said: "Undone", onSaved: after?.onUndone },
@@ -1191,8 +1198,14 @@ interface Saving {
 
 async function saveDetails({ edits, said, onSaved }: Saving, undo: Saving | null): Promise<void> {
   try {
-    for (const { workId, editionId, changes, from } of edits) {
-      await api.setDetails({ doc_id: workId, edition_id: editionId, changes, from: from ?? null });
+    for (const { workId, editionId, changes, from, differs } of edits) {
+      await api.setDetails({
+        doc_id: workId,
+        edition_id: editionId,
+        changes,
+        from: from ?? null,
+        differs: differs ?? null,
+      });
     }
   } catch (err) {
     showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);

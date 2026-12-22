@@ -253,6 +253,7 @@ pub fn add_book(
             edition_id,
             changes,
             from: None,
+            differs: None,
         };
         store.append_event(&event).map_err(|err| {
             let what = "the book was added, but not the details you gave";

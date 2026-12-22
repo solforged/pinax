@@ -1,4 +1,4 @@
-use crate::details::DetailChanges;
+use crate::details::{DetailChanges, Differences};
 use crate::places::PlacesInfo;
 use crate::shelf::Works;
 use crate::works::Contributor;
@@ -867,6 +867,10 @@ pub enum UserEvent {
         /// The item they were taken from, when the reader did not type them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<NodeId>,
+        /// What Wikidata says otherwise of the work, when the reader has just looked it up. This
+        /// takes the place of what it said before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        differs: Option<Differences>,
     },
     /// The reader compared a name found in `doc_id` with a codex entry.
     NameMatch {

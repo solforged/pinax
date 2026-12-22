@@ -1,4 +1,4 @@
-use crate::details::Corrections;
+use crate::details::{Corrections, Differences};
 use crate::interop::OkfPage;
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
@@ -1021,6 +1021,8 @@ pub struct WorkSummary {
     pub why_here: Option<String>,
     /// The Wikidata item it is.
     pub wikidata: Option<NodeId>,
+    /// Details that Wikidata gives otherwise, for the reader to settle.
+    pub differs: Differences,
     /// Every version, the base first.
     pub versions: Vec<VersionSummary>,
     /// Blocks in the base version, which `outline` and `read_to` refer to.
@@ -1236,8 +1238,10 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 .iter()
                 .map(|manifest| VersionSummary::new(Some(record), corrections.version(manifest)))
                 .collect();
+            let differs = corrections.differs(record);
             let record = corrections.work(record);
             WorkSummary {
+                differs,
                 shelves: corrections.shelves(work_id),
                 why_here: corrections.why_here(work_id),
                 wikidata: corrections.wikidata(&record),

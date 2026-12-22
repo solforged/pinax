@@ -1,8 +1,16 @@
-import { shownOf, sourceName, undoOf, type WorkEdit, workRows } from "./about";
 import { api } from "./api";
+import { shownOf, sourceName, undoOf, type WorkEdit, workRows } from "./details";
 import { hrefOfItem } from "./links";
 import { escapeHtml } from "./markdown";
-import type { AboutWork, Detail, DetailChanges, DetailField, Finding, WikidataItem } from "./types";
+import type {
+  AboutWork,
+  Detail,
+  DetailChanges,
+  DetailField,
+  Differences,
+  Finding,
+  WikidataItem,
+} from "./types";
 
 /** Works asked about in one go, so that the first can be looked over while the rest are found. */
 const BATCH = 5;
@@ -12,11 +20,31 @@ const LATE = 8000;
 /** Which item a work is: one of those found, none of them, or not said yet. */
 type Choice = WikidataItem | "none" | null;
 
-/** Shows one detail beside what Wikidata says of it, to choose from where they differ. */
+/** What the reader chose among the details that an item gives otherwise. */
+interface Choices {
+  /** Taken from the item. */
+  taken: DetailChanges;
+  /** Kept as the work has them, which makes them the reader's own. */
+  kept: DetailChanges;
+  /** Everything the item gives otherwise, and what of that is not settled. */
+  differs: Differences;
+  open: Differences;
+}
+
+function isSame(a: Differences, b: Differences): boolean {
+  const fields = Object.keys(a) as DetailField[];
+  return (
+    fields.length === Object.keys(b).length &&
+    fields.every((field) => JSON.stringify(a[field]) === JSON.stringify(b[field]))
+  );
+}
+
+/** Shows one detail beside what Wikidata says of it, to choose from where they differ. Where the
+ * work has something and the reader has never settled it, neither is chosen beforehand. */
 function renderFinding(detail: Detail, finding: Finding, group: string, isOnly: boolean): string {
   const { field, agrees, options } = finding;
   const [, label, kind] = workRows.find(([name]) => name === field)!;
-  const shown = shownOf({ kind }, detail.value);
+  const shown = shownOf(kind, detail.value);
   if (agrees || options.length === 0) {
     // Among several works only what is left to choose gets a line.
     if (!shown || !isOnly) return "";
@@ -37,12 +65,12 @@ function renderFinding(detail: Detail, finding: Finding, group: string, isOnly: 
     <div class="fact" role="radiogroup" aria-label="${label}">
       <dt>${label}</dt>
       <dd class="lookup-options">
-        ${option("", shown, source, shown !== "")}
+        ${option("", shown, source, shown !== "" && detail.imported !== null)}
         ${options
           .map(({ value, note }, i) =>
             option(
               String(i),
-              shownOf({ kind }, value),
+              shownOf(kind, value),
               note ? `Wikidata: ${note}` : "Wikidata",
               !shown && i === 0,
             ),
@@ -75,7 +103,7 @@ function createLookup(about: AboutWork, isOnly: boolean, cb: LookupCallbacks): L
   const details = [...about.details, ...about.yours];
   const detailOf = (field: DetailField): Detail => details.find((d) => d.field === field)!;
   const title = String(detailOf("title").value);
-  const authors = shownOf({ kind: "names" }, detailOf("authors").value);
+  const authors = shownOf("names", detailOf("authors").value);
   const linked = detailOf("wikidata").value as string | null;
 
   const element = document.createElement("section");
@@ -117,6 +145,7 @@ function createLookup(about: AboutWork, isOnly: boolean, cb: LookupCallbacks): L
       const says = [
         linked !== `wd:${choice.id}` ? "Saving links the two." : differs ? "" : "Linked already.",
         differs ? "" : "Wikidata has nothing to add.",
+        choice.findings.some(isUnsettled) ? "What you leave open is marked in the library." : "",
       ];
       itemEl.innerHTML = `
         <a href="${hrefOfItem(choice.id)}" target="_blank" rel="noreferrer">See it on Wikidata</a>
@@ -126,16 +155,33 @@ function createLookup(about: AboutWork, isOnly: boolean, cb: LookupCallbacks): L
     cb.onChoose();
   };
 
-  const readChanges = (): DetailChanges => {
-    if (chosen === null) return {};
-    if (chosen === "none") return linked ? { wikidata: "" } : {};
-    const changes: DetailChanges = {};
-    for (const { field, options } of chosen.findings) {
-      const picked = answerEl.querySelector<HTMLInputElement>(`[data-field="${field}"]:checked`);
-      if (picked?.value) changes[field] = options[Number(picked.value)]!.value;
+  /** Whether the item gives otherwise what the work has, and the reader never settled it. */
+  const isUnsettled = ({ field, agrees, options }: Finding): boolean => {
+    const { value, imported } = detailOf(field);
+    return !agrees && options.length > 0 && shownOf("text", value) !== "" && imported === null;
+  };
+
+  const readChoices = (): Choices => {
+    const choices: Choices = { taken: {}, kept: {}, differs: {}, open: {} };
+    const { taken, kept, differs, open } = choices;
+    if (chosen === null || chosen === "none") {
+      if (chosen && linked) taken.wikidata = "";
+      return choices;
     }
-    const item = `wd:${chosen.id}`;
-    return item === linked ? changes : { ...changes, wikidata: item };
+    if (linked !== `wd:${chosen.id}`) taken.wikidata = `wd:${chosen.id}`;
+    for (const finding of chosen.findings) {
+      const { field, agrees, options } = finding;
+      const { value } = detailOf(field);
+      const has = shownOf("text", value) !== "";
+      if (!agrees && options.length > 0 && has) differs[field] = options;
+      const picked = answerEl.querySelector<HTMLInputElement>(`[data-field="${field}"]:checked`);
+      if (picked?.value) taken[field] = options[Number(picked.value)]!.value;
+      else if (isUnsettled(finding)) {
+        if (picked) kept[field] = value;
+        else open[field] = options;
+      }
+    }
+    return choices;
   };
 
   search.querySelector("form")!.addEventListener("submit", (ev) => {
@@ -191,14 +237,20 @@ function createLookup(about: AboutWork, isOnly: boolean, cb: LookupCallbacks): L
     },
     hasFailed: () => isFailed,
     edits() {
-      const changes = readChanges();
-      if (Object.keys(changes).length === 0) return { edits: [], undo: [] };
-      const edit = { workId: about.work_id, editionId: null, changes };
-      const taken = chosen !== null && chosen !== "none" ? { from: `wd:${chosen.id}` } : {};
-      const undo = details
-        .filter(({ field }) => field in changes)
+      const { taken, kept, differs, open } = readChoices();
+      const changed = { ...taken, ...kept };
+      const isAnswered = chosen !== null && (chosen !== "none" || linked !== null);
+      const isNews = isAnswered && !isSame(open, about.differs);
+      if (Object.keys(changed).length === 0 && !isNews) return { edits: [], undo: [] };
+      const work = { workId: about.work_id, editionId: null };
+      const from = chosen !== null && chosen !== "none" ? { from: `wd:${chosen.id}` } : {};
+      const edits: WorkEdit[] = [{ ...work, changes: taken, ...from, differs }];
+      if (Object.keys(kept).length > 0) edits.push({ ...work, changes: kept });
+      const undo: WorkEdit[] = details
+        .filter(({ field }) => field in changed)
         .map((detail) => ({ workId: about.work_id, ...undoOf(null, detail) }));
-      return { edits: [{ ...edit, ...taken }], undo };
+      undo.push({ ...work, changes: {}, differs: about.differs });
+      return { edits, undo };
     },
   };
 }
