@@ -1,11 +1,12 @@
 use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
-    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OpenError, OpenWork,
-    SCHEMA_VERSION, UserEvent, check_changes, describe_entry, find_in_library,
-    link_confirmed_names, list_entries, open_work, resolve_codex, resolve_hover,
-    resolve_library_overview, resolve_node, resolve_node_at_marks, resolve_passage, resolve_rail,
-    resolve_reading_position, resolve_work_links, search_work, validate_library,
+    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, NoteChange, NoteError,
+    OpenError, OpenWork, SCHEMA_VERSION, UserEvent, check_changes, check_note_change,
+    describe_entry, find_in_library, link_confirmed_names, list_entries, list_notes, open_work,
+    resolve_codex, resolve_hover, resolve_library_overview, resolve_node, resolve_node_at_marks,
+    resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
+    validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -71,6 +72,12 @@ struct CrystallizeReq {
     answer: String,
     model: Option<String>,
     target_node: Option<NodeId>,
+}
+
+#[derive(Deserialize)]
+struct EditNoteReq {
+    id: String,
+    change: NoteChange,
 }
 
 #[derive(Deserialize)]
@@ -559,6 +566,30 @@ pub fn dispatch_api(
             }
             library.events.push(event);
             ApiResponse::json(201, &serde_json::json!({ "ok": true, "id": id }))
+        }
+        ("GET", "/api/v1/notes") => ApiResponse::json(200, &list_notes(library)),
+        ("POST", "/api/v1/events/edit-note") => {
+            let req: EditNoteReq = match serde_json::from_slice(body) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
+            };
+            match check_note_change(library, &req.id, &req.change) {
+                Ok(()) => {}
+                Err(err @ NoteError::Unknown) => return ApiResponse::error(404, err.to_string()),
+                Err(err) => return ApiResponse::error(400, err.to_string()),
+            }
+            let event = UserEvent::EditNote {
+                schema: SCHEMA_VERSION,
+                ts: Utc::now(),
+                host: host.to_owned(),
+                id: req.id,
+                change: req.change,
+            };
+            if let Err(err) = store.append_event(&event) {
+                return ApiResponse::error(500, format!("failed to write the change: {err}"));
+            }
+            library.events.push(event);
+            ApiResponse::json(200, &list_notes(library))
         }
         ("POST", "/api/v1/events/progress") => {
             let req: ProgressReq = match serde_json::from_slice(body) {

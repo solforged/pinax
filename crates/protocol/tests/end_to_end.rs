@@ -1,11 +1,13 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
-    LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage,
+    LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId,
+    NoteChange, NoteContent, NoteError, OkfPage,
     OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
-    describe_entry, find_in_library, list_entries, names_to_check, open_work,
+    check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
+    open_work,
     place_anchors, reanchor_overlay, resolve_hover, resolve_library_overview,
     resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
     search_work, validate_library, wikidata_ids,
@@ -938,6 +940,104 @@ fn replacing_an_edition_moves_spans_and_highlights_or_sets_them_aside() {
         .map(|u| (u.anchor_id.as_str(), u.ambiguous))
         .collect();
     assert_eq!(set_aside, [("missing", false), ("tied", true)]);
+
+    // The reader still sees all three among their notes, and can delete a lost one for good.
+    let notes = |library: &LibraryState| -> Vec<(String, bool)> {
+        let notes = list_notes(library).into_iter().filter(|n| n.work_id == BK);
+        notes.map(|n| (n.id, n.place.is_some())).collect()
+    };
+    let listed = [("moved".into(), true), ("missing".into(), false), ("tied".into(), false)];
+    assert_eq!(notes(&library), listed);
+    edit_note(&mut library, 1, "missing", NoteChange::Deleted);
+    assert_eq!(notes(&library), [listed[0].clone(), listed[2].clone()]);
+    library.events.append(&mut library.set_aside);
+    library.unplaced.clear();
+    place_anchors(&mut library);
+    let still_lost: Vec<_> = library.unplaced.iter().map(|u| u.anchor_id.as_str()).collect();
+    assert_eq!(still_lost, ["tied"]);
+}
+
+fn edit_note(library: &mut LibraryState, minute: u32, id: &str, change: NoteChange) {
+    library.events.push(UserEvent::EditNote {
+        schema: 1,
+        ts: DateTime::parse_from_rfc3339(&format!("2026-12-22T11:{minute:02}:00Z"))
+            .unwrap()
+            .with_timezone(&Utc),
+        host: "hyperion".into(),
+        id: id.into(),
+        change,
+    });
+}
+
+#[test]
+fn a_note_shows_its_latest_wording_until_it_is_deleted() {
+    let mut library = load_fixture_store().load().unwrap();
+    let doc = &library.works.get(BK).unwrap().base().doc;
+    let anchor = |block: usize| doc.anchor_at(&doc.blocks[block], 0, 7);
+    // Made on a device whose clock is far ahead of the one the notes are changed on.
+    let (schema, ts, host) = (1, Utc::now() + chrono::Duration::days(9000), "ahead".to_owned());
+    let made = [
+        UserEvent::Crystallize {
+            schema,
+            ts,
+            host: host.clone(),
+            id: "asked".into(),
+            anchor: anchor(5),
+            question: "Who?".into(),
+            answer: "Alyosha".into(),
+            model: None,
+            target_node: None,
+        },
+        UserEvent::Highlight {
+            schema,
+            ts,
+            host,
+            id: "marked".into(),
+            anchor: anchor(1),
+            note: Some("third son".into()),
+            tags: vec!["family".into()],
+        },
+    ];
+    library.events.extend(made);
+    let shown = |library: &LibraryState| -> Vec<(String, String)> {
+        let wording = |content| match content {
+            NoteContent::Highlight { note, tags } => {
+                format!("{} {}", note.unwrap_or_default(), tags.join(","))
+            }
+            NoteContent::Question { question, answer, .. } => format!("{question} {answer}"),
+        };
+        let notes = list_notes(library).into_iter().filter(|n| n.work_id == BK);
+        notes.map(|n| (n.id, wording(n.content))).collect()
+    };
+    let is = |id: &str, wording: &str| (id.to_owned(), wording.to_owned());
+
+    // In the order of the text, whichever was made first.
+    assert_eq!(shown(&library), [is("marked", "third son family"), is("asked", "Who? Alyosha")]);
+
+    let highlight = |note: &str| NoteChange::Highlight { note: Some(note.into()), tags: vec![] };
+    let question = |question: &str, answer: &str| NoteChange::Question {
+        question: question.into(),
+        answer: answer.into(),
+    };
+    edit_note(&mut library, 20, "marked", highlight("later"));
+    edit_note(&mut library, 10, "marked", highlight("earlier, but logged after"));
+    edit_note(&mut library, 30, "asked", question("Who hurried?", "Alyosha did"));
+    let changed = [is("marked", "later "), is("asked", "Who hurried? Alyosha did")];
+    assert_eq!(shown(&library), changed);
+
+    edit_note(&mut library, 40, "marked", NoteChange::Deleted);
+    assert_eq!(shown(&library), changed[1..]);
+    let page = open_work(&library, BK, OpenWork::default()).unwrap().text;
+    assert!(page.highlights_by_block.is_empty());
+    edit_note(&mut library, 50, "marked", NoteChange::Restored);
+    assert_eq!(shown(&library), changed);
+
+    let check = |id, change| check_note_change(&library, id, &change);
+    assert_eq!(check("marked", NoteChange::Deleted), Ok(()));
+    assert_eq!(check("gone", NoteChange::Deleted), Err(NoteError::Unknown));
+    assert_eq!(check("asked", highlight("x")), Err(NoteError::OtherKind));
+    assert_eq!(check("marked", question("Q", "A")), Err(NoteError::OtherKind));
+    assert_eq!(check("asked", question("Q", " ")), Err(NoteError::Empty));
 }
 
 #[test]

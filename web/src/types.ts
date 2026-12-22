@@ -320,6 +320,30 @@ export interface EntryView {
   names_to_check: NameMatch[];
 }
 
+/** A highlight or a question, with the words of the book it is about. */
+export type NoteView = {
+  id: string;
+  work_id: string;
+  quote: string;
+  made_at: string;
+  /** Where those words are; null when the library no longer has them. */
+  place: {
+    edition_id: string;
+    block_id: string;
+    section_id: string;
+    section_title: string;
+  } | null;
+} & (
+  | { kind: "highlight"; note: string | null; tags: string[] }
+  | { kind: "question"; question: string; answer: string; model: string | null }
+);
+
+export type NoteChange =
+  | { kind: "highlight"; note?: string; tags: string[] }
+  | { kind: "question"; question: string; answer: string }
+  | { kind: "deleted" }
+  | { kind: "restored" };
+
 /** Passages found in one work, quoted from one of its versions. */
 export interface FoundInWork {
   work_id: string;

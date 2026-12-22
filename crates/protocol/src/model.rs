@@ -645,6 +645,26 @@ pub enum NameAnswer {
     Unsure,
 }
 
+/// What the reader did to a highlight or question saved earlier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoteChange {
+    /// Rewrote the note on a highlight.
+    Highlight {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        #[serde(default)]
+        tags: Vec<String>,
+    },
+    Question {
+        question: String,
+        answer: String,
+    },
+    Deleted,
+    /// Took back a deletion.
+    Restored,
+}
+
 /// Append-only reading and curation events stored in `events/<host>-YYYY-MM.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -708,6 +728,14 @@ pub enum UserEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_node: Option<NodeId>,
     },
+    /// The reader changed or deleted the highlight or question `id`.
+    EditNote {
+        schema: u32,
+        ts: DateTime<Utc>,
+        host: String,
+        id: String,
+        change: NoteChange,
+    },
     /// The reader corrected details of a work, or of one version when `edition_id` is given.
     SetDetails {
         schema: u32,
@@ -753,6 +781,7 @@ impl UserEvent {
             | Self::Highlight { ts, .. }
             | Self::NodeOverride { ts, .. }
             | Self::Crystallize { ts, .. }
+            | Self::EditNote { ts, .. }
             | Self::NameMatch { ts, .. }
             | Self::PromoteWiki { ts, .. }
             | Self::CaptureCard { ts, .. } => *ts,
@@ -767,6 +796,7 @@ impl UserEvent {
             | Self::Highlight { host, .. }
             | Self::NodeOverride { host, .. }
             | Self::Crystallize { host, .. }
+            | Self::EditNote { host, .. }
             | Self::NameMatch { host, .. }
             | Self::PromoteWiki { host, .. }
             | Self::CaptureCard { host, .. } => host,
@@ -781,6 +811,7 @@ impl UserEvent {
             | Self::Highlight { schema, .. }
             | Self::NodeOverride { schema, .. }
             | Self::Crystallize { schema, .. }
+            | Self::EditNote { schema, .. }
             | Self::NameMatch { schema, .. }
             | Self::PromoteWiki { schema, .. }
             | Self::CaptureCard { schema, .. } => *schema,
@@ -797,6 +828,8 @@ pub struct LibraryState {
     pub wiki_pages: Vec<crate::interop::OkfPage>,
     /// Anchors set aside by `place_anchors` because the loaded edition has no unique match.
     pub unplaced: Vec<crate::reanchor::UnplacedAnchor>,
+    /// The highlights and questions among those, so that the reader can still see them.
+    pub set_aside: Vec<UserEvent>,
     /// The files all this was read from.
     pub files: crate::store::FileStamps,
     /// Why files changed since then could not be read.

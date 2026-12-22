@@ -4,6 +4,7 @@ pub mod interop;
 pub mod links;
 pub mod matches;
 pub mod model;
+pub mod notes;
 pub mod places;
 pub mod reanchor;
 pub mod resolve;
@@ -27,6 +28,7 @@ pub use interop::{
 pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
 pub use matches::{NameMatch, link_confirmed_names, names_to_check};
 pub use model::*;
+pub use notes::{NoteContent, NoteError, NotePlace, NoteView, check_note_change, list_notes};
 pub use places::{
     AddressKey, ParallelRow, Place, PlaceError, PlaceRow, Places, PlacesInfo, Position,
     parallel_rows,

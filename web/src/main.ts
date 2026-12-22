@@ -5,6 +5,7 @@ import { renderFind } from "./find";
 import type { PassageLink } from "./links";
 import { escapeHtml } from "./markdown";
 import { renderLinks } from "./names";
+import { parseTags, renderNotes } from "./notes";
 import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
@@ -25,6 +26,8 @@ import type {
   NameAnswer,
   NameMatch,
   NodeKind,
+  NoteChange,
+  NoteView,
   RailView,
   ResolvedCard,
   SearchResults,
@@ -88,7 +91,7 @@ const LIBRARY_HASH = "#library";
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
-type Page = "library" | "codex" | "find";
+type Page = "library" | "codex" | "notes" | "find";
 
 /** The hash of the page on screen when it is not the reader. */
 let pageHash = LIBRARY_HASH;
@@ -100,6 +103,7 @@ root.innerHTML = `
     <a href="#library" data-page="library">Library</a>
     <a data-page="read">Read</a>
     <a href="#codex" data-page="codex">Codex</a>
+    <a href="#notes" data-page="notes">Notes</a>
     <a href="#find" data-page="find">Find</a>
   </nav>
   <header class="topbar">
@@ -120,6 +124,7 @@ root.innerHTML = `
   </header>
   <main class="library" id="library"></main>
   <main class="codex" id="codex"></main>
+  <main class="notes" id="notes"></main>
   <main class="find" id="find"></main>
   <main class="desk" id="desk">
     <aside class="toc-col" id="toc-col" aria-label="Contents" tabindex="-1"></aside>
@@ -145,6 +150,7 @@ const deskEl = document.querySelector<HTMLElement>("#desk")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
 const codexEl = document.querySelector<HTMLElement>("#codex")!;
+const notesEl = document.querySelector<HTMLElement>("#notes")!;
 const findEl = document.querySelector<HTMLElement>("#find")!;
 const mainMenu = document.querySelector<HTMLElement>("#main-menu")!;
 const barTitle = document.querySelector<HTMLElement>("#bar-title")!;
@@ -578,10 +584,7 @@ function showSelectionBar(sel: TextSelection): void {
     const fd = new FormData(ev.currentTarget as HTMLFormElement);
     const note = String(fd.get("note") ?? "").trim();
     const answer = String(fd.get("answer") ?? "").trim();
-    const tags = String(fd.get("tags") ?? "")
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
+    const tags = parseTags(String(fd.get("tags") ?? ""));
 
     if (answer) {
       await api.addCrystallize({
@@ -939,6 +942,45 @@ async function showCodex(library: LibraryOverview, nodeId: string | null): Promi
   });
 }
 
+/** Saves what the reader did to a note, wherever they are by then. */
+async function changeNote(
+  note: NoteView,
+  change: NoteChange,
+  redraw: (notes: NoteView[]) => void,
+): Promise<void> {
+  let notes;
+  try {
+    notes = await api.editNote(note.id, change);
+  } catch (err) {
+    showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  redraw(notes);
+  if (state.doc?.manifest.work_id === note.work_id) {
+    if (root.dataset.view === "read") await refreshCurrentDoc();
+    else state.docIsStale = true;
+  }
+  if (change.kind === "deleted") {
+    showNotice("Note deleted", () => void changeNote(note, { kind: "restored" }, redraw));
+  }
+}
+
+/** Shows every note, starting at the one the URL names. */
+async function showNotes(library: LibraryOverview, noteId: string | null): Promise<void> {
+  const asked = location.hash;
+  const notes = await api.getNotes();
+  if (location.hash !== asked) return;
+  showPage("notes", asked, () => {
+    renderNotes(notesEl, library, notes, noteId, {
+      onOpenPassage: openPassage,
+      onChange: changeNote,
+    });
+  });
+  if (!places.has(asked)) {
+    notesEl.querySelector(".is-named")?.scrollIntoView({ block: "center" });
+  }
+}
+
 async function showFind(library: LibraryOverview, query: string | null): Promise<void> {
   let found: Promise<void> | undefined;
   showPage("find", location.hash, () => {
@@ -963,10 +1005,14 @@ async function route(): Promise<void> {
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
 
-  const [, page, detail] = /^#(codex|find)(?:\/(.+))?$/.exec(asked) ?? [];
+  const [, page, detail] = /^#(codex|notes|find)(?:\/(.+))?$/.exec(asked) ?? [];
   const named = detail === undefined ? null : decodeURIComponent(detail);
   if (page === "codex") {
     await showCodex(library, named);
+    return;
+  }
+  if (page === "notes") {
+    await showNotes(library, named);
     return;
   }
   if (page === "find") {
