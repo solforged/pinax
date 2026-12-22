@@ -1,5 +1,5 @@
-import { shelvesOf, sortShelves } from "./catalogue";
 import { escapeHtml } from "./markdown";
+import { matchShelf, shelvesOf, sortShelves } from "./shelves";
 import type {
   AboutVersion,
   AboutWork,
@@ -13,7 +13,6 @@ import type {
   WorkSummary,
 } from "./types";
 import {
-  fold,
   isSameLanguage,
   joinNames,
   languageName,
@@ -200,10 +199,7 @@ function readTyped({ kind }: Row, form: HTMLFormElement, shelves: string[]): str
   const fields = new FormData(form);
   const typed = String(fields.get("value")).trim();
   if (kind !== "shelves") return typed;
-  // A shelf there is already may be typed another way.
-  const named = splitNames(typed).map(
-    (name) => shelves.find((shelf) => fold(shelf) === fold(name)) ?? name,
-  );
+  const named = splitNames(typed).map((name) => matchShelf(name, shelves));
   return joinNames(sortShelves([...fields.getAll("shelf").map(String), ...named]));
 }
 

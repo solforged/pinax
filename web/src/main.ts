@@ -1041,6 +1041,17 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
     renderCatalogue(libraryEl, library, removed, {
       onAddBook: () => openAddBook(library, null, (added) => void showAdded(added)),
       onFindNames: (workId, results) => void findNames(workId, results),
+      onShelve: ({ changes, said, onDone, onUndone }) => {
+        const editsTo = (side: "before" | "after"): WorkEdit[] =>
+          changes.map((change) => ({
+            workId: change.workId,
+            editionId: null,
+            changes: { shelves: change[side] },
+          }));
+        const undo = { edits: editsTo("before"), said: "Undone", onSaved: onUndone };
+        const shelved = { edits: editsTo("after"), said, onSaved: onDone };
+        return saveDetails(shelved, changes.length > 0 ? undo : null);
+      },
       onSelect: () => {
         if (!narrow.matches) return;
         showSheet("work");
@@ -1049,8 +1060,8 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
       onPutBack: async (book) => {
         selectWork(book.work_id);
         if (!(await putBack(book.work_id, book.id))) return;
-        const row = libraryEl.querySelector<HTMLElement>(".is-selected .row-select");
-        row?.focus({ preventScroll: true });
+        const row = libraryRow(book.work_id);
+        row?.querySelector<HTMLElement>(".row-select, input")!.focus({ preventScroll: true });
         row?.scrollIntoView({ block: "nearest" });
         const part = book.is_replaced ? "the earlier text of " : "a version of ";
         showNotice(`Put back ${book.is_whole ? "" : part}${book.title}`);
@@ -1059,13 +1070,17 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
   });
 }
 
+function libraryRow(workId: string): HTMLElement | null {
+  return libraryEl.querySelector(`tr[data-work="${CSS.escape(workId)}"]`);
+}
+
 /** Points out a book that was just added, if the reader is still where they added it. */
 async function showAdded(added: AddedBook): Promise<void> {
   if (state.doc?.manifest.work_id === added.work_id) state.docIsStale = true;
   if (root.dataset.view !== "library" && root.dataset.view !== "about") return;
   selectWork(added.work_id);
   await route();
-  libraryEl.querySelector(".is-selected")?.scrollIntoView({ block: "nearest" });
+  libraryRow(added.work_id)?.scrollIntoView({ block: "nearest" });
   const apart = added.apart_because ? `. It opens on its own, because ${added.apart_because}` : "";
   showNotice(`Added ${titleOf(await api.getLibrary(), added.work_id)}${apart}`);
 }
@@ -1075,14 +1090,20 @@ async function showAbout(library: LibraryOverview, workId: string): Promise<void
   const about = await api.getWork(workId);
   if (location.hash !== asked) return;
   selectWork(workId);
+  const save = (edits: DetailEdit[], undo: DetailEdit[]): Promise<void> => {
+    const ofWork = (some: DetailEdit[]): WorkEdit[] => some.map((edit) => ({ ...edit, workId }));
+    const isUndoing = edits.every(({ changes }) => Object.values(changes).every((v) => v === null));
+    return saveDetails(
+      { edits: ofWork(edits), said: isUndoing ? "Undone" : "Saved" },
+      { edits: ofWork(undo), said: "Undone" },
+    );
+  };
   showPage("about", asked, () => {
     renderAbout(aboutEl, library, about, {
-      onSave: (edits, undo) => saveDetails(workId, edits, undo),
+      onSave: save,
       onAddVersion: () => openAddBook(library, workId, (added) => void showAdded(added)),
       onLookUp: () =>
-        openLookup(about, titleOf(library, workId), (edits, undo) => {
-          void saveDetails(workId, edits, undo);
-        }),
+        openLookup(about, titleOf(library, workId), (edits, undo) => void save(edits, undo)),
       onReplace: (editionId) => {
         const version = { work_id: workId, edition_id: editionId };
         openReplaceFile(library, version, (done) => void showReplaced(version, done));
@@ -1113,26 +1134,32 @@ async function showReplaced({ work_id }: VersionId, done: ReplacedText): Promise
   showNotice(messages.filter(Boolean).join(". "), () => void putBack(work_id, done.removed));
 }
 
-async function saveDetails(
-  workId: string,
-  edits: DetailEdit[],
-  undo: DetailEdit[] | null,
-): Promise<void> {
+interface WorkEdit extends DetailEdit {
+  workId: string;
+}
+
+/** Edits that go together, of one work or of several. */
+interface Saving {
+  edits: WorkEdit[];
+  /** What to tell the reader once they are saved. */
+  said: string;
+  /** Runs once they are saved, before the page is drawn again. */
+  onSaved?: () => void;
+}
+
+async function saveDetails({ edits, said, onSaved }: Saving, undo: Saving | null): Promise<void> {
   try {
-    for (const { editionId, changes, from } of edits) {
+    for (const { workId, editionId, changes, from } of edits) {
       await api.setDetails({ doc_id: workId, edition_id: editionId, changes, from: from ?? null });
     }
   } catch (err) {
     showNotice(`Could not save that: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
-  if (state.doc?.manifest.work_id === workId) state.docIsStale = true;
-  if (root.dataset.view === "about") await route();
-  const isUndoing = edits.every(({ changes }) => Object.values(changes).every((v) => v === null));
-  showNotice(
-    isUndoing || !undo ? "Undone" : "Saved",
-    undo ? () => void saveDetails(workId, undo, null) : undefined,
-  );
+  onSaved?.();
+  if (edits.some(({ workId }) => workId === state.doc?.manifest.work_id)) state.docIsStale = true;
+  if (root.dataset.view === "about" || root.dataset.view === "library") await route();
+  showNotice(said, undo ? () => void saveDetails(undo, null) : undefined);
 }
 
 /** Removes a version, or the whole work when none is given. */
