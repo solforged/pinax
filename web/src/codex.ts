@@ -5,7 +5,12 @@ import {
   wirePassageLinks,
   wireShowAll,
 } from "./links";
-import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
+import {
+  escapeHtml,
+  renderMarkdownBlocks,
+  renderProtocolMarkdown,
+  renderSnippet,
+} from "./markdown";
 import { describeSpellings, titleOf } from "./names";
 import { renderAuthor, renderPerspectives, wirePerspectives } from "./perspectives";
 import { wireProtocolLinks } from "./rail";
@@ -137,7 +142,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     <h2 class="entry-name">${escapeHtml(card.label)}</h2>
     ${card.aliases.length > 0 ? `<p class="entry-about">${escapeHtml(card.aliases.join(", "))}</p>` : ""}
     ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
-    <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderProtocolMarkdown(body)}</div>` : ""}</div>
+    <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
     ${renderAuthor(library, entry)}

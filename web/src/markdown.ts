@@ -52,6 +52,50 @@ export function renderProtocolMarkdown(md: string): string {
   return out;
 }
 
+interface MarkdownBlock {
+  tag: "p" | "h3" | "h4" | "ul" | "ol" | "blockquote";
+  /** More than one only in a list. */
+  items: string[];
+}
+
+/** Renders a longer text: paragraphs, headings, lists and quotations, with the same links. */
+export function renderMarkdownBlocks(md: string): string {
+  const blocks: MarkdownBlock[] = [];
+  let isOpen = false;
+  for (const line of md.split("\n")) {
+    // A line that starts with "1859. " is more likely a year than an item.
+    const marked = /^\s*(#{1,6}(?=\s)|[-*+](?=\s)|\d{1,2}\.(?=\s)|>)\s*(.*)$/;
+    const [, marks, text] = marked.exec(line) ?? [];
+    if (!line.trim() || line.trim() === ">") {
+      isOpen = false;
+    } else if (marks?.startsWith("#")) {
+      blocks.push({ tag: marks.length < 3 ? "h3" : "h4", items: [text!] });
+      isOpen = false;
+    } else {
+      const tag = !marks ? "p" : marks === ">" ? "blockquote" : /\d/.test(marks) ? "ol" : "ul";
+      const isItem = tag === "ul" || tag === "ol";
+      const words = tag === "blockquote" ? text!.replace(/^\[![^\]]+\]\s*/, "") : (text ?? line);
+      const last = isOpen ? blocks.at(-1) : undefined;
+      if (last && last.tag === tag && isItem) {
+        last.items.push(words);
+      } else if (last && (last.tag === tag || tag === "p")) {
+        // The line goes on with what the last one said.
+        last.items.push(`${last.items.pop()} ${words.trim()}`);
+      } else {
+        blocks.push({ tag, items: [words] });
+        isOpen = true;
+      }
+    }
+  }
+  return blocks
+    .map(({ tag, items }) => {
+      const texts = items.map((item) => renderProtocolMarkdown(item.trim()));
+      const isList = tag === "ul" || tag === "ol";
+      return `<${tag}>${isList ? texts.map((text) => `<li>${text}</li>`).join("") : texts.join("")}</${tag}>`;
+    })
+    .join("");
+}
+
 /** The words alone, for a line that has no room for links. */
 export function plainText(md: string): string {
   return md.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*+/g, "");

@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { hrefOfEntry } from "./links";
-import { escapeHtml, plainText, renderProtocolMarkdown } from "./markdown";
+import { escapeHtml, plainText, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
 import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard } from "./types";
 
 interface TooltipEntry {
@@ -204,7 +204,7 @@ export class TooltipStack {
       : "";
 
     const bodyHtml = card.body
-      ? `<div class="tt-body">${renderProtocolMarkdown(card.body.replace(/^#\s+.*\n+/, "").trim())}</div>`
+      ? `<div class="tt-body">${renderMarkdownBlocks(card.body.replace(/^#\s+.*\n+/, ""))}</div>`
       : "";
 
     const defaultSource = sourceBlockId && docId

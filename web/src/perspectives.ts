@@ -1,5 +1,5 @@
 import { hrefOfEntry, hrefOfWork, passageLinkAttributes } from "./links";
-import { escapeHtml, renderProtocolMarkdown } from "./markdown";
+import { escapeHtml, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
 import { titleOf } from "./names";
 import type { EntryView, EvidenceView, LibraryOverview, PerspectiveView } from "./types";
 
@@ -75,7 +75,7 @@ function renderSlip(library: LibraryOverview, p: PerspectiveView): string {
       <span class="siglum" aria-hidden="true">${escapeHtml(p.siglum)}</span>
       <h3><a href="${hrefOfEntry(p.holder.node_id)}">${escapeHtml(p.holder.label)}</a> <small>${yearOf(p)}</small></h3>
       <p class="slip-gist">${renderProtocolMarkdown(p.gist)}</p>
-      ${p.body ? `<div class="entry-body">${renderProtocolMarkdown(p.body.trim())}</div>` : ""}
+      ${p.body ? `<div class="entry-body">${renderMarkdownBlocks(p.body)}</div>` : ""}
       ${criteria.length > 0 ? `<dl>${criteria.join("")}</dl>` : ""}
       ${evidence.join("")}
       <p class="slip-source">${source}${writer && ` · Account by ${escapeHtml(writer)}`}</p>
