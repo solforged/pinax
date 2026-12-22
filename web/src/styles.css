@@ -1933,6 +1933,10 @@ label.version-choice:has(:disabled) {
   color: var(--paper-elev);
 }
 
+.tt-capture-form[hidden] {
+  display: none;
+}
+
 .tt-capture-form {
   margin-top: 0.6rem;
   display: flex;
