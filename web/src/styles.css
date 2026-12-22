@@ -1919,6 +1919,13 @@ body {
   color: var(--ink-muted);
 }
 
+.passage-origin {
+  margin: 0 0 0.5rem;
+  color: var(--ink-muted);
+  font-family: var(--ui);
+  font-size: 0.8rem;
+}
+
 /* Only the comparison takes the width that columns need. */
 .entry:has(.comparison) {
   max-width: none;

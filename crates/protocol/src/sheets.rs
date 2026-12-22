@@ -76,6 +76,7 @@ struct Quote {
     work_id: String,
     locator: String,
     words: String,
+    cited: Option<String>,
 }
 
 pub(crate) fn parse_sheet(path: String, raw: &str) -> Sheet {
@@ -243,8 +244,9 @@ fn parse_reading(
     Some(reading)
 }
 
-/// Reads a callout, whose every paragraph quotes a passage and links to it. One that links to no
-/// passage quotes something outside the library, and stays with the prose.
+/// Reads a callout, whose every paragraph quotes a passage and links to it, and may end with where
+/// the holder cites it. One that links to no passage quotes something outside the library, and stays
+/// with the prose.
 fn parse_passages(
     part: &[Line],
     bearing: Bearing,
@@ -263,12 +265,18 @@ fn parse_passages(
         let Some(&(line, _)) = paragraph.first() else {
             continue;
         };
-        let texts: Vec<&str> = paragraph.iter().map(|(_, text)| *text).collect();
-        let text = texts.join(" ");
+        let join = |lines: &[Line]| {
+            let texts: Vec<&str> = lines.iter().map(|(_, text)| *text).collect();
+            texts.join(" ")
+        };
+        let is_cited = |(_, text): &Line| matches!(split_field(text), Some(("cited", _)));
+        let end = paragraph.iter().position(is_cited).unwrap_or(paragraph.len());
+        let (text, cited) = (join(&paragraph[..end]), join(&paragraph[end..]));
         let Some(link) = split_link(&text, "passage:") else {
-            prose.push(format!("> {}", plain_citations(&text)));
+            prose.push(format!("> {}", plain_citations(&join(paragraph))));
             continue;
         };
+        let cited = split_field(&cited).map(|(_, place)| plain_citations(place));
         let words = only_words(&format!("{} {}", link.before, link.after));
         match parse_link(&link) {
             Ok(_) if words.is_empty() => {
@@ -280,6 +288,7 @@ fn parse_passages(
                 work_id,
                 locator,
                 words,
+                cited: cited.filter(|place| !place.is_empty()),
             }),
             Ok(_) => {}
             Err(why) => problems.push((line, why)),
@@ -539,9 +548,9 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
             };
             let mut evidence = Vec::new();
             for (quote, anchor) in reading.quotes.iter().zip(anchors) {
-                let bearing = quote.bearing;
+                let (bearing, cited) = (quote.bearing, quote.cited.clone());
                 match anchor {
-                    Ok(anchor) => evidence.push(Evidence { bearing, anchor }),
+                    Ok(anchor) => evidence.push(Evidence { bearing, anchor, cited }),
                     Err(why) => sheet.problems.push((quote.line, why)),
                 }
             }

@@ -403,6 +403,10 @@ export interface EvidenceView {
   quote: string;
   /** Null when the library does not have the work. */
   place: NoteView["place"];
+  /** Where the holder cites it; null when whoever wrote the account picked it. */
+  cited: string | null;
+  /** The year the work was first printed, when that was after the date of the perspective. */
+  in_print_from: number | null;
 }
 
 /** How one person, school or model reads an entry. */
