@@ -72,11 +72,21 @@ struct Reading {
 #[derive(Debug, PartialEq, Eq)]
 struct Quote {
     line: usize,
-    bearing: Bearing,
+    role: Role,
     work_id: String,
     locator: String,
     words: String,
-    cited: Option<String>,
+}
+
+/// What a reading quotes words for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Role {
+    /// They are the holder's own words for it.
+    Says,
+    Evidence {
+        bearing: Bearing,
+        cited: Option<String>,
+    },
 }
 
 pub(crate) fn parse_sheet(path: String, raw: &str) -> Sheet {
@@ -189,8 +199,8 @@ fn parse_reading(
         if first.trim().is_empty() {
             continue;
         }
-        if let Some((bearing, _)) = split_marker(first) {
-            parse_passages(part, bearing, &mut reading.quotes, &mut prose, problems);
+        if let Some((role, _)) = split_marker(first) {
+            parse_passages(part, &role, &mut reading.quotes, &mut prose, problems);
         } else if split_field(first).is_some() {
             for (line, text) in part {
                 match (split_field(text), fields.last_mut()) {
@@ -244,12 +254,12 @@ fn parse_reading(
     Some(reading)
 }
 
-/// Reads a callout, whose every paragraph quotes a passage and links to it, and may end with where
-/// the holder cites it. One that links to no passage quotes something outside the library, and stays
-/// with the prose.
+/// Reads a callout, whose every paragraph quotes a passage and links to it. Evidence may end with
+/// where the holder cites it. A paragraph that links to no passage quotes something outside the
+/// library, and stays with the prose.
 fn parse_passages(
     part: &[Line],
-    bearing: Bearing,
+    role: &Role,
     quotes: &mut Vec<Quote>,
     prose: &mut Vec<String>,
     problems: &mut Problems,
@@ -276,7 +286,20 @@ fn parse_passages(
             prose.push(format!("> {}", plain_citations(&join(paragraph))));
             continue;
         };
-        let cited = split_field(&cited).map(|(_, place)| plain_citations(place));
+        let mut role = role.clone();
+        match &mut role {
+            Role::Evidence { cited: place, .. } => {
+                *place = split_field(&cited)
+                    .map(|(_, place)| plain_citations(place))
+                    .filter(|place| !place.is_empty());
+            }
+            Role::Says => {
+                if let Some((line, _)) = paragraph.get(end) {
+                    let why = "`cited::` is for evidence, and these are the holder's own words";
+                    problems.push((*line, why.to_owned()));
+                }
+            }
+        }
         let words = only_words(&format!("{} {}", link.before, link.after));
         match parse_link(&link) {
             Ok(_) if words.is_empty() => {
@@ -284,11 +307,10 @@ fn parse_passages(
             }
             Ok(InlineLink::Passage { work_id, locator }) => quotes.push(Quote {
                 line,
-                bearing,
+                role,
                 work_id,
                 locator,
                 words,
-                cited: cited.filter(|place| !place.is_empty()),
             }),
             Ok(_) => {}
             Err(why) => problems.push((line, why)),
@@ -363,7 +385,8 @@ pub fn quote_for_sheet(library: &LibraryState, anchor: &DualKeyAnchor) -> Result
 fn read_back(work: &Work, callout: &str) -> Result<DualKeyAnchor, String> {
     let lines: Vec<Line> = (1..).zip(callout.lines()).collect();
     let (mut quotes, mut problems) = (Vec::new(), Vec::new());
-    parse_passages(&lines, Bearing::Supports, &mut quotes, &mut Vec::new(), &mut problems);
+    // What the words are for makes no difference to where they are.
+    parse_passages(&lines, &Role::Says, &mut quotes, &mut Vec::new(), &mut problems);
     match (quotes.pop(), problems.pop()) {
         (Some(quote), _) => anchor_words(work, &quote.locator, &quote.words),
         (None, Some((_, why))) => Err(why),
@@ -371,16 +394,18 @@ fn read_back(work: &Work, callout: &str) -> Result<DualKeyAnchor, String> {
     }
 }
 
-/// Splits `> [!passage] …`, which speaks for a reading, or `> [!against] …`.
-fn split_marker(text: &str) -> Option<(Bearing, &str)> {
+/// Splits `> [!says] …`, `> [!passage] …`, which speaks for a reading, or `> [!against] …`.
+fn split_marker(text: &str) -> Option<(Role, &str)> {
     let text = text.trim_start().strip_prefix('>')?.trim();
     let (name, after) = text.strip_prefix("[!")?.split_once(']')?;
-    let bearing = match name.to_ascii_lowercase().as_str() {
-        "passage" => Bearing::Supports,
-        "against" => Bearing::Resists,
+    let evidence = |bearing| Role::Evidence { bearing, cited: None };
+    let role = match name.to_ascii_lowercase().as_str() {
+        "says" => Role::Says,
+        "passage" => evidence(Bearing::Supports),
+        "against" => evidence(Bearing::Resists),
         _ => return None,
     };
-    Some((bearing, after.trim()))
+    Some((role, after.trim()))
 }
 
 /// Splits `key:: value`.
@@ -546,12 +571,14 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
             else {
                 continue;
             };
-            let mut evidence = Vec::new();
-            for (quote, anchor) in reading.quotes.iter().zip(anchors) {
-                let (bearing, cited) = (quote.bearing, quote.cited.clone());
-                match anchor {
-                    Ok(anchor) => evidence.push(Evidence { bearing, anchor, cited }),
-                    Err(why) => sheet.problems.push((quote.line, why)),
+            let (mut says, mut evidence) = (Vec::new(), Vec::new());
+            for (quote, anchor) in reading.quotes.into_iter().zip(anchors) {
+                match (anchor, quote.role) {
+                    (Ok(anchor), Role::Says) => says.push(anchor),
+                    (Ok(anchor), Role::Evidence { bearing, cited }) => {
+                        evidence.push(Evidence { bearing, anchor, cited });
+                    }
+                    (Err(why), _) => sheet.problems.push((quote.line, why)),
                 }
             }
             let holder = match &reading.holder_id {
@@ -593,6 +620,7 @@ pub(crate) fn read_sheets(library: &mut LibraryState, mut sheets: Vec<(String, S
                 siglum: reading.siglum,
                 gist: reading.gist,
                 body_file,
+                says,
                 source: reading.source,
                 criteria: reading.criteria,
                 evidence,

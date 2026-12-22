@@ -1498,7 +1498,7 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     );
     let writers: Vec<_> = entry.perspectives.iter().map(|p| p.written_by[0].as_str()).collect();
     assert_eq!(writers, ["fixture-seed", "other", "other", "fixture-seed"]);
-    let evidence = &entry.perspectives[0].evidence[0];
+    let evidence = &entry.perspectives[0].evidence[0].passage;
     assert_eq!(evidence.quote, "the point is to change it");
     assert_eq!(evidence.place.as_ref().unwrap().block_id, "th11");
     assert!(entry.holds.is_empty() && entry.wrote.is_empty());
@@ -1545,15 +1545,17 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     assert_eq!(ahead(&novel, &praxis), (4, 0, 0));
     assert_eq!(ahead(&novel, &alyosha), (0, 1, 0));
 
-    // Evidence whose words are gone is set aside, and the reading stays.
+    // Evidence whose words are gone is set aside, and the reading stays with the holder's own words.
     let mut stale = load_fixture_store().load().unwrap();
     let readings = &mut stale.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives;
+    readings[1].says = vec![readings[1].evidence[0].anchor.clone()];
     readings[1].evidence[0].anchor.quote.exact = "words that are nowhere".into();
     assert_eq!(validate_library(&stale).errors(), 1);
     place_anchors(&mut stale);
     assert!(stale.unplaced.iter().any(|anchor| anchor.anchor_id == "marx-1845"));
     let entry = describe_entry(&stale, &praxis).unwrap();
     assert_eq!((entry.perspectives.len(), entry.perspectives[0].evidence.len()), (2, 0));
+    assert_eq!(entry.perspectives[0].says[0].quote, "the point is to change it");
     assert_eq!(entry.perspectives[1].evidence.len(), 1);
 
     let mut broken = load_fixture_store().load().unwrap();
@@ -1561,6 +1563,9 @@ fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
     readings[0].holder = id("local:nobody");
     readings[0].criteria.insert("Break date".into(), "1845".into());
     readings[0].source = None;
+    // The holder's own words say where they are.
+    readings[1].source = None;
+    readings[1].says = vec![readings[1].evidence[0].anchor.clone()];
     readings[1].id = readings[0].id.clone();
     readings[1].gist.push_str(" [Ghost](node:local:ghost)");
     readings[1].body_file = Some("bodies/none.md".into());

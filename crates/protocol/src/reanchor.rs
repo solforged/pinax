@@ -114,8 +114,8 @@ struct StoredAnchor<'a> {
     anchor: &'a mut DualKeyAnchor,
 }
 
-/// Fits every overlay span, quotation, piece of evidence, user highlight, and checked suggestion to
-/// its own version, or to the base once that is gone, in memory only.
+/// Fits every overlay span, quotation, passage of a perspective, user highlight, and checked
+/// suggestion to its own version, or to the base once that is gone, in memory only.
 /// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets, and
 /// their events to `library.set_aside`.
 /// Anchors into works that are not loaded are left alone.
@@ -145,12 +145,13 @@ pub fn place_anchors(library: &mut LibraryState) {
             .quotes
             .iter_mut()
             .map(move |quote| (overlay_id, quote.address.as_str(), &mut quote.anchor));
-        let evidence = overlay.perspectives.iter_mut().flat_map(move |perspective| {
+        let passages = overlay.perspectives.iter_mut().flat_map(move |perspective| {
             let id = perspective.id.as_str();
-            let evidence = perspective.evidence.iter_mut();
-            evidence.map(move |piece| (overlay_id, id, &mut piece.anchor))
+            let evidence = perspective.evidence.iter_mut().map(|piece| &mut piece.anchor);
+            let passages = perspective.says.iter_mut().chain(evidence);
+            passages.map(move |anchor| (overlay_id, id, anchor))
         });
-        spans.chain(quotes).chain(evidence)
+        spans.chain(quotes).chain(passages)
     });
     let in_events = events.iter_mut().filter_map(|event| match event {
         UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
@@ -212,6 +213,7 @@ pub fn place_anchors(library: &mut LibraryState) {
         overlay.anchors.retain(|_| is_placed());
         overlay.quotes.retain(|_| is_placed());
         for perspective in &mut overlay.perspectives {
+            perspective.says.retain(|_| is_placed());
             perspective.evidence.retain(|_| is_placed());
         }
     }

@@ -6,6 +6,7 @@ import type {
   EvidenceView,
   LibraryOverview,
   PerspectiveView,
+  QuotedPassage,
   SheetProblem,
 } from "./types";
 
@@ -43,13 +44,31 @@ function nameCriterion(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Who brought a passage up, and whether it was in print by then. */
-function renderOrigin({ cited, in_print_from }: EvidenceView, writer: string): string {
-  const by = cited
-    ? `Cited: ${renderProtocolMarkdown(cited)}`
-    : `Picked by ${escapeHtml(writer || "hand")}`;
-  const late = in_print_from === null ? "" : ` · Not in print until ${in_print_from}`;
-  return `<p class="passage-origin">${by}${late}</p>`;
+/** Words of a text, with who brought them up, if not the holder, and whether they were in print. */
+function renderPassage(library: LibraryOverview, piece: QuotedPassage, by = ""): string {
+  const { work_id, quote, place, in_print_from } = piece;
+  const late = in_print_from === null ? "" : `Not in print until ${in_print_from}`;
+  const origin = [by, late].filter(Boolean).join(" · ");
+  const below = origin && `<p class="passage-origin">${origin}</p>`;
+  const title = titleOf(library, work_id);
+  const words = `<small>${escapeHtml(title)}${place ? `, ${escapeHtml(place.section_title)}` : ", not in your library"}</small><q>${escapeHtml(quote)}</q>`;
+  if (!place) return `<li class="passage-quote">${words}${below}</li>`;
+  const link = passageLinkAttributes({
+    workId: work_id,
+    editionId: place.edition_id,
+    sectionId: place.section_id,
+    blockId: place.block_id,
+  });
+  return `<li><a class="passage-link" ${link}>${words}</a>${below}</li>`;
+}
+
+function listPassages(items: string[]): string {
+  return items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : "";
+}
+
+/** The holder's own words, to hold the gist against. */
+function renderSays(library: LibraryOverview, { says }: PerspectiveView): string {
+  return listPassages(says.map((piece) => renderPassage(library, piece)));
 }
 
 function renderEvidence(
@@ -57,23 +76,20 @@ function renderEvidence(
   p: PerspectiveView,
   bearing: EvidenceView["bearing"],
 ): string {
-  const items = p.evidence
-    .filter((piece) => piece.bearing === bearing)
-    .map((piece) => {
-      const { work_id, quote, place } = piece;
-      const origin = renderOrigin(piece, writerOf(p));
-      const title = titleOf(library, work_id);
-      const words = `<small>${escapeHtml(title)}${place ? `, ${escapeHtml(place.section_title)}` : ", not in your library"}</small><q>${escapeHtml(quote)}</q>`;
-      if (!place) return `<li class="passage-quote">${words}${origin}</li>`;
-      const link = passageLinkAttributes({
-        workId: work_id,
-        editionId: place.edition_id,
-        sectionId: place.section_id,
-        blockId: place.block_id,
-      });
-      return `<li><a class="passage-link" ${link}>${words}</a>${origin}</li>`;
-    });
-  return items.length > 0 ? `<ul class="passages">${items.join("")}</ul>` : "";
+  const pickedBy = `Picked by ${escapeHtml(writerOf(p) || "hand")}`;
+  const pieces = p.evidence.filter((piece) => piece.bearing === bearing);
+  return listPassages(
+    pieces.map((piece) => {
+      const by = piece.cited ? `Cited: ${renderProtocolMarkdown(piece.cited)}` : pickedBy;
+      return renderPassage(library, piece, by);
+    }),
+  );
+}
+
+/** Where the holder says so. Their own words, when quoted, are there already. */
+function renderSource({ source, says }: PerspectiveView): string {
+  if (source) return renderProtocolMarkdown(source);
+  return says.length > 0 ? "" : "No source given";
 }
 
 function renderSlip(library: LibraryOverview, p: PerspectiveView): string {
@@ -85,17 +101,23 @@ function renderSlip(library: LibraryOverview, p: PerspectiveView): string {
     const items = renderEvidence(library, p, bearing);
     return items && `<h4>${bearing === "supports" ? "For it" : "Against it"}</h4>${items}`;
   });
-  const source = p.source ? renderProtocolMarkdown(p.source) : "No source given";
+  const says = renderSays(library, p);
   const writer = writerOf(p);
+  const about = [
+    renderSource(p),
+    says ? "" : "Their own words are not quoted",
+    writer && `Account by ${escapeHtml(writer)}`,
+  ];
   return `
     <article class="slip">
       <span class="siglum" aria-hidden="true">${escapeHtml(p.siglum)}</span>
       <h3><a href="${hrefOfEntry(p.holder.node_id)}">${escapeHtml(p.holder.label)}</a> <small>${yearOf(p)}</small></h3>
       <p class="slip-gist">${renderProtocolMarkdown(p.gist)}</p>
+      ${says && `<h4>In their own words</h4>${says}`}
       ${p.body ? `<div class="entry-body">${renderMarkdownBlocks(p.body)}</div>` : ""}
       ${criteria.length > 0 ? `<dl>${criteria.join("")}</dl>` : ""}
       ${evidence.join("")}
-      <p class="slip-source">${source}${writer && ` · Account by ${escapeHtml(writer)}`}</p>
+      <p class="slip-source">${about.filter(Boolean).join(" · ")}</p>
     </article>`;
 }
 
@@ -116,10 +138,11 @@ function renderComparison(library: LibraryOverview, columns: PerspectiveView[]):
         <thead><tr><td></td>${heads.join("")}</tr></thead>
         <tbody>
           ${row("Reading", columns.map((p) => renderProtocolMarkdown(p.gist)))}
+          ${row("In their own words", columns.map((p) => renderSays(library, p)))}
           ${criteria.map((key) => row(nameCriterion(key), columns.map((p) => renderProtocolMarkdown(p.criteria[key] ?? "")), 2)).join("")}
           ${row("For it", columns.map((p) => renderEvidence(library, p, "supports")))}
           ${row("Against it", columns.map((p) => renderEvidence(library, p, "resists")))}
-          ${row("Source", columns.map((p) => renderProtocolMarkdown(p.source ?? "None given")))}
+          ${row("Source", columns.map(renderSource))}
           ${row("Account by", columns.map((p) => escapeHtml(writerOf(p))))}
         </tbody>
       </table>

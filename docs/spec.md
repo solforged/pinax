@@ -295,13 +295,16 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 | `dated` | `HistoricalDate?` | No | When they held it. One holder may have several perspectives on a subject, such as Marx in `1859` and in `1881` |
 | `siglum` | `string?` | No | Stands for the holder in the margin here, in place of what their node gives (§5.3) |
 | `gist` | `string` | Yes | The reading in a sentence or two of CommonMark |
+| `says` | `DualKeyAnchor[]` | No | The holder's own words for the reading, by which a reader can judge the `gist` |
 | `body_file` | `string?` | No | Relative path under `bodies/` for a longer account |
-| `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving it out is a validation warning |
+| `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving out both this and `says` is a validation warning |
 | `criteria` | `map` | No | Short CommonMark answers by key, such as `{"break_date": "1845"}`. Keys follow the rule for identifiers, and perspectives are compared on those they share |
 | `evidence` | `Evidence[]` | No | `{ bearing, anchor, cited? }`, where `bearing` is `supports` or `resists`, `anchor` is the words of a text that bear on the reading, and `cited` is where the holder cites them, in CommonMark. Without `cited`, whoever wrote the account picked them |
 | `provenance` | `Provenance` | Yes | `curated`, `grounded`, or `generated` |
 
 Two questions are kept apart: whose reading it is (`holder`), and who wrote this account of it (`compiler.models` of the overlay; a person when there is none). Three models asked for Kautsky's view of one entry give three overlays with the same `holder` and `subject`. A model asked for its own view is itself the `holder`, with a node of its own.
+
+A gist is always someone's summary. A reader shows the words in `says` right below it, and says so when there are none. That they are the holder's is not checked: a volume with several authors names them all, but not who wrote which chapter.
 
 A reader shows for each piece of evidence where the holder cites it, or else who picked it, so that words picked for an account do not pass for the holder's own evidence. Where the work was first printed after the year of the perspective, `describe_entry` gives that year as `in_print_from`. This says only that the work was not yet in print, not that the holder could not know it: letters and drafts were passed around, and the library may lack another text that says the same.
 
@@ -321,9 +324,11 @@ title: Historical materialism
 
 ### Karl Marx
 dated:: 1859
-source:: [Preface §4](passage:marx-preface-1859#4)
 gist:: Law and politics rest on the relations of production.
 determinism:: Strong tendency
+
+> [!says] [Preface §4](passage:marx-preface-1859#4)
+> the real foundation, on which rises a legal and political superstructure
 
 Prose, as long as it needs to be, with the usual links (§5.5).
 
@@ -334,13 +339,14 @@ Prose, as long as it needs to be, with the usual links (§5.5).
 > expressly restricted to the countries of Western Europe
 
 ### [Rosa Luxemburg](node:wd:Q7231)
+source:: *Reform or Revolution*, ch. 8
 gist:: …
 ```
 
 - **Front matter** follows OKF (§6.2). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
 - **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
 - **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
-- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words.
+- **`> [!says]`** quotes the holder's own words for the reading, **`> [!passage]`** evidence for it, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks, dashes and ellipses. The link can also name a block of any version by its id, which is the only way for one that does not line up with the base. An asterisk of the text itself is written `\*`. A paragraph without such a link quotes something outside the library and stays in the prose. A paragraph of evidence may end with a line `cited:: [Part III](passage:…)`, which says where the holder cites the words.
 - A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
 - **Copy as passage quote**, in the reader when words are selected, gives them as a `> [!passage]` callout (`quote_for_sheet`). It is read back the same way before it is offered, so a sheet finds what it says.
 
@@ -467,7 +473,7 @@ An overlay fails validation if any of the following hold:
 2. Any `SpanAnchor` references a missing `doc_id` or `block_id` (when the target doc is loaded), has out-of-bounds or non-char-boundary byte offsets, or `block.text[start..end] != quote.exact`.
 3. Any inline `node:` link in a node's summary, body, or horizon facet points to a nonexistent `NodeId` across loaded overlays/wiki.
 4. Any inline `passage:` link points to a loaded work with a nonexistent locator (§3.1).
-5. Any `Edge` references a missing `from` or `to` `NodeId`, any `Quotation` an address that a loaded work does not have, or any `Perspective` a missing `holder`, `subject`, or `body_file`. A `Perspective` also fails with a duplicate `id` in its overlay or a malformed key in `criteria`. Rules 2 to 4 cover the anchors of quotations and evidence, and the links of a perspective, too. Anything in a sheet that cannot be made out (§5.9) is an error as well.
+5. Any `Edge` references a missing `from` or `to` `NodeId`, any `Quotation` an address that a loaded work does not have, or any `Perspective` a missing `holder`, `subject`, or `body_file`. A `Perspective` also fails with a duplicate `id` in its overlay or a malformed key in `criteria`. Rules 2 to 4 cover the anchors of quotations and perspectives, and the links of a perspective, too. Anything in a sheet that cannot be made out (§5.9) is an error as well.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
 

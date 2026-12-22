@@ -261,7 +261,7 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
                     report.error(&scope, format!("{part} is unknown node '{id}'"));
                 }
             }
-            if perspective.source.is_none() {
+            if perspective.source.is_none() && perspective.says.is_empty() {
                 report.warn(&scope, "does not say where the holder says so");
             }
             for key in perspective.criteria.keys().filter(|key| !is_valid_id(key)) {
@@ -289,8 +289,9 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
                     &mut report,
                 );
             }
-            for piece in &perspective.evidence {
-                validate_anchor(&scope, &piece.anchor, library, &mut report);
+            let evidence = perspective.evidence.iter().map(|piece| &piece.anchor);
+            for anchor in perspective.says.iter().chain(evidence) {
+                validate_anchor(&scope, anchor, library, &mut report);
             }
         }
 
