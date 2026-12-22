@@ -1,7 +1,8 @@
 """Reads the texts of Nietzsche that several sites offer as one plain run of headings and paragraphs.
 
 Each file is downloaded once, and kept in .local/nietzsche. The sites allow these texts to be used in
-private, and some not to be passed on, so they stay out of the repository.
+private, and some not to be passed on, so they stay out of the repository. The lectures are on no site
+but as scans, with their Greek misread, so the folder `lectures` has transcripts of those.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from lxml import etree
 from lxml import html as lxml_html
 
 FOLDER = Path(__file__).resolve().parents[2] / ".local/nietzsche"
+LECTURES = Path(__file__).resolve().parent / "lectures"
 HEADERS = {"User-Agent": "pinax-library/1.0 (personal library import)"}
 
 
@@ -75,6 +77,42 @@ def gutenberg(number: int) -> Source:
         raw = book.read(f"{folder}/{files[item.get('idref')]}")
         pages.append(lxml_html.document_fromstring(raw, parser=lxml_html.HTMLParser(encoding="utf-8")))
     return read(pages, "Public domain in the USA", f"Project Gutenberg, gutenberg.org/ebooks/{number}")
+
+
+def lecture(name: str, item: str, license: str) -> Source:
+    """A transcript of a lecture course, from a scan in the Internet Archive. It keeps the spelling of the
+    print, but not its plain misprints. It has only these forms, with a blank line between blocks:
+    headings, paragraphs, lines set off as in print (>), *spaced print*, and notes ([^1]), whose further
+    paragraphs are indented. Pinax runs the cells of a table together, so tables are written out as lines."""
+    blocks: list[Block] = []
+    notes: dict[str, str] = {}
+    for part in re.split(r"\n{2,}", (LECTURES / f"{name}.md").read_text().strip()):
+        if note := re.match(r"\[\^(\d+)\]: ", part):
+            notes[f"n{note[1]}"] = f"<p>{marked_up(part[note.end() :])}</p>"
+        elif part.startswith("    "):
+            notes[list(notes)[-1]] += f"<p>{marked_up(part.strip())}</p>"
+        elif heading := re.match(r"#+ ", part):
+            blocks.append(Block("h", marked_up(part[heading.end() :]), ""))
+        elif part.startswith("> "):
+            blocks.append(Block("verse", "<br/>".join(marked_up(line[2:]) for line in part.split("\n")), ""))
+        else:
+            blocks.append(Block("p", marked_up(part), ""))
+    for block in blocks:
+        block.text = plain(block.body)
+        block.notes = re.findall(r'<a href="#(\w+)">', block.body)
+    return Source(blocks, notes, license, f"Internet Archive, archive.org/details/{item}")
+
+
+def lecture_chapters(name: str) -> list[tuple[int, str]]:
+    """The headings of a transcript that begin a chapter, with their levels: the title and the main
+    headings at 1, and those below them at 2. Lesser ones have four signs."""
+    headings = re.findall(r"^(#{1,3}) (.+)$", (LECTURES / f"{name}.md").read_text(), re.MULTILINE)
+    return [(max(1, len(signs) - 1), plain(marked_up(heading))) for signs, heading in headings]
+
+
+def marked_up(line: str) -> str:
+    line = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", html.escape(line, quote=False))
+    return re.sub(r"\[\^(\d+)\]", r'<a href="#n\1">\1</a>', line)
 
 
 def textgrid(name: str, has_whole_items: bool = True) -> Source:

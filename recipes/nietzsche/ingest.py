@@ -367,6 +367,24 @@ def in_german(id: str, title: str, original: str, written: str, version: str, pu
     return Work(id, title, original, written, [], [Version(version, [(source, list(cut_at))], published, title=original)])
 
 
+# The volumes of Kröner's edition that have the lectures: scan, year, editors, and terms. Nestle, who
+# edited the last with Crusius, died in 1959.
+PHILOLOGICA = {
+    17: ("werk17niet", "1910", ["Ernst Holzer"], "Public domain"),
+    18: ("werk18niet", "1912", ["Otto Crusius"], "Public domain"),
+    19: ("werk19niet", "1913", ["Otto Crusius", "Wilhelm Nestle"], "Public domain in the USA"),
+}
+
+
+def lecture(id: str, title: str, original: str, written: str, volume: int) -> Work:
+    """A lecture course at Basel, from a transcript in the folder `lectures`."""
+    item, year, editors, license = PHILOLOGICA[volume]
+    chapters = [Part(heading, title=heading, level=level) for level, heading in sources.lecture_chapters(id)]
+    return Work(id, title, original, written, [], [
+        Version(f"kroener-{year}", [(text(sources.lecture, id, item, license), chapters)], year, editors=editors, title=original),
+    ])  # fmt: skip
+
+
 def in_english(id: str, title: str, original: str, written: str, version: Version) -> Work:
     """Notes that were published as a piece of their own in the English edition only."""
     return Work(id, title, original, written, ["Section"], [version])
@@ -386,6 +404,18 @@ def works() -> list[Work]:
             Version("basel-1869", [(text(textgrid, "4bnt8.0"), [Part("p:HOMER und die klassische Philologie.", title="Homer und die klassische Philologie")])], "1869"),
             Version("kennedy", [(text(gutenberg, 18188), parts("HOMER AND CLASSICAL PHILOLOGY."))], "1910", "en", ["John McFarland Kennedy"]),
         ]),
+        lecture("lectures-oedipus-rex", "Introduction to the Lectures on Sophocles’ Oedipus Rex",
+                "Einleitung zu den Vorlesungen über Sophocles Oedipus rex", "1870", 17),
+        lecture("lectures-greek-rhythm", "Greek Rhythm (Lectures)", "Griechische Rhythmik", "1870–1871", 18),
+        lecture("lectures-classical-philology", "Introduction to the Study of Classical Philology (Lectures)",
+                "Einleitung in das Studium der classischen Philologie", "1871", 17),
+        lecture("lectures-plato", "Introduction to the Study of the Platonic Dialogues (Lectures)",
+                "Einleitung in das Studium der platonischen Dialoge", "1871–1876", 19),
+        lecture("lectures-pre-platonic-philosophers", "The Pre-Platonic Philosophers (Lectures)", "Die vorplatonischen Philosophen", "1872–1876", 19),
+        lecture("lectures-greek-eloquence", "History of Greek Eloquence (Lectures)", "Geschichte der griechischen Beredsamkeit", "1872–1873", 18),
+        lecture("lectures-rhetoric", "Ancient Rhetoric (Lectures)", "Darstellung der antiken Rhetorik", "1874", 18),
+        lecture("lectures-greek-literature", "History of Greek Literature (Lectures)", "Geschichte der griechischen Litteratur", "1874–1876", 18),
+        lecture("lectures-greek-worship", "The Worship of the Greeks (Lectures)", "Der Gottesdienst der Griechen", "1875–1876", 19),
         in_german("greek-music-drama", "The Greek Music Drama", "Das griechische Musikdrama", "1870", "kroener-1917", "1917",
                   KROENER_9, Part("p:1. Das griechische Musikdrama.", title="Das griechische Musikdrama"),
                   cut("p:2. Bruchstücke aus dem Vortrag: „Sokrates und die Tragödie\".")),
