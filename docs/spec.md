@@ -282,8 +282,8 @@ Card summaries and Markdown bodies use standard CommonMark links `[surface](uri)
 
 ### 5.6 `edges.jsonl` and `anchors.jsonl`
 
-- `Edge`: `{ from, to, kind, evidence?, provenance }` where `kind` is `mentions | cites | contrasts_with | influences | contemporary_with | part_of | member_of`.
-- `SpanAnchor`: `{ id, anchor, target, role, horizon_tag?, confidence?, provenance }` where `role` is `mention | citation | footnote_ref | theme_span`.
+- `Edge`: `{ from, to, kind, provenance }` where `kind` is `mentions | cites | contrasts_with | influences | contemporary_with | part_of | member_of`.
+- `SpanAnchor`: `{ id, anchor, target, role, confidence?, provenance }` where `role` is `mention | citation | footnote_ref | theme_span`.
 
 ### 5.7 `quotes.jsonl` (`Quotation`)
 
@@ -401,7 +401,6 @@ Opt-in study captures write valid Mneme v1 decks (`decks/<deck_id>.json`, `schem
 
 Append-only tagged events (`schema: 1`, `ts`, `host`, `op`):
 - `progress` (`doc_id`, `edition_id?`, `block_id`, `ord`, `mark?`): the work has been read up to and including `block_id` (§7.1)
-- `bookmark` (`doc_id`, `edition_id?`, `block_id`, `label?`)
 - `set_details` (`doc_id`, `edition_id?`, `section_id?`, `changes`, `from?`, `differs?`): corrections to the fields of `work.json`, or of that version's `doc.json`, or to who wrote that section of it, and the reader's `shelves`, `why_here` and `wikidata` for a work (§3.6). `changes` maps a field to its new value, or to `null` to restore the imported one. Identifiers, `base`, `levels`, the rest of `outline`, `places`, `block_count`, and `source_*` cannot be changed.
 - `highlight` (`id`, `anchor`, `note?`, `tags`)
 - `node_override` (`node_id`, `summary`, `body?`, `status`)

@@ -578,7 +578,6 @@ fn build_notes_overlay(
             },
             target: node_id,
             role: AnchorRole::FootnoteRef,
-            horizon_tag: None,
             confidence: Some(1.0),
             provenance: Provenance::Grounded,
         });

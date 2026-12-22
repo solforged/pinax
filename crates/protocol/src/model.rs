@@ -635,8 +635,6 @@ pub struct Edge {
     pub from: NodeId,
     pub to: NodeId,
     pub kind: EdgeKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub evidence: Option<DualKeyAnchor>,
     pub provenance: Provenance,
 }
 
@@ -655,8 +653,6 @@ pub struct SpanAnchor {
     pub anchor: DualKeyAnchor,
     pub target: NodeId,
     pub role: AnchorRole,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub horizon_tag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f32>,
     pub provenance: Provenance,
@@ -823,17 +819,6 @@ pub enum UserEvent {
         #[serde(default)]
         mark: MarkMove,
     },
-    Bookmark {
-        schema: u32,
-        ts: DateTime<Utc>,
-        host: String,
-        doc_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        edition_id: Option<String>,
-        block_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        label: Option<String>,
-    },
     Highlight {
         schema: u32,
         ts: DateTime<Utc>,
@@ -935,7 +920,6 @@ impl UserEvent {
     pub fn ts(&self) -> DateTime<Utc> {
         match self {
             Self::Progress { ts, .. }
-            | Self::Bookmark { ts, .. }
             | Self::SetDetails { ts, .. }
             | Self::Highlight { ts, .. }
             | Self::NodeOverride { ts, .. }
@@ -951,7 +935,6 @@ impl UserEvent {
     pub fn host(&self) -> &str {
         match self {
             Self::Progress { host, .. }
-            | Self::Bookmark { host, .. }
             | Self::SetDetails { host, .. }
             | Self::Highlight { host, .. }
             | Self::NodeOverride { host, .. }
@@ -967,7 +950,6 @@ impl UserEvent {
     pub fn schema(&self) -> u32 {
         match self {
             Self::Progress { schema, .. }
-            | Self::Bookmark { schema, .. }
             | Self::SetDetails { schema, .. }
             | Self::Highlight { schema, .. }
             | Self::NodeOverride { schema, .. }

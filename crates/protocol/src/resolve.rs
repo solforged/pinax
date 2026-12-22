@@ -167,7 +167,6 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
                     .insert(node_id.clone(), rel_path.clone());
             }
             UserEvent::Progress { .. }
-            | UserEvent::Bookmark { .. }
             | UserEvent::EditNote { .. }
             | UserEvent::QuoteCheck { .. }
             | UserEvent::SetDetails { .. }
