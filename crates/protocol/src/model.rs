@@ -1,6 +1,7 @@
 use crate::details::DetailChanges;
 use crate::places::PlacesInfo;
-use crate::works::{Contributor, Work};
+use crate::shelf::Works;
+use crate::works::Contributor;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -790,7 +791,7 @@ impl UserEvent {
 /// Complete in-memory view of a library plus optional curated OKF wiki pages.
 #[derive(Clone, Debug, Default)]
 pub struct LibraryState {
-    pub works: BTreeMap<String, Work>,
+    pub works: Works,
     pub overlays: BTreeMap<String, OverlayBundle>,
     pub events: Vec<UserEvent>,
     pub wiki_pages: Vec<crate::interop::OkfPage>,

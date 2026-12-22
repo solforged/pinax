@@ -363,7 +363,7 @@ const BK: &str = "brothers-karamazov";
 
 /// Replaces a work by its base version alone, changed by `edit`.
 fn edit_base(library: &mut LibraryState, work_id: &str, edit: impl FnOnce(&mut CanonicalDoc)) {
-    let work = &library.works[work_id];
+    let work = library.works.get(work_id).unwrap();
     let mut doc = work.base().doc.clone();
     edit(&mut doc);
     doc.manifest.places = None;
@@ -373,7 +373,7 @@ fn edit_base(library: &mut LibraryState, work_id: &str, edit: impl FnOnce(&mut C
         ..work.record.clone()
     };
     let work = Work::new(record, vec![(doc, Vec::new())]).unwrap();
-    library.works.insert(work_id.to_owned(), work);
+    library.works.insert(work);
 }
 
 fn move_mark(library: &mut LibraryState, minute: u32, block_id: &str, mark: MarkMove) {
@@ -526,7 +526,8 @@ fn a_chapter_finished_in_a_translation_moves_the_one_mark_of_the_work() {
 /// their text natively, one block to a line, so a block's address ends its id.
 fn library_with_poem() -> LibraryState {
     let mut library = load_fixture_store().load().unwrap();
-    let manifest = library.works[BK].base().doc.manifest.clone();
+    let novel = library.works.get(BK).unwrap();
+    let manifest = novel.base().doc.manifest.clone();
     let version = |edition: &str, preface: bool| {
         let mut blocks: Vec<Block> = Vec::new();
         let mut outline: Vec<OutlineEntry> = Vec::new();
@@ -581,10 +582,10 @@ fn library_with_poem() -> LibraryState {
         work_id: "poem".into(),
         levels: vec!["Book".into(), "Line".into()],
         base: "greek".into(),
-        ..library.works[BK].record.clone()
+        ..novel.record.clone()
     };
     let work = Work::new(record, vec![version("greek", false), version("prose", true)]).unwrap();
-    library.works.insert("poem".into(), work);
+    library.works.insert(work);
     library
 }
 
@@ -651,7 +652,8 @@ fn every_version_opens_where_the_work_was_left_off() {
 #[test]
 fn versions_open_side_by_side_and_share_highlights() {
     let mut library = library_with_poem();
-    let prose = &library.works["poem"].version(Some("prose")).unwrap().doc;
+    let poem = library.works.get("poem").unwrap();
+    let prose = &poem.version(Some("prose")).unwrap().doc;
     let anchor = prose.anchor_at(prose.block_by_id("prose-2.7").unwrap(), 0, 5);
     library.events.push(UserEvent::Highlight {
         schema: 1,

@@ -335,9 +335,11 @@ Text search (`search_work`) follows the same horizon: at a reading cursor, block
 
 A library is meant to grow to thousands of works, so the files are laid out to let each request read little:
 
-- **Listing the library** reads `work.json`, `doc.json`, `overlay.json`, and the events. It never reads `blocks.jsonl`, `places.jsonl`, or `nodes.jsonl`.
-- **Opening a work** reads the versions shown and the overlays whose `target_works` name it.
+- **Loading the library** reads `work.json`, `doc.json`, the overlays, and the events. It also reads each text that has anchors, to fit them (§4), one at a time and without keeping it. A text without anchors is not read, so a fault in one shows when it is opened or validated.
+- **Listing the library** needs no text, except that of a work the reader has begun, to say how far.
+- **Opening a work** reads all its versions and may keep them.
 - **Recording an event** appends one line, then folds in that event. It never reads the library again.
+- **Reading a file that has changed** since the library was loaded means loading the library again before answering, because anchors were fitted to the text as it was.
 - **Searching every text**, or finding a name in all of them, may use an index. An index is derived: deleting it loses nothing, and it is rebuilt from the files.
 
 ## 9. Strict deterministic validation rules

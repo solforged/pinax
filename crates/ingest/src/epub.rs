@@ -1907,7 +1907,7 @@ mod tests {
 
         let mut lib = LibraryState::default();
         let work = Work::new(res.work, vec![(res.doc, Vec::new())]).unwrap();
-        lib.works.insert(work.record.work_id.clone(), work);
+        lib.works.insert(work);
         lib.overlays
             .insert(ov.manifest.overlay_id.clone(), ov);
         let report = validate_library(&lib);
@@ -2073,7 +2073,9 @@ mod tests {
         other.work.base = "new-translation".into();
         write_ingested(&store, &other).unwrap();
         let works = store.load().unwrap().works;
-        let editions: Vec<&str> = works["kolakowski-v1"]
+        let editions: Vec<&str> = works
+            .get("kolakowski-v1")
+            .unwrap()
             .versions()
             .map(|v| v.doc.manifest.edition_id.as_str())
             .collect();
