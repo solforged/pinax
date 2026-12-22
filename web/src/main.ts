@@ -209,10 +209,7 @@ const tooltips = new TooltipStack(tooltipLayer, {
   onJumpToPassage: (workId, locator) => {
     void jumpToPassage(workId, locator);
   },
-  onLibraryMutated: async () => {
-    if (root.dataset.view === "read") await refreshCurrentDoc();
-    else state.docIsStale = true;
-  },
+  onLibraryMutated: () => refreshCurrentDoc(),
 });
 
 let noticeTimer: number | undefined;
@@ -877,6 +874,7 @@ async function openWork(
   const last = state.doc?.manifest;
   const sameWork = last?.work_id === workId;
   if (!sameWork) hideNotice();
+  const from = location.hash;
   let doc: DocView;
   try {
     doc = await api.getDoc(workId, versions, sectionId);
@@ -885,6 +883,11 @@ async function openWork(
     if (versions.length === 0 && !sectionId) throw err;
     saveVersions(workId, []);
     doc = await api.getDoc(workId, []);
+  }
+  if (location.hash !== from) {
+    // The reader has gone elsewhere. What was open no longer responds, so it is drawn anew later.
+    state.docIsStale = true;
+    return;
   }
   const isSamePage = state.doc !== null && hashOf(state.doc) === hashOf(doc);
   state.quotedRow = isSamePage ? sameRow(state.doc!, state.quotedRow, doc) : null;
@@ -955,9 +958,15 @@ async function openWork(
   }
 }
 
+/** Draws the open chapter again: now if the reader is in it, or else when they come back to it. */
 async function refreshCurrentDoc(): Promise<void> {
   if (!state.doc) return;
-  await openWork(state.doc.manifest.work_id, state.doc.active_section ?? undefined, {
+  if (location.hash === hashOf(state.doc)) await reopen(state.doc);
+  else state.docIsStale = true;
+}
+
+async function reopen(doc: DocView): Promise<void> {
+  await openWork(doc.manifest.work_id, doc.active_section ?? undefined, {
     resume: true,
     endFinishesChapter: state.endFinishesChapter,
   });
@@ -1302,10 +1311,7 @@ async function changeNote(
     return;
   }
   redraw(notes);
-  if (state.doc?.manifest.work_id === note.work_id) {
-    if (root.dataset.view === "read") await refreshCurrentDoc();
-    else state.docIsStale = true;
-  }
+  if (state.doc?.manifest.work_id === note.work_id) await refreshCurrentDoc();
   if (change.kind === "deleted") {
     showNotice("Note deleted", () => void changeNote(note, { kind: "restored" }, redraw));
   }
@@ -1394,7 +1400,7 @@ async function route(): Promise<void> {
     hideNotice();
     state.endFinishesChapter = true;
     if (state.docIsStale && sameVersions(open)) {
-      await refreshCurrentDoc();
+      await reopen(open);
       return;
     }
     showReader(hashOf(open));

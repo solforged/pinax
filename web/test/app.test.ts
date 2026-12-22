@@ -1,0 +1,158 @@
+// What readers do, in a real browser and against the real server.
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { appendFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { Pinax } from "./pinax";
+
+setDefaultTimeout(180_000); // The first test builds the server.
+
+const THESES = "marx-theses-on-feuerbach";
+const NOVEL = "brothers-karamazov";
+
+/** Adds lines to the event log of another device. */
+async function log(library: string, ...lines: object[]): Promise<void> {
+  await mkdir(join(library, "events"), { recursive: true });
+  const text = lines.map((line) => `${JSON.stringify(line)}\n`).join("");
+  await appendFile(join(library, "events/phone-2026-12.jsonl"), text);
+}
+
+test("an author leads to what they wrote, and back", async () => {
+  await using pinax = await Pinax.open("#library");
+  await pinax.click(`tr[data-work="${THESES}"] .author-link`);
+  await pinax.see(".entry-name", "Karl Marx");
+  await pinax.see(".wrote", "Theses on Feuerbach");
+  await pinax.back();
+  await pinax.see(".catalogue", "Theses on Feuerbach");
+
+  // Without an entry, the page has the works alone.
+  await pinax.click(`tr[data-work="${NOVEL}"] .author-link`);
+  await pinax.see(".entry", "Not in your codex yet");
+  await pinax.click(".wrote a");
+  await pinax.see(".book-title", "The Brothers Karamazov");
+});
+
+test("the codex keeps back what is ahead until it has been read", async () => {
+  const zosima = `#codex/${encodeURIComponent(`work:${NOVEL}/zosima`)}`;
+  await using pinax = await Pinax.open(zosima);
+  await pinax.see(".entry", "You haven’t reached this entry yet");
+  await pinax.go("#find/Zosima");
+  await pinax.see(".found-work", "further on");
+  expect(await pinax.text(".found-work q")).toBe("");
+
+  // All of this little book fits on the screen, so opening it is reading it.
+  await pinax.go(`#read/${NOVEL}`);
+  await pinax.see("#bar-status", "Finished");
+  await pinax.go(zosima);
+  await pinax.see(".entry-name", "Elder Zosima");
+  await pinax.go("#find/Zosima");
+  await pinax.see(".found-work q", "Zosima");
+});
+
+test("a corrected detail shows everywhere until it is taken back", async () => {
+  await using pinax = await Pinax.open(`#about/${THESES}`);
+  await pinax.click("[data-key=title] [data-change]");
+  await pinax.fill("[data-key=title] input", "Eleven Theses");
+  await pinax.press("Enter");
+  await pinax.see("#about h1", "Eleven Theses");
+  await pinax.go("#library");
+  await pinax.reload();
+  await pinax.see(".catalogue", "Eleven Theses");
+
+  await pinax.go(`#about/${THESES}`);
+  await pinax.click("[data-key=title] [data-change]");
+  await pinax.click("[data-key=title] [data-restore]");
+  await pinax.see("#about h1", "Theses on Feuerbach");
+});
+
+test("what Wikidata gives otherwise is asked about until it is settled", async () => {
+  const ask = `tr[data-work="${THESES}"] .ask`;
+  await using pinax = await Pinax.open("#library", {
+    prepare: (library) =>
+      log(library, {
+        op: "set_details",
+        schema: 1,
+        ts: "2026-12-21T10:00:00Z",
+        host: "phone",
+        doc_id: THESES,
+        changes: { wikidata: "wd:Q623153" },
+        from: "wd:Q623153",
+        differs: { written: [{ value: "1846", note: "first published" }] },
+      }),
+  });
+  await pinax.click("[data-layout=details]");
+  await pinax.see(ask, "1845 or 1846?");
+  await pinax.click(ask);
+  await pinax.see(".ask-menu", "Wikidata: first published");
+  await pinax.click(".ask-menu .menu-item:last-child");
+  await pinax.see(ask, "1845 or 1846?", true);
+  await pinax.see(`tr[data-work="${THESES}"] .det-written`, "1846");
+  await pinax.click(".notice button");
+  await pinax.see(ask, "1845 or 1846?");
+});
+
+test("works ticked together go on a shelf together, and off again", async () => {
+  await using pinax = await Pinax.open("#library");
+  await pinax.click("[data-layout=details]");
+  for (const work of [THESES, NOVEL]) await pinax.click(`tr[data-work="${work}"] .row-tick`);
+  await pinax.see(".shelf-foot", "2 selected");
+  await pinax.click("[data-add-to-shelf]");
+  await pinax.fill(".shelf-foot [name=shelf]", "Winter");
+  await pinax.press("Enter");
+  for (const work of [THESES, NOVEL]) await pinax.see(`tr[data-work="${work}"] .det-shelf`, "Winter");
+  await pinax.click(".notice button");
+  await pinax.see(".det-shelf", "Winter", true);
+});
+
+test("selected words become a note, which can be deleted and brought back", async () => {
+  await using pinax = await Pinax.open(`#read/${THESES}`);
+  await pinax.see(".book-title", "Theses on Feuerbach");
+  await pinax.ask(() => {
+    const text = document.querySelector("#reader-col .block-text")!;
+    getSelection()!.selectAllChildren(text);
+    text.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  });
+  await pinax.fill("#selection-bar [name=note]", "Begin here");
+  await pinax.press("Enter");
+  await pinax.see("#selection-bar", "The chief defect", true);
+  // The book is being drawn again with the note in it, which must not call the reader back.
+  await pinax.go("#notes");
+  await pinax.see(".note-list", "Begin here");
+  await pinax.fill("#notes input[type=search]", "begin");
+  await pinax.click('.note-list [data-note-action="delete"]');
+  await pinax.see(".note-list", "Begin here", true);
+  await pinax.click(".notice button");
+  await pinax.see(".note-list", "Begin here");
+});
+
+test("what a newer Pinax logged elsewhere is told of, and the rest still shows", async () => {
+  await using pinax = await Pinax.open("#library", {
+    prepare: (library) => log(library, { op: "read_aloud", schema: 1, host: "phone" }),
+  });
+  await pinax.see("#library", "1 thing you did on another device can’t show here");
+  await pinax.see(".catalogue", "Theses on Feuerbach");
+});
+
+test("every page fits the window it is in", async () => {
+  const pages: [hash: string, selector: string, words: string][] = [
+    ["#library", ".catalogue", "Theses on Feuerbach"],
+    [`#about/${THESES}`, "#about h1", "Theses on Feuerbach"],
+    ["#codex/wd:Q9061", ".entry-name", "Karl Marx"],
+    ["#author/Fyodor Dostoyevsky", ".entry-name", "Fyodor Dostoyevsky"],
+    ["#codex/local:praxis", ".entry-name", "Revolutionary praxis"],
+    ["#notes", ".note-list", "contemplative materialism"],
+    ["#find/praxis", ".found-work", "praxis"],
+    [`#read/${THESES}@public-domain-1845`, "#reader-col", "The chief defect"],
+    // Side by side, or on a phone with the other version behind a button.
+    [`#read/${THESES}@public-domain-1845+original-1845`, ".topbar, #reader-col", "German"],
+  ];
+  await using pinax = await Pinax.open("#library");
+  for (const width of [1440, 820, 360]) {
+    await pinax.resize(width, 800);
+    for (const [hash, selector, words] of pages) {
+      await pinax.go(hash);
+      await pinax.see(selector, words);
+      const needed = await pinax.ask(() => document.documentElement.scrollWidth);
+      expect({ width, hash, isTooWide: needed > width }).toEqual({ width, hash, isTooWide: false });
+    }
+  }
+});

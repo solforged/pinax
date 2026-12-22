@@ -965,6 +965,11 @@ body {
   text-decoration: none;
 }
 
+/* One target even where the name takes two lines. */
+.author-link {
+  display: inline-block;
+}
+
 :is(.det-linked, .author-link):hover {
   color: var(--rubric);
   text-decoration: underline;
