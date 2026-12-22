@@ -622,12 +622,28 @@ pub struct SpanAnchor {
     pub provenance: Provenance,
 }
 
+/// Words in one text that quote one address of another work. What an excerpt skips is not stored:
+/// it follows from the addresses quoted before and after.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quotation {
+    /// The quoting words, in the text that quotes.
+    pub anchor: DualKeyAnchor,
+    /// The work they quote.
+    pub work_id: String,
+    pub address: String,
+    /// Whether they leave out some of what the address says.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_part: bool,
+    pub provenance: Provenance,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct OverlayBundle {
     pub manifest: OverlayManifest,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
     pub anchors: Vec<SpanAnchor>,
+    pub quotes: Vec<Quotation>,
     /// Loaded optional Markdown body text keyed by `body_file` relative path.
     pub bodies: BTreeMap<String, String>,
 }

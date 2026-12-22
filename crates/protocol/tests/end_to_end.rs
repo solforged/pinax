@@ -3,7 +3,7 @@ use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
     LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId,
     NoteChange, NoteContent, NoteError, OkfPage,
-    OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance,
+    OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance, Quotation, QuoteUse,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
     check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
@@ -710,6 +710,182 @@ fn versions_open_side_by_side_and_share_highlights() {
     assert_eq!(passage(Some("prose"), "greek-2.7").as_deref(), Some("prose-2.7"));
     assert_eq!(passage(None, "2.7").as_deref(), Some("greek-2.7"));
     assert_eq!(passage(None, "2.121"), None);
+}
+
+/// Paragraphs, each with the addresses that begin in it.
+type Paragraphs<'a> = &'a [(&'a str, &'a [(usize, &'a str)])];
+
+/// A work of one section, in the versions given.
+fn small_work(
+    id: &str,
+    written: &str,
+    levels: &[&str],
+    versions: &[(&str, Paragraphs)],
+) -> Work {
+    let record = serde_json::json!({
+        "schema": 1, "work_id": id, "title": id, "authors": [], "written": written,
+        "levels": levels, "base": versions[0].0,
+    });
+    let docs = versions.iter().map(|(edition, paragraphs)| {
+        let blocks: Vec<Block> = (0..)
+            .zip(*paragraphs)
+            .map(|(ord, (text, _))| {
+                serde_json::from_value(serde_json::json!({
+                    "id": format!("p{}", ord + 1), "ord": ord, "section_id": "s",
+                    "kind": "paragraph", "text": text,
+                }))
+                .unwrap()
+            })
+            .collect();
+        let places: Vec<PlaceRow> = blocks
+            .iter()
+            .zip(*paragraphs)
+            .filter(|(_, (_, at))| !at.is_empty())
+            .map(|(block, (_, at))| PlaceRow::Block {
+                block: block.id.clone(),
+                at: at.iter().map(|(offset, a)| (*offset, (*a).to_owned())).collect(),
+            })
+            .collect();
+        let mut manifest = serde_json::json!({
+            "schema": 1, "work_id": id, "edition_id": edition, "title": id, "language": "en",
+            "source_format": "plain", "source_sha256": "", "block_count": blocks.len(),
+        });
+        if !places.is_empty() {
+            manifest["places"] = serde_json::json!({ "source": "native" });
+        }
+        let manifest = serde_json::from_value(manifest).unwrap();
+        (CanonicalDoc { manifest, blocks }, places)
+    });
+    Work::new(serde_json::from_value(record).unwrap(), docs.collect()).unwrap()
+}
+
+#[test]
+fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
+    let mut library = load_fixture_store().load().unwrap();
+    library.works.insert(small_work(
+        "speech",
+        "1859",
+        &["Part", "Sentence"],
+        &[
+            (
+                "original",
+                &[
+                    (
+                        "One. Two. Three. Four. Five. Six.",
+                        &[
+                            (0, "1.1"),
+                            (5, "1.2"),
+                            (10, "1.3"),
+                            (17, "1.4"),
+                            (23, "1.5"),
+                            (29, "1.6"),
+                        ],
+                    ),
+                    ("Coda. End.", &[(0, "2.1"), (6, "2.2")]),
+                ],
+            ),
+            // Runs the second and third sentences together.
+            (
+                "loose",
+                &[(
+                    "Uno. Due e tre. Quattro.",
+                    &[(0, "1.1"), (5, "1.2"), (16, "1.4")],
+                )],
+            ),
+        ],
+    ));
+    // One excerpt in two paragraphs, then one sentence quoted twice, with an argument between.
+    library.works.insert(small_work(
+        "essay",
+        "1914",
+        &[],
+        &[("e", &[("As he says: “Two ... Fo—", &[]), ("“Five.”", &[])])],
+    ));
+    library.works.insert(small_work(
+        "tract",
+        "1899-05",
+        &[],
+        &[("t", &[("He begins “One.”", &[]), ("And much later he ends “Six.”", &[])])],
+    ));
+
+    let quotation = |library: &LibraryState, reader: &str, block: &str, exact: &str, address: &str| {
+        let work = library.works.get(reader).unwrap();
+        let block = work.base().block(block).unwrap();
+        let start = block.text.find(exact).unwrap();
+        Quotation {
+            anchor: work.base().doc.anchor_at(block, start, start + exact.len()),
+            work_id: "speech".into(),
+            address: address.into(),
+            in_part: exact == "Fo",
+            provenance: Provenance::Grounded,
+        }
+    };
+    let quotes = vec![
+        quotation(&library, "essay", "p2", "Five.", "1.5"),
+        quotation(&library, "essay", "p1", "Two", "1.2"),
+        quotation(&library, "essay", "p1", "Fo", "1.4"),
+        quotation(&library, "tract", "p1", "One.", "1.1"),
+        quotation(&library, "tract", "p2", "Six.", "1.6"),
+    ];
+    library.overlays.values_mut().next().unwrap().quotes = quotes;
+    place_anchors(&mut library);
+
+    let open = |edition: &str, beside: &[&str]| {
+        let edition_id = Some(edition);
+        let view = open_work(&library, "speech", OpenWork { edition_id, beside, section_id: None });
+        view.unwrap().quoted
+    };
+    let quoted = |quotes: &[usize], in_part| QuoteUse::Quoted { quotes: quotes.to_vec(), in_part };
+    let uses = |view: &pinax_protocol::QuotedView| -> Vec<(String, Vec<QuoteUse>)> {
+        let rows = view.rows.iter();
+        rows.map(|r| (r.address.clone().unwrap(), r.uses.clone())).collect()
+    };
+
+    let view = open("original", &[]).unwrap();
+    // The older reader comes first.
+    let readers: Vec<&str> = view.readers.iter().map(|r| r.work_id.as_str()).collect();
+    assert_eq!(readers, ["tract", "essay"]);
+    assert_eq!(
+        uses(&view),
+        [
+            ("1.1", [quoted(&[0], false), QuoteUse::Outside]),
+            ("1.2", [QuoteUse::Outside, quoted(&[0], false)]),
+            ("1.3", [QuoteUse::Outside, QuoteUse::Skipped { next: 1 }]),
+            ("1.4", [QuoteUse::Outside, quoted(&[1], true)]),
+            ("1.5", [QuoteUse::Outside, quoted(&[2], false)]),
+            ("1.6", [quoted(&[1], false), QuoteUse::Outside]),
+            // No one quotes this paragraph, so it stays whole.
+            ("2.1", [QuoteUse::Outside, QuoteUse::Outside]),
+        ]
+        .map(|(address, uses)| (address.to_owned(), uses.to_vec()))
+    );
+    let two = &view.rows[1].piece;
+    assert_eq!((two.start_utf16, two.end_utf16), (5, 9));
+    assert_eq!(view.rows[6].piece.end_utf16, "Coda. End.".len());
+    let essay = &view.readers[1].quotes;
+    assert_eq!(essay[1].joined_by.as_deref(), Some("..."));
+    assert_eq!(view.readers[0].quotes[1].joined_by, None);
+
+    let loose = uses(&open("loose", &[]).unwrap());
+    let essay_uses: Vec<&QuoteUse> = loose.iter().map(|(_, uses)| &uses[1]).collect();
+    assert_eq!(
+        essay_uses,
+        [&QuoteUse::Outside, &quoted(&[0], false), &quoted(&[1, 2], false)]
+    );
+    assert_eq!(open("original", &["loose"]), None);
+
+    // An address without its last level names all of the passage.
+    let part = |locator: &str| resolve_passage(&library, "speech", None, locator, 0);
+    assert_eq!(part("2").unwrap().target_block_id, "p2");
+    assert_eq!(part("2.1").unwrap().target_block_id, "p2");
+    assert!(part("3").is_none());
+
+    assert_eq!(validate_library(&library).errors(), 0);
+    let mut lost = library.clone();
+    lost.overlays.values_mut().next().unwrap().quotes[0].address = "1.9".into();
+    let report = validate_library(&lost);
+    assert_eq!(report.errors(), 1);
+    assert!(report.issues[0].message.contains("no address '1.9'"));
 }
 
 #[test]

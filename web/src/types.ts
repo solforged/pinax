@@ -242,10 +242,43 @@ export interface VersionLink extends VersionSummary {
   section_id: string | null;
 }
 
+/** What a quoting work does with a row of the open text. The numbers are places in its `quotes`;
+ * what is skipped lies between `next` and the one before. */
+export type QuoteUse =
+  | { kind: "quoted"; quotes: number[]; in_part: boolean }
+  | { kind: "skipped"; next: number }
+  | { kind: "outside" };
+
+export interface QuoteView {
+  address: string;
+  text: string;
+  in_part: boolean;
+  edition_id: string;
+  section_id: string;
+  block_id: string;
+  /** What the quoting text has between this quotation and the one before in the same excerpt. */
+  joined_by: string | null;
+}
+
+export interface QuotingWork {
+  work_id: string;
+  title: string;
+  authors: string[];
+  written: string | null;
+  quotes: QuoteView[];
+}
+
+/** The open text, cut into sentences where someone quotes it, and what each reader does there. */
+export interface QuotedView {
+  readers: QuotingWork[];
+  rows: { address: string | null; piece: PieceView; uses: QuoteUse[] }[];
+}
+
 /** The leading text, with other versions lined up beside it when asked for. */
 export interface DocView extends TextView {
   work: WorkRecord;
   beside: { texts: TextView[]; rows: RowView[] } | null;
+  quoted: QuotedView | null;
   versions: VersionLink[];
   reading: ReadingPosition;
   /** Sections the mark can be put at the end of. */

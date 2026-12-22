@@ -1,4 +1,6 @@
+import { type PassageLink, wirePassageLinks } from "./links";
 import { escapeHtml } from "./markdown";
+import { describeUse, linkToQuote, quotesShown, shortName } from "./quotes";
 import type { TooltipStack } from "./tooltips";
 import type {
   Block,
@@ -6,6 +8,7 @@ import type {
   DocView,
   HighlightState,
   InlineMarkView,
+  QuotedView,
   TextView,
 } from "./types";
 import { canAddVersion, versionDetails, versionName } from "./versions";
@@ -18,6 +21,10 @@ export interface ReaderCallbacks {
   onSelectForAnnotation: (selection: TextSelection) => void;
   /** The heading of a column was pressed, or with no column the button that adds one. */
   onVersionMenu: (button: HTMLElement, column: number | null, ev: Event) => void;
+  /** A row of the text that others quote was chosen, by its place in `quoted.rows`. */
+  onChooseQuoted: (row: number) => void;
+  onShowQuotes: (isShown: boolean) => void;
+  onOpenPassage: (link: PassageLink) => void;
 }
 
 export interface TextSelection {
@@ -182,7 +189,16 @@ function renderVersionHeads(doc: DocView, texts: TextView[]): string {
   const add = canAddVersion(doc)
     ? `<button type="button" class="version-add" popovertarget="version-menu">+ <span class="wide-only">Add a version</span><span class="narrow-only">Compare</span></button>`
     : "";
-  return `<div class="version-heads${doc.versions.length > 1 ? " has-choice" : ""}">${heads.join("")}${add}</div>`;
+  const quoted = quotesShown(doc);
+  const toggle = doc.quoted
+    ? `<button type="button" class="version-add" data-show-quotes="${quoted === null}">${quoted ? "Hide" : "Show"} quotes</button>`
+    : "";
+  const readers = quoted?.readers.map((work, i) => {
+    const { name, year } = shortName(work);
+    const link = linkToQuote(work, work.quotes[0]!);
+    return `<a class="quoting-head" style="grid-column:${i + 3}" title="${escapeHtml(work.title)}" ${link}><b>${escapeHtml(name)}</b> ${year}</a>`;
+  });
+  return `<div class="version-heads${doc.versions.length > 1 || quoted ? " has-choice" : ""}">${heads.join("")}${toggle || add ? `<div class="version-actions">${toggle}${add}</div>` : ""}${readers?.join("") ?? ""}</div>`;
 }
 
 /** The work's title where it begins, and the chapter's unless its text has a heading of its own. */
@@ -234,14 +250,20 @@ function highlightCount(count: number, where: string): string {
   return count > 0 ? `<span class="margin-hl" title="Highlights ${where}">⸖ ${count}</span>` : "";
 }
 
+/** What the margin says of a block besides its place: the printed page, and its highlights. */
+function renderMarginNotes(text: DocView, block: Block): string {
+  return `
+      ${block.page_milestone ? `<span class="margin-page">p. ${escapeHtml(block.page_milestone)}</span>` : ""}
+      ${highlightCount(text.highlights_by_block[block.id]?.length ?? 0, "saved here")}
+      ${highlightCount(text.matching_highlights[block.id]?.length ?? 0, "saved in another version")}`;
+}
+
 function renderMargin(text: DocView, block: Block): string {
   const place = block.cite ?? addressIn(text, block.id);
   return `
     <div class="block-margin">
       ${place ? `<span class="margin-cite">${escapeHtml(place)}</span>` : ""}
-      ${block.page_milestone ? `<span class="margin-page">p. ${escapeHtml(block.page_milestone)}</span>` : ""}
-      ${highlightCount(text.highlights_by_block[block.id]?.length ?? 0, "saved here")}
-      ${highlightCount(text.matching_highlights[block.id]?.length ?? 0, "saved in another version")}
+      ${renderMarginNotes(text, block)}
     </div>`;
 }
 
@@ -255,6 +277,44 @@ function renderAlone(doc: DocView): string {
     ),
   );
   return `<div class="book-body" lang="${escapeHtml(doc.manifest.language)}">${blocks.join("")}</div>`;
+}
+
+/** The text with a column for each work that quotes it, sentence by sentence where they do. */
+function renderQuoted(doc: DocView, quoted: QuotedView): string {
+  const blocks = new Map(doc.blocks.map((block) => [block.id, block]));
+  const names = quoted.readers.map((work) => Object.values(shortName(work)).join(" "));
+  const rows = quoted.rows.map(({ address, piece, uses }, i) => {
+    const block = blocks.get(piece.block_id)!;
+    const isUsed = uses.some((use) => use.kind !== "outside");
+    const says = uses.map((use, reader) => describeUse(names[reader]!, use));
+    const place = (doc.work.levels && address) || "";
+    const button = isUsed
+      ? `<button type="button" class="row-address" aria-pressed="false" aria-label="${escapeHtml(`${place} ${says.join(", ")}`)}">${escapeHtml(place || "❝")}</button>`
+      : `<span class="row-address">${escapeHtml(place)}</span>`;
+    const cells = uses.map((use, reader) => {
+      const how = use.kind === "quoted" && use.in_part ? "part" : use.kind;
+      return `<span class="use use-${how}"${use.kind === "outside" ? "" : ` title="${escapeHtml(says[reader]!)}"`}></span>`;
+    });
+    return `
+      <section class="quoted-row${isUsed ? " is-used" : ""}${piece.start_utf16 === 0 ? " starts-block" : ""}" data-row="${i}">
+        <div class="row-place">
+          ${button}
+          ${piece.start_utf16 === 0 ? renderMarginNotes(doc, block) : ""}
+        </div>
+        ${renderPiece(doc, { block, start: piece.start_utf16, end: piece.end_utf16 }, true)}
+        ${cells.join("")}
+      </section>`;
+  });
+  return `<div class="book-body quoted" lang="${escapeHtml(doc.manifest.language)}">${rows.join("")}</div>`;
+}
+
+/** Marks the row the margin is about. */
+export function markChosen(container: HTMLElement, row: number | null): void {
+  for (const el of container.querySelectorAll<HTMLElement>(".quoted-row.is-used")) {
+    const isChosen = Number(el.dataset.row) === row;
+    el.classList.toggle("is-chosen", isChosen);
+    el.querySelector(".row-address")!.setAttribute("aria-pressed", String(isChosen));
+  }
 }
 
 function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): string {
@@ -332,11 +392,17 @@ export function renderDocument(
   const textOf = (el: HTMLElement): TextView =>
     texts.find((text) => text.manifest.edition_id === el.dataset.edition)!;
 
+  const quoted = quotesShown(doc);
+  const body = doc.beside
+    ? renderBeside(doc, doc.beside)
+    : quoted
+      ? renderQuoted(doc, quoted)
+      : renderAlone(doc);
   container.innerHTML = `
-    <div class="page" style="--columns:${texts.length}">
+    <div class="page${quoted ? " is-quoted" : ""}" style="--columns:${texts.length};--readers:${quoted?.readers.length ?? 0}">
       ${renderVersionHeads(doc, texts)}
       ${renderHeader(doc)}
-      ${doc.beside ? renderBeside(doc, doc.beside) : renderAlone(doc)}
+      ${body}
     </div>
     ${renderPager(doc)}
   `;
@@ -347,6 +413,16 @@ export function renderDocument(
   container.querySelectorAll<HTMLElement>("[popovertarget]").forEach((btn) => {
     const column = btn.dataset.column === undefined ? null : Number(btn.dataset.column);
     btn.addEventListener("click", (ev) => cb.onVersionMenu(btn, column, ev));
+  });
+
+  const toggle = container.querySelector<HTMLElement>("[data-show-quotes]");
+  toggle?.addEventListener("click", () => cb.onShowQuotes(toggle.dataset.showQuotes === "true"));
+  wirePassageLinks(container, cb.onOpenPassage);
+  container.querySelectorAll<HTMLElement>(".quoted-row.is-used").forEach((row) => {
+    row.addEventListener("click", () => {
+      // Selecting words to highlight ends in a click too.
+      if (window.getSelection()?.isCollapsed) cb.onChooseQuoted(Number(row.dataset.row));
+    });
   });
 
   container.querySelectorAll<HTMLElement>("[data-nav-section]").forEach((btn) => {

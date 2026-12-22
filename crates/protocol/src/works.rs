@@ -271,7 +271,8 @@ impl Work {
         )
     }
 
-    fn address(&self, raw: &str) -> Option<AddressKey> {
+    /// Reads an address that some version of the work has text for.
+    pub(crate) fn address(&self, raw: &str) -> Option<AddressKey> {
         if self.record.levels.is_empty() {
             return self.base().block(raw).map(|b| AddressKey::of_block(b.ord));
         }
@@ -279,15 +280,30 @@ impl Work {
             .filter(|key| self.versions.values().any(|v| v.places.has(key)))
     }
 
+    /// The first and last address that `raw` names. Without its last levels, an address names
+    /// everything under it: `6` is all of Book 6 of the *Iliad*.
+    fn addresses(&self, raw: &str) -> Option<(AddressKey, AddressKey)> {
+        if let Some(key) = self.address(raw) {
+            return Some((key.clone(), key));
+        }
+        let (from, to) = AddressKey::under(raw, self.record.levels.len())?;
+        let points = self.versions.values().flat_map(|v| v.places.points());
+        let keys: Vec<&AddressKey> = points
+            .map(|p| &p.key)
+            .filter(|key| from <= **key && **key <= to)
+            .collect();
+        Some(((*keys.iter().min()?).clone(), (*keys.iter().max()?).clone()))
+    }
+
     /// First and last blocks of `version` that a locator names. It is a block id, `cite`, or
-    /// section id of the base version, or an address of the work.
+    /// section id of the base version, or an address of the work or the first levels of one.
     pub fn locate(&self, version: &Version, locator: &str) -> Option<(u32, u32)> {
         let base = self.base();
         match base.doc.marker_ord_bounds(locator) {
             Some((first, last)) => version.blocks_beside(base, first, last),
             None => {
-                let key = self.address(locator)?;
-                version.blocks_at(&key, &key)
+                let (first, last) = self.addresses(locator)?;
+                version.blocks_at(&first, &last)
             }
         }
     }

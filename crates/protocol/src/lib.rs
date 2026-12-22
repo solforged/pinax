@@ -6,6 +6,7 @@ pub mod matches;
 pub mod model;
 pub mod notes;
 pub mod places;
+pub mod quotes;
 pub mod reanchor;
 pub mod resolve;
 pub mod search;
@@ -34,6 +35,7 @@ pub use places::{
     AddressKey, ParallelRow, Place, PlaceError, PlaceRow, Places, PlacesInfo, Position,
     parallel_rows,
 };
+pub use quotes::{QuoteUse, QuoteView, QuotedRow, QuotedView, QuotingWork};
 pub use reanchor::{
     MatchStrategy, ReanchorCandidate, ReanchorEntry, ReanchorOutcome, ReanchorReport,
     UnplacedAnchor, place_anchors, reanchor_anchor, reanchor_overlay,

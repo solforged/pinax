@@ -234,6 +234,7 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
             nodes: Vec::new(),
             edges: Vec::new(),
             anchors,
+            quotes: Vec::new(),
             bodies: BTreeMap::new(),
         },
     );

@@ -1,13 +1,16 @@
 import { escapeHtml, renderProtocolMarkdown, renderSnippet } from "./markdown";
+import { type PassageLink, wirePassageLinks } from "./links";
 import { hrefOfNote } from "./notes";
 import type { TooltipStack } from "./tooltips";
 import type { NodeKind, RailView, ResolvedCard, SearchResults } from "./types";
 
-export type RailTab = "context" | "codex" | "search";
+export type RailTab = "context" | "quotes" | "codex" | "search";
 
 export interface RailCallbacks {
   tooltips: TooltipStack;
   onJumpToPassage: (workId: string, locator: string) => void;
+  onOpenPassage: (link: PassageLink) => void;
+  onChooseQuoted: (row: number) => void;
   onJumpToBlock: (sectionId: string, blockId: string) => void;
   onFocusBlock: (blockId: string) => void;
   onTabChange: (tab: RailTab) => void;
@@ -25,6 +28,8 @@ export interface RailRenderState {
   rail: RailView | null;
   /** Where a block is in the work, for one that is numbered. */
   addressOf: (blockId: string) => string | undefined;
+  /** What the Quotes tab shows, where someone quotes the open text. */
+  quotes: string | null;
   codex: ResolvedCard[];
   codexFilter: "all" | NodeKind;
   onCodexFilterChange: (filter: "all" | NodeKind) => void;
@@ -78,6 +83,7 @@ export function renderRailPanel(
   const tabsHtml = `
     <div class="rail-tabs" role="tablist">
       <button type="button" role="tab" class="rail-tab${state.activeTab === "context" ? " is-active" : ""}" data-tab="context">Context</button>
+      ${state.quotes ? `<button type="button" role="tab" class="rail-tab${state.activeTab === "quotes" ? " is-active" : ""}" data-tab="quotes">Quotes</button>` : ""}
       <button type="button" role="tab" class="rail-tab${state.activeTab === "codex" ? " is-active" : ""}" data-tab="codex">Codex <span class="rail-count">${revealedCodex.length}</span></button>
       <button type="button" role="tab" class="rail-tab${state.activeTab === "search" ? " is-active" : ""}" data-tab="search">Search</button>
     </div>
@@ -86,6 +92,8 @@ export function renderRailPanel(
   let bodyHtml = "";
   if (state.activeTab === "context") {
     bodyHtml = renderContextBody(state.rail, state.addressOf);
+  } else if (state.activeTab === "quotes") {
+    bodyHtml = state.quotes ?? "";
   } else if (state.activeTab === "codex") {
     bodyHtml = `${renderShow(state)}${renderCodexBody(revealedCodex, lockedCount, state.codexFilter)}`;
   } else {
@@ -127,8 +135,12 @@ export function renderRailPanel(
   });
 
   wireProtocolLinks(container, cb.tooltips);
+  wirePassageLinks(container, cb.onOpenPassage);
+  container.querySelectorAll<HTMLElement>("[data-choose-row]").forEach((btn) => {
+    btn.addEventListener("click", () => cb.onChooseQuoted(Number(btn.dataset.chooseRow)));
+  });
 
-  container.querySelectorAll<HTMLElement>(".rail-jump").forEach((btn) => {
+  container.querySelectorAll<HTMLElement>("button.rail-jump").forEach((btn) => {
     btn.addEventListener("click", () => {
       cb.onJumpToPassage(btn.dataset.workId!, btn.dataset.locator!);
     });
