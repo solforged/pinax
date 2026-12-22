@@ -672,6 +672,7 @@ fn versions_open_side_by_side_and_share_highlights() {
     };
 
     let alone = open(None, &[], Some("greek-2")).unwrap();
+    assert_eq!(alone.text.addresses["greek-2.7"], "2.7");
     assert!(alone.text.highlights_by_block.is_empty());
     assert_eq!(alone.text.matching_highlights["greek-2.7"][0].id, "hl");
     let unrestricted = HorizonCursor::Unrestricted;

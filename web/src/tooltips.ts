@@ -154,7 +154,7 @@ export class TooltipStack {
 
     let passage: PassageView;
     try {
-      passage = await api.getPassage(workId, locator, 0);
+      passage = await api.getPassage(workId, locator);
     } catch (err) {
       this.renderErrorTooltip(String(err), anchorEl, depth);
       return;

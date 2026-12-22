@@ -14,6 +14,30 @@
   font-display: swap;
 }
 
+/* Greek, Slavonic, and Old English and Gothic letters that Alegreya lacks; see fonts/*-OFL.txt. */
+@font-face {
+  font-family: "Porson";
+  src: url("/fonts/Porson-Greek.woff2") format("woff2");
+  font-display: swap;
+  size-adjust: 95%;
+  unicode-range: U+0020-0040, U+005B-005F, U+007B-007E, U+00A7, U+00AB, U+00B7, U+00BB, U+02BC,
+    U+0300-036F, U+0370-03FF, U+1F00-1FFF, U+2013-2014, U+2018-2019, U+201C-201D, U+2020, U+2026;
+}
+
+@font-face {
+  font-family: "Monomakh";
+  src: url("/fonts/Monomakh-Regular.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+0300-036F, U+0400-052F, U+1C80-1C8A, U+2DE0-2DFF, U+A640-A69F, U+FE2E-FE2F,
+    U+2058;
+}
+
+@font-face {
+  font-family: "Junicode";
+  src: url("/fonts/Junicode-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
 :root {
   --paper: #f8f4eb;
   --paper-elev: #fcfaf3;
@@ -112,6 +136,66 @@ body {
   gap: 0.6rem;
   font-family: var(--ui);
   font-size: 0.82rem;
+}
+
+.versions-menu {
+  position: relative;
+}
+
+.versions-menu[hidden] {
+  display: none;
+}
+
+.versions-menu summary {
+  list-style: none;
+}
+
+.versions-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.versions-menu summary::after {
+  content: " ▾";
+  color: var(--ink-muted);
+}
+
+.versions-list {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  width: max-content;
+  max-width: min(26rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 6rem);
+  overflow-y: auto;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--paper-elev);
+  box-shadow: 0 8px 22px rgba(34, 30, 26, 0.16);
+}
+
+.version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  padding: 0.5rem 0;
+}
+
+.version-row + .version-row {
+  border-top: 1px solid var(--rule);
+}
+
+.version-row label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.version-details {
+  display: block;
+  color: var(--ink-muted);
 }
 
 .ctrl-group {
@@ -591,6 +675,181 @@ body {
   background: var(--rubric-soft);
 }
 
+:is(.book-body, .beside-cell):lang(grc) {
+  font-family: "Porson", var(--serif);
+}
+
+:is(.book-body, .beside-cell):lang(cu) {
+  font-family: "Monomakh", var(--serif);
+}
+
+:is(.book-body, .beside-cell):is(:lang(ang), :lang(got)) {
+  font-family: "Junicode", var(--serif);
+}
+
+/* Versions side by side */
+.doc-block[data-ord] {
+  scroll-margin-top: 4.5rem;
+}
+
+.beside {
+  gap: 0;
+}
+
+.beside .doc-block[data-ord] {
+  scroll-margin-top: 8.5rem;
+}
+
+.beside-head,
+.beside-row {
+  display: grid;
+  grid-template-columns: 2.8rem repeat(var(--columns), minmax(0, 1fr));
+  column-gap: 1.3rem;
+}
+
+.beside-head {
+  position: sticky;
+  top: 55px;
+  z-index: 5;
+  margin-bottom: 0.6rem;
+  padding: 0.6rem 0.4rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  font-family: var(--ui);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.beside-head b {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.beside-row {
+  padding: 0.5rem 0.4rem;
+  border-radius: 6px;
+}
+
+.beside-row:hover {
+  background: var(--paper-elev);
+}
+
+.row-place {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 0.32rem;
+  font-family: var(--ui);
+  font-size: 0.72rem;
+}
+
+.row-address {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--rubric);
+}
+
+.beside .doc-block {
+  display: block;
+  padding: 0;
+}
+
+.beside .doc-block + .doc-block {
+  margin-top: 0.7rem;
+}
+
+.beside .block-text {
+  margin-top: 0;
+  font-size: 1.14rem;
+  line-height: 1.55;
+}
+
+.beside .kind-heading .block-text {
+  font-size: 1.2rem;
+}
+
+.beside-none {
+  margin: 0.3rem 0 0;
+  font-family: var(--ui);
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.beside[data-layout="columns"] .row-more {
+  display: none;
+}
+
+.beside[data-layout="stacked"] .beside-head,
+.beside[data-layout="stacked"] .beside-row:not(.is-open) .beside-cell ~ .beside-cell {
+  display: none;
+}
+
+.beside[data-layout="stacked"] .beside-row {
+  display: block;
+}
+
+.beside[data-layout="stacked"] .row-place {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0;
+}
+
+.beside[data-layout="stacked"] .row-address {
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.beside[data-layout="stacked"] .row-more {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.beside[data-layout="stacked"] .is-open {
+  background: var(--paper-elev);
+}
+
+.beside[data-layout="stacked"] .is-open .beside-cell {
+  margin-bottom: 0.8rem;
+}
+
+.beside[data-layout="stacked"] .is-open .beside-cell::before {
+  content: attr(data-name);
+  font-family: var(--ui);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+@media (min-width: 1051px) {
+  .desk.is-beside {
+    grid-template-columns: minmax(0, 1fr) 290px;
+    max-width: 1720px;
+  }
+  .desk.is-beside.has-toc {
+    grid-template-columns: 190px minmax(0, 1fr) 290px;
+  }
+  .desk.is-wide {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: none;
+  }
+  .desk.is-wide.has-toc {
+    grid-template-columns: 190px minmax(0, 1fr);
+  }
+  .desk.is-wide .rail-col {
+    display: none;
+  }
+  .is-beside :is(.book-header, .chapter-pager, .ahead-note) {
+    max-width: none;
+    margin-inline: 0;
+  }
+}
+
 .block-margin {
   display: flex;
   flex-direction: column;
@@ -615,6 +874,13 @@ body {
   margin: 0;
   font-size: 1.24rem;
   line-height: 1.66;
+}
+
+/* A verse line too long for the column wraps with an indent, so it doesn't look like two. */
+.line {
+  display: block;
+  padding-left: 1.5em;
+  text-indent: -1.5em;
 }
 
 .kind-heading .block-text {
@@ -1465,8 +1731,26 @@ body {
     display: grid;
     grid-template-columns: 4.5rem minmax(0, 1fr);
   }
-  .controls .ctrl-select {
+  .controls .ctrl-select,
+  .versions-menu summary {
     min-height: 44px;
+  }
+  .versions-menu summary {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .versions-list {
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    margin-top: 0.5rem;
+    box-shadow: none;
+  }
+  .version-row .tt-btn {
+    min-height: 44px;
+    padding-inline: 0.9rem;
   }
   .toc-btn {
     padding-block: 0.6rem;

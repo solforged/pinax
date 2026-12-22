@@ -68,6 +68,7 @@ A block ordinal in a request or a reply counts blocks of the version shown. The 
 | `work_id` | `string` | Yes | The work this is a version of |
 | `edition_id` | `string` | Yes | This version (e.g. `garnett-1912`); same as the directory name |
 | `title` | `string` | Yes | Title this version carries |
+| `name` | `string?` | No | What this version is known as, when not by its translator (King James, Vulgate) |
 | `contributors` | `Contributor[]` | No | `{ name, role }`, where `role` is `translator` or `editor` |
 | `language` | `string` | Yes | BCP-47 language tag (e.g. `en`, `ru`, `grc`) |
 | `published` | `string?` | No | When this version was published, as shown to the reader |
@@ -127,7 +128,7 @@ Where a place may be off, a reader shows a longer passage: it widens the passage
 
 ### 3.5 Reading versions together
 
-`open_work(work_id, { edition_id, beside, section_id })` shows a section of one version, the leading one. With `beside`, it also returns the matching text of other versions and the `rows` that line them up. Each cell lists pieces, `{ block_id, start_utf16, end_utf16 }`: whole blocks, or whole lines of a verse block. A row ends where every version starts a block or a line at the same address, to within the `within` of each; where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
+`open_work(work_id, { edition_id, beside, section_id })` shows a section of one version, the leading one. With `beside`, it also returns the matching text of other versions and the `rows` that line them up. Each cell lists pieces, `{ block_id, start_utf16, end_utf16 }`: whole blocks, or whole lines of a verse block in a version whose places are exact. A row ends where every version starts a block or a line at the same address, to within the `within` of each. Inside that margin the start of a block wins over a line within one. Where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
 
 The view also lists every version, each with its `section_id` for the text the open section starts with, so that changing versions keeps the reader's place. A version without places can be read alone but not beside another.
 

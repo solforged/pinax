@@ -41,6 +41,7 @@
     {
       "edition_id": "kjv-1611",
       "title": "The Gospel According to Saint Mark",
+      "name": "King James",
       "contributors": [],
       "language": "en",
       "published": "1611",
@@ -55,6 +56,7 @@
     {
       "edition_id": "vulgate",
       "title": "Evangelium secundum Marcum",
+      "name": "Vulgate",
       "contributors": [
         {
           "name": "Jerome",
@@ -89,6 +91,7 @@
     {
       "edition_id": "douay-rheims",
       "title": "The Holy Gospel of Jesus Christ According to St. Mark",
+      "name": "Douay-Rheims",
       "contributors": [],
       "language": "en",
       "published": "1582, revised 1749–1752",
@@ -118,6 +121,7 @@
     {
       "edition_id": "wulfila",
       "title": "Aiwaggeljo þairh Marku",
+      "name": "Gothic Bible",
       "contributors": [
         {
           "name": "Wulfila",
@@ -141,6 +145,7 @@
     {
       "edition_id": "codex-marianus",
       "title": "The Gospel of Mark (Codex Marianus)",
+      "name": "Codex Marianus",
       "contributors": [
         {
           "name": "Vatroslav Jagić",
@@ -163,6 +168,7 @@
     {
       "edition_id": "west-saxon",
       "title": "The West-Saxon Gospel of Mark",
+      "name": "West-Saxon Gospels",
       "contributors": [
         {
           "name": "Walter W. Skeat",

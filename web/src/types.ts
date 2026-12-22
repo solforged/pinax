@@ -28,7 +28,10 @@ export interface ReadMark {
 
 export interface ReadingPosition {
   read_to: ReadMark | null;
+  /** The reading horizon, to be sent back as it is; not a block of the version on screen. */
   limit: number;
+  /** The open chapter lies past the horizon. */
+  is_ahead: boolean;
 }
 
 export type MarkMove = "advance" | "set";
@@ -54,6 +57,8 @@ export interface WorkRecord {
 export interface VersionSummary {
   edition_id: string;
   title: string;
+  /** What the version is known as, when not by its translator. */
+  name: string | null;
   contributors: Contributor[];
   language: string;
   published: string | null;
@@ -159,6 +164,7 @@ export interface DocManifest {
   work_id: string;
   edition_id: string;
   title: string;
+  name?: string;
   contributors?: Contributor[];
   language: string;
   published?: string;
@@ -203,15 +209,44 @@ export interface InlineMarkView {
   end_utf16: number;
 }
 
-export interface DocView {
-  work: WorkRecord;
+/** Blocks of one version, with what is drawn on them. */
+export interface TextView {
   manifest: DocManifest;
   blocks: Block[];
+  /** The first address in each block that has one, for a work with numbering. */
+  addresses: Record<string, string>;
   spans_by_block: Record<string, BlockSpanView[]>;
   inline_marks_by_block: Record<string, InlineMarkView[]>;
   highlights_by_block: Record<string, HighlightState[]>;
+  /** Highlights made in versions not on screen, by the first block with the matching passage. */
+  matching_highlights: Record<string, HighlightState[]>;
+}
+
+export interface PieceView {
+  block_id: string;
+  start_utf16: number;
+  end_utf16: number;
+}
+
+/** Matching text in every version on screen; an empty cell where a version lacks it. */
+export interface RowView {
+  address: string | null;
+  cells: PieceView[][];
+}
+
+export interface VersionLink extends VersionSummary {
+  is_lined_up: boolean;
+  /** Its section with the text the open one starts with. */
+  section_id: string | null;
+}
+
+/** The leading text, with other versions lined up beside it when asked for. */
+export interface DocView extends TextView {
+  work: WorkRecord;
+  beside: { texts: TextView[]; rows: RowView[] } | null;
+  versions: VersionLink[];
   reading: ReadingPosition;
-  /** Sections with something to read; part dividers are left out. */
+  /** Sections the mark can be put at the end of. */
   chapters: string[];
   era_dates: string[];
   active_section: string | null;

@@ -45,9 +45,14 @@ export const api = {
     return fetchJson(`/api/v1/links?${new URLSearchParams({ doc_id: workId }).toString()}`);
   },
 
-  getDoc(workId: string, section?: string): Promise<DocView> {
-    const qs = section ? `?section=${encodeURIComponent(section)}` : "";
-    return fetchJson(`/api/v1/docs/${encodeURIComponent(workId)}${qs}`);
+  /** Opens a section of the first version given, with the others beside it. */
+  getDoc(workId: string, versions: string[], section?: string): Promise<DocView> {
+    const [edition, ...beside] = versions;
+    const params = new URLSearchParams();
+    if (edition) params.set("edition", edition);
+    if (beside.length > 0) params.set("beside", beside.join(","));
+    if (section) params.set("section", section);
+    return fetchJson(`/api/v1/docs/${encodeURIComponent(workId)}?${params.toString()}`);
   },
 
   getCodex(docId: string, horizon: HorizonParam): Promise<ResolvedCard[]> {
@@ -56,25 +61,15 @@ export const api = {
     return fetchJson(`/api/v1/codex?${params.toString()}`);
   },
 
-  searchWork(docId: string, query: string, horizon: HorizonParam): Promise<SearchResults> {
-    const params = new URLSearchParams({ doc: docId, q: query, limit: "30" });
+  searchWork(
+    docId: string,
+    edition: string,
+    query: string,
+    horizon: HorizonParam,
+  ): Promise<SearchResults> {
+    const params = new URLSearchParams({ doc: docId, edition, q: query, limit: "30" });
     appendHorizon(params, docId, horizon);
     return fetchJson(`/api/v1/search?${params.toString()}`);
-  },
-
-  getHover(
-    docId: string,
-    blockId: string,
-    offsetByte: number,
-    horizon: HorizonParam,
-  ): Promise<ResolvedCard[]> {
-    const params = new URLSearchParams({
-      doc: docId,
-      block: blockId,
-      offset: String(offsetByte),
-    });
-    appendHorizon(params, docId, horizon);
-    return fetchJson(`/api/v1/hover?${params.toString()}`);
   },
 
   getNode(nodeId: string, docId: string | null, horizon: HorizonParam): Promise<ResolvedCard> {
@@ -86,12 +81,14 @@ export const api = {
 
   getRail(
     docId: string,
+    edition: string,
     startOrd: number,
     endOrd: number,
     horizon: HorizonParam,
   ): Promise<RailView> {
     const params = new URLSearchParams({
       doc: docId,
+      edition,
       start: String(startOrd),
       end: String(endOrd),
     });
@@ -99,12 +96,10 @@ export const api = {
     return fetchJson(`/api/v1/rail?${params.toString()}`);
   },
 
-  getPassage(workId: string, locator: string, window = 1): Promise<PassageView> {
-    const params = new URLSearchParams({
-      work: workId,
-      locator,
-      window: String(window),
-    });
+  /** Finds a passage by address, or by a block of the base version, in any version. */
+  getPassage(workId: string, locator: string, edition?: string): Promise<PassageView> {
+    const params = new URLSearchParams({ work: workId, locator, window: "0" });
+    if (edition) params.set("edition", edition);
     return fetchJson(`/api/v1/passage?${params.toString()}`);
   },
 
@@ -139,6 +134,7 @@ export const api = {
 
   moveMark(payload: {
     doc_id: string;
+    edition_id: string;
     section_id: string | null;
     mark: MarkMove;
     open_section: string | null;
@@ -164,6 +160,7 @@ export const api = {
 
   addHighlight(payload: {
     doc_id: string;
+    edition_id: string;
     block_id: string;
     start_byte: number;
     end_byte: number;
@@ -179,6 +176,7 @@ export const api = {
 
   addCrystallize(payload: {
     doc_id: string;
+    edition_id: string;
     block_id: string;
     start_byte: number;
     end_byte: number;

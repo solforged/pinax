@@ -248,6 +248,9 @@ pub struct DocManifest {
     pub edition_id: String,
     /// Title this version carries.
     pub title: String,
+    /// What this version is known as, when not by its translator (e.g. King James, Vulgate).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contributors: Vec<Contributor>,
     pub language: String,

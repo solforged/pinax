@@ -2,9 +2,17 @@ import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderLinks, renderRuler } from "./catalogue";
 import { escapeHtml } from "./markdown";
 import { type RailTab, renderRailPanel } from "./rail";
-import { renderDocument } from "./reader";
+import { addressIn, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
 import { TooltipStack } from "./tooltips";
+import {
+  hashOf,
+  parseHash,
+  renderVersionList,
+  saveVersions,
+  savedVersions,
+  versionsOnScreen,
+} from "./versions";
 import type {
   DocView,
   HorizonParam,
@@ -70,6 +78,10 @@ root.innerHTML = `
     <button type="button" id="toc-toggle" class="ctrl-btn" title="Toggle table of contents">Contents</button>
     <div class="here" id="here"></div>
     <div class="controls" id="controls" tabindex="-1">
+      <details class="versions-menu" id="versions-menu">
+        <summary class="ctrl-btn"></summary>
+        <div class="versions-list"></div>
+      </details>
       <label class="ctrl-group">
         <span class="ctrl-label">Read to</span>
         <select id="mark-select" class="ctrl-select" title="Moves on when you finish a chapter"></select>
@@ -107,6 +119,7 @@ const tocToggle = document.querySelector<HTMLButtonElement>("#toc-toggle")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
 const hereEl = document.querySelector<HTMLElement>("#here")!;
+const versionsMenu = document.querySelector<HTMLDetailsElement>("#versions-menu")!;
 const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
 const noticeEl = document.querySelector<HTMLElement>("#notice")!;
 const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
@@ -125,7 +138,7 @@ const tooltipLayer = document.querySelector<HTMLElement>("#tooltip-layer")!;
 const tooltips = new TooltipStack(tooltipLayer, {
   getContext: () => ({
     docId: state.doc?.manifest.work_id ?? null,
-    docTitle: state.doc?.manifest.title ?? "",
+    docTitle: state.doc?.work.title ?? "",
     horizon: state.horizon,
   }),
   onJumpToPassage: (workId, locator) => {
@@ -158,6 +171,7 @@ function drawRail(): void {
     {
       activeTab: state.railTab,
       rail: state.rail,
+      addressOf: (blockId) => (state.doc ? addressIn(state.doc, blockId) : undefined),
       codex: state.codex,
       codexFilter: state.codexFilter,
       onCodexFilterChange: (filter) => {
@@ -203,8 +217,9 @@ function drawRail(): void {
 
 async function runSearch(query: string): Promise<void> {
   if (!state.doc) return;
+  const { work_id, edition_id } = state.doc.manifest;
   try {
-    state.searchResults = await api.searchWork(state.doc.manifest.work_id, query, state.horizon);
+    state.searchResults = await api.searchWork(work_id, edition_id, query, state.horizon);
     drawRail();
   } catch {
     state.searchResults = null;
@@ -219,10 +234,11 @@ async function refreshSearch(): Promise<void> {
 async function syncRailAndCodex(): Promise<void> {
   if (!state.doc) return;
   const [start, end] = state.visibleRange;
+  const { work_id, edition_id } = state.doc.manifest;
   try {
     const [rail, codex] = await Promise.all([
-      api.getRail(state.doc.manifest.work_id, start, end, state.horizon),
-      api.getCodex(state.doc.manifest.work_id, state.horizon),
+      api.getRail(work_id, edition_id, start, end, state.horizon),
+      api.getCodex(work_id, state.horizon),
     ]);
     state.rail = rail;
     state.codex = codex;
@@ -235,8 +251,9 @@ async function syncRailAndCodex(): Promise<void> {
 async function syncRailOnly(): Promise<void> {
   if (!state.doc) return;
   const [start, end] = state.visibleRange;
+  const { work_id, edition_id } = state.doc.manifest;
   try {
-    state.rail = await api.getRail(state.doc.manifest.work_id, start, end, state.horizon);
+    state.rail = await api.getRail(work_id, edition_id, start, end, state.horizon);
     if (state.railTab === "context") drawRail();
   } catch {
     // Keep last good rail view on transient abort.
@@ -251,9 +268,13 @@ function scheduleRailSync(startOrd: number, endOrd: number): void {
   }, 80);
 }
 
+function leadingBlock(blockId: string): HTMLElement | null {
+  return readerCol.querySelector(`.doc-block[data-ord][data-block-id="${CSS.escape(blockId)}"]`);
+}
+
 function focusBlock(locator: string): void {
   const el =
-    readerCol.querySelector<HTMLElement>(`.doc-block[data-block-id="${CSS.escape(locator)}"]`) ??
+    leadingBlock(locator) ??
     readerCol.querySelector<HTMLElement>(`.doc-block[data-section="${CSS.escape(locator)}"]`);
   if (!el) return;
   showSheet(null);
@@ -323,9 +344,10 @@ function drawMark(doc: DocView): void {
   }
 
   readerCol.querySelector(".ahead-note")?.remove();
-  const lastOrd = doc.blocks[doc.blocks.length - 1]?.ord ?? 0;
-  const isAhead = lastOrd > doc.reading.limit && horizonSelect.value === "read";
-  if (doc.active_section && isAhead && doc.prev_section) {
+  const before = doc.active_section
+    ? doc.chapters[doc.chapters.indexOf(doc.active_section) - 1]
+    : undefined;
+  if (doc.reading.is_ahead && horizonSelect.value === "read" && before) {
     const explanation = finished
       ? `You’ve read to ${escapeHtml(markSelect.selectedOptions[0]?.label ?? finished)}. Names explained after that stay hidden here.`
       : "You haven’t marked any of this book as read, so names stay hidden here.";
@@ -336,7 +358,6 @@ function drawMark(doc: DocView): void {
         <button type="button" class="ctrl-btn">I’ve read up to this chapter</button>
       </aside>`,
     );
-    const before = doc.prev_section;
     readerCol
       .querySelector(".ahead-note button")
       ?.addEventListener("click", () => void moveMark("set", before));
@@ -362,11 +383,14 @@ function showNotice(message: string, undo?: () => void): void {
 async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void> {
   const asked = state.doc;
   if (!asked) return;
+  // A translator's preface is read, but it is no part of the work.
+  if (sectionId !== null && !asked.chapters.includes(sectionId)) return;
   const before = asked.reading;
   let reading;
   try {
     reading = await api.moveMark({
       doc_id: asked.manifest.work_id,
+      edition_id: asked.manifest.edition_id,
       section_id: sectionId,
       mark,
       open_section: asked.active_section,
@@ -382,6 +406,7 @@ async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void>
   const doc = state.doc;
   if (
     doc?.manifest.work_id !== asked.manifest.work_id ||
+    doc.manifest.edition_id !== asked.manifest.edition_id ||
     doc.active_section !== asked.active_section
   ) {
     return;
@@ -436,13 +461,7 @@ function applyHorizonValue(val: string, doc: DocView): void {
   }
 }
 
-function showSelectionBar(sel: {
-  docId: string;
-  blockId: string;
-  startByte: number;
-  endByte: number;
-  exact: string;
-}): void {
+function showSelectionBar(sel: TextSelection): void {
   selectionBar.hidden = false;
   selectionBar.innerHTML = `
     <div class="sel-quote">“${escapeHtml(sel.exact)}”</div>
@@ -477,6 +496,7 @@ function showSelectionBar(sel: {
     if (answer) {
       await api.addCrystallize({
         doc_id: sel.docId,
+        edition_id: sel.editionId,
         block_id: sel.blockId,
         start_byte: sel.startByte,
         end_byte: sel.endByte,
@@ -486,6 +506,7 @@ function showSelectionBar(sel: {
     } else {
       await api.addHighlight({
         doc_id: sel.docId,
+        edition_id: sel.editionId,
         block_id: sel.blockId,
         start_byte: sel.startByte,
         end_byte: sel.endByte,
@@ -499,12 +520,20 @@ function showSelectionBar(sel: {
   });
 }
 
+/** The versions a work opens in: those on screen, or the reader's last choice. */
+function versionsFor(workId: string): string[] {
+  return state.doc?.manifest.work_id === workId
+    ? versionsOnScreen(state.doc)
+    : savedVersions(workId);
+}
+
 async function jumpToPassage(workId: string, locator: string): Promise<void> {
+  const versions = versionsFor(workId);
   try {
-    const pv = await api.getPassage(workId, locator, 0);
+    const pv = await api.getPassage(workId, locator, versions[0]);
     const target = pv.blocks.find((b) => b.id === pv.target_block_id) ?? pv.blocks[0];
     if (target) {
-      await openWork(workId, target.section_id, { focus: target.id });
+      await openWork(workId, target.section_id, { focus: target.id, versions });
       return;
     }
   } catch {
@@ -513,9 +542,66 @@ async function jumpToPassage(workId: string, locator: string): Promise<void> {
   await openWork(workId, undefined, { focus: locator });
 }
 
-function hashOf(doc: DocView): string {
-  const work = `#read/${doc.manifest.work_id}`;
-  return doc.active_section ? `${work}/${doc.active_section}` : work;
+/** The first block of the leading text still on screen, unless the reader is at the top. */
+function blockAtTop(): string | undefined {
+  const topbarPx = 60;
+  if (window.scrollY < topbarPx) return undefined;
+  const columnHeads = readerCol.querySelector(".beside-head")?.getBoundingClientRect().bottom ?? 0;
+  const from = Math.max(topbarPx, columnHeads);
+  const blocks = readerCol.querySelectorAll<HTMLElement>(".doc-block[data-ord]");
+  const top = [...blocks].find((el) => el.getBoundingClientRect().bottom > from);
+  return top?.dataset.blockId;
+}
+
+/** Changes the versions on screen without losing the reader's place. */
+async function showVersions(versions: string[]): Promise<void> {
+  const doc = state.doc;
+  const lead = versions[0];
+  if (!doc || !lead) return;
+  const workId = doc.manifest.work_id;
+  saveVersions(workId, versions);
+
+  let section = doc.active_section;
+  let keepAt = blockAtTop();
+  if (lead !== doc.manifest.edition_id) {
+    section = doc.versions.find((v) => v.edition_id === lead)?.section_id ?? null;
+    const from = doc.blocks.findIndex((b) => b.id === keepAt);
+    const address = doc.blocks
+      .slice(0, from + 1)
+      .map((b) => doc.addresses[b.id])
+      .findLast((a) => a !== undefined);
+    keepAt = undefined;
+    if (address) {
+      const passage = await api.getPassage(workId, address, lead).catch(() => null);
+      const target = passage?.blocks.find((b) => b.id === passage.target_block_id);
+      if (target) {
+        section = doc.active_section && target.section_id;
+        keepAt = target.id;
+      }
+    }
+  }
+  await openWork(workId, section ?? undefined, {
+    versions,
+    keepAt,
+    endFinishesChapter: state.endFinishesChapter,
+  });
+}
+
+function drawVersions(doc: DocView): void {
+  const shown = versionsOnScreen(doc).length;
+  versionsMenu.hidden = doc.versions.length < 2;
+  versionsMenu.querySelector("summary")!.textContent = `${shown} of ${doc.versions.length} versions`;
+  renderVersionList(
+    versionsMenu.querySelector<HTMLElement>(".versions-list")!,
+    doc,
+    (versions) => {
+      if (versions.length === 1) versionsMenu.open = false;
+      void showVersions(versions);
+    },
+  );
+  deskEl.classList.toggle("is-beside", shown > 1);
+  // The margin gives way to more than two columns.
+  deskEl.classList.toggle("is-wide", shown > 2);
 }
 
 function rememberPlace(): void {
@@ -523,8 +609,12 @@ function rememberPlace(): void {
 }
 
 interface OpenOptions {
+  /** Versions to show, the leading one first; the work's base when empty. */
+  versions?: string[];
   /** Block or section to scroll to. */
   focus?: string;
+  /** Block to put at the top of the page, as it was before the versions changed. */
+  keepAt?: string;
   /** Return to where the reader was in the chapter instead of its start. */
   resume?: boolean;
   endFinishesChapter?: boolean;
@@ -534,7 +624,13 @@ async function openWork(
   workId: string,
   sectionId?: string,
   // A followed link is a look at a passage, not a read-through, even if it lands on the last line.
-  { focus, resume = false, endFinishesChapter = !focus }: OpenOptions = {},
+  {
+    versions = versionsFor(workId),
+    focus,
+    keepAt,
+    resume = false,
+    endFinishesChapter = !focus,
+  }: OpenOptions = {},
 ): Promise<void> {
   rememberPlace();
   showSheet(null);
@@ -545,9 +641,18 @@ async function openWork(
     state.cleanupReader = null;
   }
 
-  const sameWork = state.doc?.manifest.work_id === workId;
+  const last = state.doc?.manifest;
+  const sameWork = last?.work_id === workId;
   if (!sameWork) hideNotice();
-  const doc = await api.getDoc(workId, sectionId);
+  let doc: DocView;
+  try {
+    doc = await api.getDoc(workId, versions, sectionId);
+  } catch (err) {
+    // A link or the last choice can name a version or section that is no longer there.
+    if (versions.length === 0 && !sectionId) throw err;
+    saveVersions(workId, []);
+    doc = await api.getDoc(workId, []);
+  }
   state.doc = doc;
   state.docIsStale = false;
   state.endFinishesChapter = endFinishesChapter;
@@ -555,18 +660,19 @@ async function openWork(
 
   const hash = hashOf(doc);
   if (location.hash === `#read/${workId}`) {
-    // The catalogue links to a book; which chapter that means is only known now.
+    // The catalogue links to a book; which chapter and versions that means is only known now.
     history.replaceState(null, "", hash);
   } else if (location.hash !== hash) {
     history.pushState(null, "", hash);
   }
   const chapter = doc.manifest.outline.find((entry) => entry.id === doc.active_section)?.label;
-  hereEl.innerHTML = `<b>${escapeHtml(doc.manifest.title)}</b>${chapter ? `<span>${escapeHtml(chapter)}</span>` : ""}`;
+  hereEl.innerHTML = `<b>${escapeHtml(doc.work.title)}</b>${chapter ? `<span>${escapeHtml(chapter)}</span>` : ""}`;
 
   const before = state.horizon;
   populateHorizonOptions(doc, sameWork ? horizonSelect.value : undefined);
   const movedOn = "ord" in before && "ord" in state.horizon && state.horizon.ord > before.ord;
   renderToc(doc);
+  drawVersions(doc);
 
   const firstOrd = doc.blocks[0]?.ord ?? 0;
   const lastOrd = doc.blocks[doc.blocks.length - 1]?.ord ?? firstOrd;
@@ -586,12 +692,16 @@ async function openWork(
   });
   drawMark(doc);
 
-  if (!focus) {
+  const kept = keepAt && leadingBlock(keepAt);
+  if (kept) {
+    kept.scrollIntoView({ block: "start" });
+  } else if (!focus) {
     window.scrollTo({ top: resume ? (places.get(hash) ?? 0) : 0 });
   }
   await syncRailAndCodex();
   // Going back keeps the list, so opening a hit does not drop the ones after it.
-  if (!sameWork || movedOn) await refreshSearch();
+  const sameText = sameWork && last?.edition_id === doc.manifest.edition_id;
+  if (!sameText || movedOn) await refreshSearch();
 
   if (focus) {
     window.setTimeout(() => focusBlock(focus), 60);
@@ -661,25 +771,26 @@ function showLibrary(library: LibraryOverview): void {
   window.scrollTo({ top: 0 });
 }
 
-/** Shows what the URL names: `#read/<work>/<section>`, `#read/<work>`, or else the library. */
+/** Shows the work, versions, and section the URL names, or else the library. */
 async function route(): Promise<void> {
   const asked = location.hash;
   const library = await api.getLibrary();
   if (location.hash !== asked) return;
 
-  const [, workId, sectionId] = /^#read\/([^/]+)(?:\/(.+))?$/.exec(asked) ?? [];
-  const work = library.docs.find((doc) => doc.work_id === workId);
-  if (!work) {
+  const place = parseHash(asked);
+  if (!place || !library.docs.some((doc) => doc.work_id === place.workId)) {
     showLibrary(library);
     return;
   }
 
-  const section = work.outline.find((entry) => entry.id === sectionId)?.id;
+  const { workId, versions, section } = place;
   const open = state.doc;
-  if (open?.manifest.work_id !== work.work_id) {
+  const sameVersions = (doc: DocView): boolean =>
+    versions.length === 0 || versions.join("+") === versionsOnScreen(doc).join("+");
+  if (open?.manifest.work_id !== workId) {
     state.searchQuery = "";
     state.searchResults = null;
-  } else if (!section || section === open.active_section) {
+  } else if (sameVersions(open) && (!section || section === open.active_section)) {
     // Still loaded, so coming back from the library picks up where the reader left off.
     rememberPlace();
     hideNotice();
@@ -693,7 +804,10 @@ async function route(): Promise<void> {
     window.scrollTo({ top: places.get(hashOf(open)) ?? 0 });
     return;
   }
-  await openWork(work.work_id, section, { resume: true });
+  await openWork(workId, section, {
+    resume: true,
+    ...(versions.length > 0 ? { versions } : {}),
+  });
 }
 
 function showLocation(): void {
@@ -759,8 +873,17 @@ reloadBtn.addEventListener("click", () => {
   void refreshAll();
 });
 
+document.addEventListener("pointerdown", (ev) => {
+  if (!versionsMenu.contains(ev.target as Node)) versionsMenu.open = false;
+});
+
 // Keyboard shortcuts: `[` previous chapter, `]` next chapter when not typing in an input.
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && versionsMenu.open) {
+    versionsMenu.open = false;
+    versionsMenu.querySelector("summary")!.focus();
+    return;
+  }
   if (ev.key === "Escape" && root.dataset.sheet) {
     const opener = document.querySelector<HTMLElement>('#bottombar [aria-expanded="true"]');
     showSheet(null);
