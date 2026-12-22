@@ -388,6 +388,7 @@ fn read_epub<R: Read + Seek>(
         },
         language: None,
         written: None,
+        first_printed: None,
         levels: Vec::new(),
         base: opts.edition_id.clone(),
         details_from: BTreeMap::new(),

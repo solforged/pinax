@@ -22,6 +22,9 @@ pub struct WorkRecord {
     pub language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<String>,
+    /// When it was first printed, which for a letter or a draft may be long after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_printed: Option<String>,
     /// Names of the address levels, outermost first. Empty when the work has no numbering of its
     /// own, and the base version's blocks serve as addresses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

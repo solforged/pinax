@@ -19,6 +19,7 @@ pub enum DetailField {
     Authors,
     Language,
     Written,
+    FirstPrinted,
     Name,
     Contributors,
     Published,
@@ -95,6 +96,9 @@ fn set_in_work(record: &mut WorkRecord, field: DetailField, value: &DetailValue)
         (DetailField::Authors, DetailValue::Names(names)) => record.authors.clone_from(names),
         (DetailField::Language, DetailValue::Text(text)) => record.language = optional(text),
         (DetailField::Written, DetailValue::Text(text)) => record.written = optional(text),
+        (DetailField::FirstPrinted, DetailValue::Text(text)) => {
+            record.first_printed = optional(text);
+        }
         _ => return false,
     }
     true
@@ -155,6 +159,7 @@ fn get_in_work(record: &WorkRecord, field: DetailField) -> Option<DetailValue> {
         DetailField::Authors => Some(DetailValue::Names(record.authors.clone())),
         DetailField::Language => text(&record.language),
         DetailField::Written => text(&record.written),
+        DetailField::FirstPrinted => text(&record.first_printed),
         _ => None,
     }
 }
@@ -215,6 +220,7 @@ pub fn check_changes(
                 DetailField::OriginalTitle
                     | DetailField::Authors
                     | DetailField::Written
+                    | DetailField::FirstPrinted
                     | DetailField::Shelves
                     | DetailField::WhyHere
                     | DetailField::Wikidata
@@ -385,11 +391,12 @@ impl<'a> Corrections<'a> {
 
     /// Every detail of a work, in the order a page shows them.
     pub fn describe_work(&self, record: &WorkRecord) -> Vec<Detail> {
-        const FIELDS: [DetailField; 5] = [
+        const FIELDS: [DetailField; 6] = [
             DetailField::Title,
             DetailField::OriginalTitle,
             DetailField::Authors,
             DetailField::Written,
+            DetailField::FirstPrinted,
             DetailField::Language,
         ];
         let corrected = self.work(record);
@@ -455,6 +462,7 @@ fn name(field: DetailField) -> String {
         DetailField::Authors => "authors",
         DetailField::Language => "language",
         DetailField::Written => "written",
+        DetailField::FirstPrinted => "first_printed",
         DetailField::Name => "name",
         DetailField::Contributors => "contributors",
         DetailField::Published => "published",

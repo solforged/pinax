@@ -30,6 +30,7 @@ export const workRows: [DetailField, string, Exclude<DetailKind, "shelves">][] =
   ["original_title", "Original title", "text"],
   ["authors", "Author", "names"],
   ["written", "Written", "text"],
+  ["first_printed", "First printed", "text"],
   ["language", "Written in", "language"],
 ];
 
