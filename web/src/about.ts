@@ -263,7 +263,7 @@ export function renderAbout(
     ${about.versions.map((version) => renderVersion(work, version, rows)).join("")}
     <section>
       <h2>In your library</h2>
-      <p>Removing this work${count === 1 ? "" : " takes out every version, but"} keeps your notes and its codex entries. Its files go to the “removed” folder in your library.</p>
+      <p>Removing this work${count === 1 ? "" : " takes out every version, but"} keeps your notes and its codex entries. You can put it back from the end of the Library page.</p>
       <div class="name-answers">
         <button type="button" class="ctrl-btn" data-add-version>Add another version</button>
         <button type="button" class="ctrl-btn" data-remove="">Remove this work</button>

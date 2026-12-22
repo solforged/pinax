@@ -54,7 +54,7 @@ pub use resolve::{
 };
 pub use search::{SearchHitBlock, Snippet, fold_text};
 pub use shelf::Works;
-pub use store::{LibraryStore, StoreError};
+pub use store::{LibraryStore, Obstacle, RemovedBook, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};
 pub use wikidata::{WikidataItem, check_wikidata_names, wikidata_ids};
 pub use works::{

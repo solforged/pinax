@@ -400,6 +400,19 @@ export interface AboutWork {
   versions: AboutVersion[];
 }
 
+export interface RemovedBook {
+  id: string;
+  removed_at: string;
+  work_id: string;
+  title: string;
+  authors: string[];
+  /** Whether the whole work was removed, or only one version of it. */
+  is_whole: boolean;
+  versions: VersionSummary[];
+  /** Why it cannot go back as the library is now; `no_version` names one it is lined up with. */
+  obstacle: "in_library" | "no_work" | { no_version: string } | null;
+}
+
 /** What an EPUB holds, before anything of it is added. */
 export interface BookCheck {
   title: string;
