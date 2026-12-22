@@ -1,5 +1,6 @@
 mod add;
 mod serve;
+mod suggest;
 mod wikidata;
 
 use chrono::Utc;
@@ -91,6 +92,13 @@ enum Commands {
         /// Version to compare it with, as for `ingest --align-via`.
         #[arg(long, value_name = "EDITION_ID")]
         via: String,
+    },
+    /// Look for quotations of a work in the others, and keep them as suggestions to check.
+    SuggestQuotes {
+        work_id: String,
+        /// Work to look in, in place of all of them (repeatable).
+        #[arg(long = "in", value_name = "WORK_ID")]
+        readers: Vec<String>,
     },
     /// Import the versions of a work from texts built by Glossa.
     IngestGlossa {
@@ -405,6 +413,16 @@ fn main() -> ExitCode {
         };
     }
 
+    if let Commands::SuggestQuotes { work_id, readers } = &cli.command {
+        return match suggest::suggest_quotes(&store, work_id, readers) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("pinax suggest-quotes: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     if let Commands::IngestGlossa { recipe, glossa } = &cli.command {
         return match ingest_glossa(&store, recipe, glossa) {
             Ok(()) => ExitCode::SUCCESS,
@@ -450,6 +468,7 @@ fn main() -> ExitCode {
     match cli.command {
         Commands::Ingest { .. }
         | Commands::Align { .. }
+        | Commands::SuggestQuotes { .. }
         | Commands::IngestGlossa { .. }
         | Commands::Serve { .. } => unreachable!(),
         Commands::Validate { json, wikidata } => {
