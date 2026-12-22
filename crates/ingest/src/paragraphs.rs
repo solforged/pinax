@@ -22,6 +22,9 @@ const ENOUGH_WORDS: f32 = 12.0;
 const HEADING_WITH_TEXT: f32 = 20.0;
 /// How far a match may stray from an even pace through a chapter, in paragraphs.
 const MAX_STRAY: usize = 25;
+/// In a long stretch it may be one in this many of them. Chapters whose names are in two languages
+/// have no ids in common, and the whole book is then one stretch. *Zarathustra* needs one in 100.
+const LONG_STRAY: usize = 50;
 
 /// Words are told apart by this much of them, which leaves most endings out.
 const STEM: usize = 6;
@@ -214,11 +217,11 @@ impl<'a> Side<'a> {
     }
 
     fn are_headings(&self, at: &Range<usize>) -> bool {
-        self.blocks[at.clone()].iter().all(|b| b.kind == BlockKind::Heading)
+        self.blocks[at.clone()].iter().all(is_heading)
     }
 
     fn has_headings(&self, at: &Range<usize>) -> bool {
-        self.blocks[at.clone()].iter().any(|b| b.kind == BlockKind::Heading)
+        self.blocks[at.clone()].iter().any(is_heading)
     }
 
     /// For each block, how surely it translates each word of `other`.
@@ -239,6 +242,13 @@ impl<'a> Side<'a> {
         }
         table
     }
+}
+
+/// Some versions print the number of a section as a heading, and others as a line of text.
+fn is_heading(block: &Block) -> bool {
+    let number = block.text.trim().trim_end_matches('.');
+    block.kind == BlockKind::Heading
+        || !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// How many of the words of `blocks` the other version's `beside` translates, each counted by how
@@ -294,7 +304,7 @@ fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
     };
 
     let shapes = shapes();
-    let stray = MAX_STRAY.max(n.abs_diff(m) + 20);
+    let stray = MAX_STRAY.max(n.abs_diff(m) + 20).max(n.max(m) / LONG_STRAY);
     let mut best = vec![vec![f32::INFINITY; m + 1]; n + 1];
     let mut came_by = vec![vec![0usize; m + 1]; n + 1];
     best[0][0] = 0.0;
@@ -407,6 +417,17 @@ mod tests {
             &[("c1", &["# I", &lang, "— Нет.", "— Нет.", &lang, LANG, &lang, &lang])],
         );
         assert!(left_out.contains(&(3..4, 3..3)), "{left_out:?}");
+    }
+
+    #[test]
+    fn a_number_is_matched_whether_or_not_it_is_a_heading() {
+        assert_eq!(
+            found(
+                &[("c1", &["# I", "# 1.", LONG, "# 2.", LONG])],
+                &[("c1", &["# I", "1.", LANG, "2.", LANG])],
+            ),
+            [(0..1, 0..1), (1..2, 1..2), (2..3, 2..3), (3..4, 3..4), (4..5, 4..5)]
+        );
     }
 
     #[test]
