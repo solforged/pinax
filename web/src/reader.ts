@@ -222,17 +222,19 @@ function renderPiece(text: TextView, piece: Piece, isLeading: boolean, margin = 
     </div>`;
 }
 
-/** An address worked out by comparison may be a few lines off, and says so. */
-export function addressIn(text: TextView, blockId: string): string | undefined {
-  const address = text.addresses[blockId];
-  return address && text.manifest.places?.source === "aligned" ? `~${address}` : address;
+/** Where a block of the leading text is in a numbered work. One worked out by comparison may be a
+ * few lines off, and says so. */
+export function addressIn(doc: DocView, blockId: string): string | undefined {
+  if (!doc.work.levels) return undefined;
+  const address = doc.addresses[blockId];
+  return address && doc.manifest.places?.source === "aligned" ? `~${address}` : address;
 }
 
 function highlightCount(count: number, where: string): string {
   return count > 0 ? `<span class="margin-hl" title="Highlights ${where}">⸖ ${count}</span>` : "";
 }
 
-function renderMargin(text: TextView, block: Block): string {
+function renderMargin(text: DocView, block: Block): string {
   const place = block.cite ?? addressIn(text, block.id);
   return `
     <div class="block-margin">
@@ -283,7 +285,7 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
       return `
         <section class="beside-row">
           <div class="row-place">
-            <button type="button" class="row-address" aria-expanded="false">${escapeHtml(row.address ?? "")}<span class="row-more"> Compare</span></button>
+            <button type="button" class="row-address" aria-expanded="false">${escapeHtml((doc.work.levels && row.address) || "")}<span class="row-more"> Compare</span></button>
             ${highlightCount(highlightsIn(row), "saved in another version")}
           </div>
           ${cells}

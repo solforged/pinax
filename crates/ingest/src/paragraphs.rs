@@ -1,0 +1,470 @@
+//! Matches the paragraphs of two versions of a work that has no numbering, whatever their
+//! languages.
+//!
+//! Paragraphs are matched in order, first by length alone: a long one is long in any language.
+//! That is right nearly everywhere, so words that then keep turning up together are mostly
+//! translations of each other, and a second pass uses them to settle the rest. Of the Russian
+//! *Crime and Punishment*, nine paragraphs in ten match one of Garnett's, and of those about one
+//! in two hundred is wrong.
+
+use pinax_protocol::{Block, BlockKind};
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+
+/// The most paragraphs one may be split into. Garnett makes ten of some of Dostoevsky's.
+const MAX_SPLIT: usize = 12;
+/// The most a difference in length can count against a match.
+const MAX_LENGTH_COST: f32 = 25.0;
+/// What a match gains when each word on both sides has its sure translation on the other.
+const WORDS_GAIN: f32 = 14.0;
+/// Below this many words, what they gain counts for less.
+const ENOUGH_WORDS: f32 = 12.0;
+const HEADING_WITH_TEXT: f32 = 20.0;
+/// How far a match may stray from an even pace through a chapter, in paragraphs.
+const MAX_STRAY: usize = 25;
+
+/// Words are told apart by this much of them, which leaves most endings out.
+const STEM: usize = 6;
+/// How often two words must turn up together, and in what share of the places either does.
+const MIN_TOGETHER: u32 = 2;
+const MIN_STRENGTH: f32 = 0.15;
+/// Longer pairs of passages say little about which word goes with which.
+const MAX_WORD_PAIRS: usize = 2500;
+
+/// Neighboring blocks of two versions with the same text. Either side may be empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Match {
+    pub known: Range<usize>,
+    pub own: Range<usize>,
+}
+
+/// Matches all blocks of two versions, in order.
+pub(crate) fn match_paragraphs(known: &[Block], own: &[Block]) -> Vec<Match> {
+    let stretches = shared_stretches(known, own);
+    let (known_words, own_words) = (word_ids(known), word_ids(own));
+    let match_all = |lexicon: &Lexicon| -> Vec<Match> {
+        stretches
+            .iter()
+            .flat_map(|stretch| {
+                let (k, o) = (stretch.known.clone(), stretch.own.clone());
+                let (known, own) = (&known[k.clone()], &own[o.clone()]);
+                if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
+                    return vec![stretch.clone()];
+                }
+                let known = Side::new(known, &known_words[k.clone()]);
+                let own = Side::new(own, &own_words[o.clone()]);
+                match_stretch(&known, &own, lexicon)
+                    .into_iter()
+                    .map(|m| Match {
+                        known: k.start + m.known.start..k.start + m.known.end,
+                        own: o.start + m.own.start..o.start + m.own.end,
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let by_length = match_all(&Lexicon::default());
+    match_all(&Lexicon::learn(&by_length, &known_words, &own_words))
+}
+
+/// Cuts both versions at the chapters they share. A preface only one of them has, or a chapter
+/// that one divides further, then stays within its own stretch.
+fn shared_stretches(known: &[Block], own: &[Block]) -> Vec<Match> {
+    let starts = |blocks: &[Block]| -> Vec<(String, usize)> {
+        (0..blocks.len())
+            .filter(|&i| i == 0 || blocks[i - 1].section_id != blocks[i].section_id)
+            .map(|i| (blocks[i].section_id.clone(), i))
+            .collect()
+    };
+    let own_starts: HashMap<String, usize> = starts(own).into_iter().collect();
+    let mut cuts = vec![(0, 0)];
+    for (id, at) in starts(known) {
+        if let Some(&own_at) = own_starts.get(&id)
+            && own_at >= cuts[cuts.len() - 1].1
+        {
+            cuts.push((at, own_at));
+        }
+    }
+    cuts.push((known.len(), own.len()));
+    cuts.windows(2)
+        .map(|pair| Match {
+            known: pair[0].0..pair[1].0,
+            own: pair[0].1..pair[1].1,
+        })
+        .filter(|m| !m.known.is_empty() || !m.own.is_empty())
+        .collect()
+}
+
+/// Each edition has notes of its own, which do not match up.
+fn has_only_notes(known: &[Block], own: &[Block]) -> bool {
+    [known, own].iter().any(|blocks| {
+        blocks.iter().any(|b| b.kind == BlockKind::Footnote)
+            && blocks
+                .iter()
+                .all(|b| matches!(b.kind, BlockKind::Footnote | BlockKind::Heading))
+    })
+}
+
+/// The words of each block, as numbers. Short ones are too common to tell anything by.
+fn word_ids(blocks: &[Block]) -> Vec<Vec<u32>> {
+    let mut ids: HashMap<String, u32> = HashMap::new();
+    blocks
+        .iter()
+        .map(|block| {
+            block
+                .text
+                .to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| word.chars().nth(2).is_some())
+                .map(|word| {
+                    let next = ids.len() as u32;
+                    *ids.entry(word.chars().take(STEM).collect()).or_insert(next)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Words that turn up in matching passages, and how surely, from 0 to 1, they do so together.
+#[derive(Default)]
+struct Lexicon {
+    by_known: HashMap<u32, Vec<(u32, f32)>>,
+    by_own: HashMap<u32, Vec<(u32, f32)>>,
+}
+
+impl Lexicon {
+    fn learn(matches: &[Match], known: &[Vec<u32>], own: &[Vec<u32>]) -> Self {
+        let mut known_in: HashMap<u32, u32> = HashMap::new();
+        let mut own_in: HashMap<u32, u32> = HashMap::new();
+        let mut together: HashMap<(u32, u32), u32> = HashMap::new();
+        for Match { known: k, own: o } in matches {
+            if k.is_empty() || o.is_empty() {
+                continue;
+            }
+            let ours: HashSet<u32> = own[o.clone()].iter().flatten().copied().collect();
+            let theirs: HashSet<u32> = known[k.clone()].iter().flatten().copied().collect();
+            for word in &theirs {
+                *known_in.entry(*word).or_default() += 1;
+            }
+            for word in &ours {
+                *own_in.entry(*word).or_default() += 1;
+            }
+            if ours.len() * theirs.len() <= MAX_WORD_PAIRS {
+                for x in &theirs {
+                    for y in &ours {
+                        *together.entry((*x, *y)).or_default() += 1;
+                    }
+                }
+            }
+        }
+
+        let mut lexicon = Self::default();
+        for ((x, y), count) in together {
+            let strength = 2.0 * count as f32 / (known_in[&x] + own_in[&y]) as f32;
+            if count >= MIN_TOGETHER && strength >= MIN_STRENGTH {
+                lexicon.by_known.entry(x).or_default().push((y, strength));
+                lexicon.by_own.entry(y).or_default().push((x, strength));
+            }
+        }
+        lexicon
+    }
+}
+
+/// One version's part of a stretch.
+struct Side<'a> {
+    blocks: &'a [Block],
+    /// Letters before each block, and in all.
+    letters: Vec<f32>,
+    /// Words of each block, numbered from 0 within the stretch.
+    words: Vec<Vec<usize>>,
+    /// Those numbers, by the word's own.
+    numbers: HashMap<u32, usize>,
+}
+
+impl<'a> Side<'a> {
+    fn new(blocks: &'a [Block], ids: &[Vec<u32>]) -> Self {
+        let mut letters = vec![0.0];
+        let mut total = 0.0;
+        for block in blocks {
+            total += block.text.chars().count() as f32;
+            letters.push(total);
+        }
+        let mut numbers: HashMap<u32, usize> = HashMap::new();
+        let words = ids
+            .iter()
+            .map(|ids| {
+                ids.iter()
+                    .map(|id| {
+                        let next = numbers.len();
+                        *numbers.entry(*id).or_insert(next)
+                    })
+                    .collect()
+            })
+            .collect();
+        Self {
+            blocks,
+            letters,
+            words,
+            numbers,
+        }
+    }
+
+    fn letters_in(&self, at: &Range<usize>) -> f32 {
+        self.letters[at.end] - self.letters[at.start]
+    }
+
+    fn are_headings(&self, at: &Range<usize>) -> bool {
+        self.blocks[at.clone()].iter().all(|b| b.kind == BlockKind::Heading)
+    }
+
+    fn has_headings(&self, at: &Range<usize>) -> bool {
+        self.blocks[at.clone()].iter().any(|b| b.kind == BlockKind::Heading)
+    }
+
+    /// For each block, how surely it translates each word of `other`.
+    fn translates(&self, other: &Side, pairs: &HashMap<u32, Vec<(u32, f32)>>) -> Vec<Vec<f32>> {
+        let mut table = vec![vec![0.0f32; other.numbers.len()]; self.blocks.len()];
+        let mut found_as: Vec<Vec<(usize, f32)>> = vec![Vec::new(); self.numbers.len()];
+        for (id, number) in &self.numbers {
+            for (word, strength) in pairs.get(id).into_iter().flatten() {
+                if let Some(theirs) = other.numbers.get(word) {
+                    found_as[*number].push((*theirs, *strength));
+                }
+            }
+        }
+        for (row, words) in table.iter_mut().zip(&self.words) {
+            for (theirs, strength) in words.iter().flat_map(|word| &found_as[*word]) {
+                row[*theirs] = row[*theirs].max(*strength);
+            }
+        }
+        table
+    }
+}
+
+/// How many of the words of `blocks` the other version's `beside` translates, each counted by how
+/// surely.
+fn translated(blocks: &[Vec<usize>], beside: &[Vec<f32>]) -> f32 {
+    blocks
+        .iter()
+        .flatten()
+        .map(|word| beside.iter().map(|row| row[*word]).fold(0.0, f32::max))
+        .sum()
+}
+
+/// How many paragraphs of each version may be matched to each other, and how unusual that is.
+fn shapes() -> Vec<(usize, usize, f32)> {
+    let mut shapes = vec![(1, 1, 0.0), (1, 0, 6.0), (0, 1, 6.0)];
+    // The same stretch, cut at other points.
+    shapes.extend([(2, 2, 4.5), (2, 3, 5.5), (3, 2, 5.5), (3, 3, 6.5)]);
+    for parts in 2..=MAX_SPLIT {
+        let rarity = match parts {
+            2 => 2.5,
+            3 => 4.0,
+            _ => 3.0 + 0.5 * parts as f32,
+        };
+        shapes.extend([(1, parts, rarity), (parts, 1, rarity)]);
+    }
+    shapes
+}
+
+/// Finds the likeliest way to match every block of a stretch in order.
+fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
+    let (n, m) = (known.blocks.len(), own.blocks.len());
+    let scale = own.letters[m].max(1.0) / known.letters[n].max(1.0);
+    let has_words = !lexicon.by_known.is_empty();
+    let known_translates = known.translates(own, &lexicon.by_known);
+    let own_translates = own.translates(known, &lexicon.by_own);
+
+    let cost = |k: Range<usize>, o: Range<usize>| -> f32 {
+        let (x, y) = (known.letters_in(&k) * scale, own.letters_in(&o));
+        let mut cost = ((x - y).powi(2) / (3.4 * (x + y) + 30.0) / 2.0).min(MAX_LENGTH_COST);
+        if known.has_headings(&k) != own.has_headings(&o)
+            || known.are_headings(&k) != own.are_headings(&o)
+        {
+            cost += HEADING_WITH_TEXT;
+        }
+        let (known_words, own_words) = (&known.words[k.clone()], &own.words[o.clone()]);
+        let count = known_words.iter().chain(own_words).map(Vec::len).sum::<usize>() as f32;
+        if has_words && count > 0.0 {
+            let found = translated(own_words, &known_translates[k])
+                + translated(known_words, &own_translates[o]);
+            cost -= WORDS_GAIN * found / count * (count / ENOUGH_WORDS).min(1.0);
+        }
+        cost
+    };
+
+    let shapes = shapes();
+    let stray = MAX_STRAY.max(n.abs_diff(m) + 20);
+    let mut best = vec![vec![f32::INFINITY; m + 1]; n + 1];
+    let mut came_by = vec![vec![0usize; m + 1]; n + 1];
+    best[0][0] = 0.0;
+    for i in 0..=n {
+        let even = i * m / n;
+        for j in even.saturating_sub(stray)..=(even + stray).min(m) {
+            if best[i][j].is_infinite() {
+                continue;
+            }
+            for (shape, &(di, dj, rarity)) in shapes.iter().enumerate() {
+                let (to_i, to_j) = (i + di, j + dj);
+                if to_i > n || to_j > m {
+                    continue;
+                }
+                let mut through = best[i][j] + rarity;
+                if di > 0 && dj > 0 {
+                    through += cost(i..to_i, j..to_j);
+                }
+                if through < best[to_i][to_j] {
+                    best[to_i][to_j] = through;
+                    came_by[to_i][to_j] = shape;
+                }
+            }
+        }
+    }
+
+    let mut matches = Vec::new();
+    let (mut i, mut j) = (n, m);
+    while (i, j) != (0, 0) {
+        let (di, dj, _) = shapes[came_by[i][j]];
+        matches.push(Match {
+            known: i - di..i,
+            own: j - dj..j,
+        });
+        (i, j) = (i - di, j - dj);
+    }
+    matches.reverse();
+    matches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks(sections: &[(&str, &[&str])]) -> Vec<Block> {
+        let texts = sections
+            .iter()
+            .flat_map(|(section, texts)| texts.iter().map(move |text| (section, text)));
+        (0..)
+            .zip(texts)
+            .map(|(ord, (section, text))| {
+                let (kind, text) = match (text.strip_prefix("# "), text.strip_prefix("^ ")) {
+                    (Some(heading), _) => (BlockKind::Heading, heading),
+                    (_, Some(note)) => (BlockKind::Footnote, note),
+                    _ => (BlockKind::Paragraph, *text),
+                };
+                Block {
+                    id: format!("b{ord}"),
+                    ord,
+                    section_id: (*section).to_owned(),
+                    kind,
+                    text: text.to_owned(),
+                    inline_marks: Vec::new(),
+                    cite: None,
+                    page_milestone: None,
+                    asset_ref: None,
+                }
+            })
+            .collect()
+    }
+
+    fn found(known: &[(&str, &[&str])], own: &[(&str, &[&str])]) -> Vec<(Range<usize>, Range<usize>)> {
+        match_paragraphs(&blocks(known), &blocks(own))
+            .into_iter()
+            .map(|m| (m.known, m.own))
+            .collect()
+    }
+
+    const LONG: &str = "He walked for a long time along the canal without noticing where he was \
+                        going, and only at the bridge did he stop to look down at the dark water.";
+    const LANG: &str = "Он долго шёл вдоль канавы, не замечая, куда идёт, и только на мосту \
+                        остановился, чтобы посмотреть вниз, на тёмную воду под собой.";
+
+    #[test]
+    fn paragraphs_that_a_translator_split_joined_or_left_out_are_found() {
+        let (long, lang) = (LONG.repeat(2), LANG.repeat(2));
+        let (longest, joined) = (LONG.repeat(6), LANG.repeat(4));
+        assert_eq!(
+            found(
+                &[("c1", &["# I", "“No.”", &long, &long, "“No.”", &longest, "“No.”"])],
+                &[("c1", &["# I", "— Нет.", &joined, "— Нет.", LANG, LANG, LANG, LANG, LANG,
+                    LANG, "— Нет."])],
+            ),
+            [
+                (0..1, 0..1),
+                (1..2, 1..2),
+                (2..4, 2..3), // Joined.
+                (4..5, 3..4),
+                (5..6, 4..10), // Split.
+                (6..7, 10..11),
+            ]
+        );
+        let cut_elsewhere = found(
+            &[("c1", &["# I", "“No.”", &longest, LONG, LONG, "“No.”"])],
+            &[("c1", &["# I", "— Нет.", LANG, LANG, &LANG.repeat(6), "— Нет."])],
+        );
+        assert!(cut_elsewhere.contains(&(2..5, 2..5)), "{cut_elsewhere:?}");
+        let left_out = found(
+            &[("c1", &["# I", &long, "“No.”", &longest, "“No.”", &long, LONG, &long, &long])],
+            &[("c1", &["# I", &lang, "— Нет.", "— Нет.", &lang, LANG, &lang, &lang])],
+        );
+        assert!(left_out.contains(&(3..4, 3..3)), "{left_out:?}");
+    }
+
+    #[test]
+    fn words_met_elsewhere_in_the_book_tell_lines_of_one_length_apart() {
+        // The first chapter teaches the words. In the second, one of three like lines is missing.
+        let known: &[(&str, &[&str])] = &[
+            ("c1", &["# I", "The horse sleeps.", "The river sleeps.", "The candle burns.",
+                "The horse drinks.", "The river rises.", "The candle falls."]),
+            ("c2", &["# II", "A horse again?", "A river again?", "A candle again?"]),
+        ];
+        let own = |second: &'static [&'static str]| -> Vec<(&'static str, &'static [&'static str])> {
+            vec![
+                ("c1", &["# I", "Лошадь спит себе.", "Речка спит себе.", "Свечка горит вот.",
+                    "Лошадь пьёт воду.", "Речка растёт вот.", "Свечка падает вот."]),
+                ("c2", second),
+            ]
+        };
+        // The horse is block 8, the river 9 and the candle 10.
+        let is_beside = |second, line: usize, counterpart: usize| {
+            found(known, &own(second))
+                .iter()
+                .any(|(known, own)| own.contains(&line) && known.contains(&counterpart))
+        };
+        let river_and_candle = &["# II", "Опять речка тут?", "Опять свечка тут?"];
+        assert!(is_beside(river_and_candle, 8, 9) && is_beside(river_and_candle, 9, 10));
+        let horse_and_river = &["# II", "Опять лошадь тут?", "Опять речка тут?"];
+        assert!(is_beside(horse_and_river, 8, 8) && is_beside(horse_and_river, 9, 9));
+    }
+
+    #[test]
+    fn what_only_one_version_has_stays_out_of_the_chapters_beside_it() {
+        assert_eq!(
+            found(
+                &[
+                    ("preface", &["# Preface", LONG, LONG]),
+                    ("c1", &["# I", LONG]),
+                    ("epilogue", &["# Epilogue", "# I", LONG, "# II", "“Who is there?”"]),
+                    ("endnotes", &["# Notes", "^ The canal."]),
+                ],
+                &[
+                    ("c1", &["# I", LANG]),
+                    ("epilogue", &["# Эпилог"]),
+                    ("epilogue-1", &["# I", LANG]),
+                    ("epilogue-2", &["# II", "— Кто там?"]),
+                    ("endnotes", &["# Примечания", "^ Канава.", "^ Мост.", "^ Вода."]),
+                ],
+            ),
+            [
+                (0..3, 0..0),
+                (3..4, 0..1),
+                (4..5, 1..2),
+                (5..6, 2..3),
+                (6..7, 3..4),
+                (7..8, 4..5),
+                (8..9, 5..6),
+                (9..10, 6..7),
+                (10..12, 7..11),
+            ]
+        );
+    }
+}
