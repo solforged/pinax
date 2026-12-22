@@ -3,7 +3,7 @@ use pinax_protocol::{
     Block, BlockKind, CanonicalDoc, DualKeyAnchor, FindQuery, HorizonCursor, HorizonFacet, InlineLink,
     LibraryState, LibraryStore, MarkMove, Mention, MnemeCard, MnemeCardKind, NameAnswer, NodeId,
     NoteChange, NoteContent, NoteError, OkfPage,
-    OpenError, OpenWork, OutlineEntry, PlaceRow, PlacesInfo, Provenance, Quotation, QuoteUse,
+    OpenError, OpenWork, OutlineEntry, PerspectiveView, PlaceRow, PlacesInfo, Provenance, Quotation, QuoteUse,
     RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
     ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
     check_note_change, describe_entry, find_in_library, list_entries, list_notes, names_to_check,
@@ -1386,4 +1386,103 @@ fn looking_across_books_stops_at_the_mark_in_each() {
     assert_eq!(editions(&[]), (english.clone(), 1, 2, vec![german.clone()]));
     assert_eq!(editions(&[(MARX, &german)]), (german, 1, 2, vec![english]));
     assert_eq!(find(&library, "  ", &[]), (vec![], vec![]));
+}
+
+#[test]
+fn perspectives_stand_side_by_side_and_wait_for_what_is_ahead() {
+    const KOLAKOWSKI: &str = "kolakowski-v1-codex";
+    let mut library = load_fixture_store().load().unwrap();
+    let id = |raw: &str| raw.parse::<NodeId>().unwrap();
+    let (praxis, marx) = (id("local:praxis"), id("wd:Q9061"));
+    let ids = |views: &[PerspectiveView]| -> Vec<String> {
+        views.iter().map(|view| format!("{} {}", view.siglum, view.id)).collect()
+    };
+
+    // The same reading as another model tells it, and a later one by the same holder.
+    let mut other = library.overlays[KOLAKOWSKI].clone();
+    other.manifest.overlay_id = "other-model".into();
+    other.manifest.compiler.as_mut().unwrap().models = vec!["other".into()];
+    (other.nodes, other.edges, other.anchors) = (vec![], vec![], vec![]);
+    other.perspectives.retain(|p| p.holder == marx);
+    let mut later = other.perspectives[0].clone();
+    (later.id, later.dated) = ("marx-1881".into(), Some("1881-03".parse().unwrap()));
+    other.perspectives.push(later);
+    library.overlays.insert("other-model".into(), other);
+    place_anchors(&mut library);
+
+    let entry = describe_entry(&library, &praxis).unwrap();
+    assert_eq!(
+        ids(&entry.perspectives),
+        ["MAR marx-1845", "MAR marx-1845", "MAR marx-1881", "FEU feuerbach-contemplation"]
+    );
+    let writers: Vec<_> = entry.perspectives.iter().map(|p| p.written_by[0].as_str()).collect();
+    assert_eq!(writers, ["fixture-seed", "other", "other", "fixture-seed"]);
+    let evidence = &entry.perspectives[0].evidence[0];
+    assert_eq!(evidence.quote, "the point is to change it");
+    assert_eq!(evidence.place.as_ref().unwrap().block_id, "th11");
+    assert!(entry.holds.is_empty() && entry.wrote.is_empty());
+
+    // A person's page has what they wrote and what they hold.
+    let page = describe_entry(&library, &marx).unwrap();
+    assert_eq!(page.wrote, ["marx-theses-on-feuerbach"]);
+    assert_eq!(ids(&page.holds), ["MAR marx-1845", "MAR marx-1845", "MAR marx-1881"]);
+    assert_eq!(page.holds[0].subject.node_id, praxis);
+
+    // Another person of that name makes the author unknown.
+    let mut namesake = library.clone();
+    let nodes = &mut namesake.overlays.get_mut(KOLAKOWSKI).unwrap().nodes;
+    let hegel = nodes.iter_mut().find(|node| node.id == id("wd:Q9235")).unwrap();
+    hegel.aliases.push("KARL  MARX".into());
+    assert!(describe_entry(&namesake, &marx).unwrap().wrote.is_empty());
+
+    // The codex may give a siglum. Otherwise it comes from the name.
+    for (label, given, siglum) in [
+        ("Thales of Miletus", None, "THA"),
+        ("Seneca the Younger", None, "SEN"),
+        ("Claude Opus 5", None, "OPU"),
+        ("Neue Marx-Lektüre", Some("NML"), "NML"),
+    ] {
+        let nodes = &mut namesake.overlays.get_mut(KOLAKOWSKI).unwrap().nodes;
+        let node = nodes.iter_mut().find(|node| node.id == marx).unwrap();
+        (node.label, node.siglum) = (label.into(), given.map(str::to_owned));
+        let page = describe_entry(&namesake, &marx).unwrap();
+        assert_eq!(page.holds[0].siglum, siglum, "{label}");
+    }
+
+    // How a character comes to see things says where the novel goes.
+    let mut novel = library.clone();
+    let alyosha = id("work:brothers-karamazov/alexei-karamazov");
+    novel.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives[0].holder = alyosha.clone();
+    let ahead = |library: &LibraryState, id: &NodeId| {
+        let entry = describe_entry(library, id).unwrap();
+        (entry.perspectives.len(), entry.holds.len(), entry.perspectives_ahead)
+    };
+    assert_eq!(ahead(&novel, &praxis), (3, 0, 1));
+    assert_eq!(ahead(&novel, &alyosha), (0, 0, 1));
+    let last = novel.base(BK).unwrap().blocks.last().unwrap().id.clone();
+    move_mark(&mut novel, 10, &last, MarkMove::Set);
+    assert_eq!(ahead(&novel, &praxis), (4, 0, 0));
+    assert_eq!(ahead(&novel, &alyosha), (0, 1, 0));
+
+    // Evidence whose words are gone is set aside, and the reading stays.
+    let mut stale = load_fixture_store().load().unwrap();
+    let readings = &mut stale.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives;
+    readings[1].evidence[0].anchor.quote.exact = "words that are nowhere".into();
+    assert_eq!(validate_library(&stale).errors(), 1);
+    place_anchors(&mut stale);
+    assert!(stale.unplaced.iter().any(|anchor| anchor.anchor_id == "marx-1845"));
+    let entry = describe_entry(&stale, &praxis).unwrap();
+    assert_eq!((entry.perspectives.len(), entry.perspectives[0].evidence.len()), (2, 0));
+    assert_eq!(entry.perspectives[1].evidence.len(), 1);
+
+    let mut broken = load_fixture_store().load().unwrap();
+    let readings = &mut broken.overlays.get_mut(KOLAKOWSKI).unwrap().perspectives;
+    readings[0].holder = id("local:nobody");
+    readings[0].criteria.insert("Break date".into(), "1845".into());
+    readings[0].source = None;
+    readings[1].id = readings[0].id.clone();
+    readings[1].gist.push_str(" [Ghost](node:local:ghost)");
+    readings[1].body_file = Some("bodies/none.md".into());
+    let report = validate_library(&broken);
+    assert_eq!((report.errors(), report.warnings()), (5, 1), "{:?}", report.issues);
 }

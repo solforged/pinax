@@ -242,6 +242,53 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
             }
         }
 
+        // Validate perspectives.
+        let mut seen_perspective_ids = BTreeSet::new();
+        for perspective in &overlay.perspectives {
+            let scope = format!("{scope}:perspective:{}", perspective.id);
+            if !seen_perspective_ids.insert(perspective.id.as_str()) {
+                report.error(&scope, "duplicate perspective id");
+            }
+            for (part, id) in [
+                ("holder", &perspective.holder),
+                ("subject", &perspective.subject),
+            ] {
+                if !known_nodes.contains(id) {
+                    report.error(&scope, format!("{part} is unknown node '{id}'"));
+                }
+            }
+            if perspective.source.is_none() {
+                report.warn(&scope, "does not say where the holder says so");
+            }
+            for key in perspective.criteria.keys().filter(|key| !is_valid_id(key)) {
+                report.error(&scope, format!("invalid criterion '{key}'"));
+            }
+            let body = perspective.body_file.as_ref().and_then(|path| {
+                let body = overlay.bodies.get(path);
+                if body.is_none() {
+                    report.error(&scope, format!("missing body_file '{path}'"));
+                }
+                body
+            });
+            let texts = std::iter::once(&perspective.gist)
+                .chain(&perspective.source)
+                .chain(perspective.criteria.values())
+                .chain(body);
+            for text in texts {
+                validate_markdown_links(
+                    text,
+                    &scope,
+                    library,
+                    &known_nodes,
+                    &known_wiki,
+                    &mut report,
+                );
+            }
+            for piece in &perspective.evidence {
+                validate_anchor(&scope, &piece.anchor, library, &mut report);
+            }
+        }
+
         // Validate span anchors.
         let mut seen_anchor_ids = BTreeSet::new();
         for span in &overlay.anchors {

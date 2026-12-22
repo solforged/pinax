@@ -4,6 +4,7 @@
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::notes::{NoteContent, NotePlace, list_notes};
+use crate::perspectives::{PerspectiveView, find_perspectives, works_by};
 use crate::resolve::{
     ResolvedCard, node_kind_rank, resolve_node_at_marks, resolve_reading_position,
 };
@@ -118,6 +119,14 @@ pub struct Connection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryView {
     pub card: ResolvedCard,
+    /// How others read this entry, oldest first.
+    pub perspectives: Vec<PerspectiveView>,
+    /// How this entry, as a person or a school, reads others.
+    pub holds: Vec<PerspectiveView>,
+    /// Perspectives of either kind that would tell the reader what is still ahead.
+    pub perspectives_ahead: usize,
+    /// Ids of the works this person wrote, oldest first.
+    pub wrote: Vec<String>,
     pub works: Vec<MentionsInWork>,
     pub connections: Vec<Connection>,
     /// Books that use its name, where the reader has not said whether they mean it.
@@ -130,13 +139,22 @@ pub fn describe_entry(library: &LibraryState, node_id: &NodeId) -> Option<EntryV
     if card.spoiler_gated {
         return Some(EntryView {
             card,
+            perspectives: Vec::new(),
+            holds: Vec::new(),
+            perspectives_ahead: 0,
+            wrote: Vec::new(),
             works: Vec::new(),
             connections: Vec::new(),
             names_to_check: Vec::new(),
         });
     }
+    let found = find_perspectives(library, node_id);
     Some(EntryView {
+        wrote: works_by(library, &card),
         card,
+        perspectives: found.on_it,
+        holds: found.held,
+        perspectives_ahead: found.ahead,
         works: find_mentions(library, node_id),
         connections: find_connections(library, node_id),
         names_to_check: works_to_check(library, node_id),
