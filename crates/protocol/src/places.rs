@@ -367,10 +367,12 @@ impl Places {
         Some((&self.points[from], &self.points[to - 1]))
     }
 
-    /// The first of the headings that introduce block `ord`: those just before it without a place.
+    /// The first of the headings that introduce block `ord`: those just before it in its section
+    /// that have no place. One that ends the section before, such as "Footnotes", is not of them.
     fn introduced_from(&self, blocks: &[Block], mut ord: u32) -> u32 {
         while ord > 0
             && blocks[ord as usize - 1].kind == BlockKind::Heading
+            && blocks[ord as usize - 1].section_id == blocks[ord as usize].section_id
             && !self.has_place_in(ord - 1)
         {
             ord -= 1;
@@ -828,6 +830,31 @@ mod tests {
                 ["He spoke.", "l5\nl6 l7\nl8\nl9"],
             ]
         );
+    }
+
+    #[test]
+    fn a_heading_that_ends_a_chapter_does_not_begin_the_next() {
+        let mut blocks = vec![
+            block(0, BlockKind::Paragraph, "1.1"),
+            block(1, BlockKind::Heading, "Footnotes"),
+            block(2, BlockKind::Heading, "Chapter 2"),
+            block(3, BlockKind::Paragraph, "2.1"),
+            block(4, BlockKind::Paragraph, "2.2"),
+        ];
+        for b in &mut blocks[2..] {
+            b.section_id = "chapter-2".into();
+        }
+        let rows = [(0, "1.1"), (3, "2.1"), (4, "2.2")].map(|(ord, address)| PlaceRow::Block {
+            block: format!("b{ord}"),
+            at: vec![(0, address.into())],
+        });
+        let places = Places::new(&rows, &PlacesInfo::Native, &blocks, key).unwrap();
+        let other = verses(&["1.1", "2.1", "2.2"], &[]);
+
+        let rows = row_texts(&[&(blocks.clone(), places.clone()), &other], 2..5);
+        assert_eq!(rows, [["Chapter 2 2.1", "2.1"], ["2.2", "2.2"]]);
+        // Whoever has read chapter 1 in the other version has finished it here too.
+        assert_eq!(places.block_reached(&blocks, &other.1, 0), Some(1));
     }
 
     #[test]
