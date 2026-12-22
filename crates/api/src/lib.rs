@@ -10,9 +10,9 @@ mod wikidata;
 pub use router::ApiResponse;
 pub use wikidata::fetch_items;
 
-use lookup::{Question, look_up};
+use lookup::{PersonToFind, Question, look_up, look_up_person};
 use pinax_protocol::{LibraryState, LibraryStore, StoreError};
-use router::{answer_api, questions_in};
+use router::{answer_api, questions_in, read_json};
 
 /// A library that is open for reading.
 pub struct Api {
@@ -28,7 +28,12 @@ pub enum Reply {
     LookUp(LookUp),
 }
 
-pub struct LookUp(Vec<Question>);
+pub struct LookUp(Asked);
+
+enum Asked {
+    Works(Vec<Question>),
+    Person(PersonToFind),
+}
 
 impl Api {
     /// `host` is this device's name in the event logs, the same as the store's.
@@ -43,11 +48,17 @@ impl Api {
 
     /// Answers a request for `target`, a path under `/api/v1/` with its query.
     pub fn answer(&mut self, method: &str, target: &str, body: &[u8]) -> Reply {
-        if (method, target) == ("POST", "/api/v1/wikidata") {
-            return match questions_in(&self.library, body) {
-                Ok(questions) => Reply::LookUp(LookUp(questions)),
-                Err(refusal) => Reply::Ready(refusal),
-            };
+        let asked = match (method, target) {
+            ("POST", "/api/v1/wikidata") => {
+                Some(questions_in(&self.library, body).map(Asked::Works))
+            }
+            ("POST", "/api/v1/wikidata/person") => Some(read_json(body).map(Asked::Person)),
+            _ => None,
+        };
+        match asked {
+            Some(Ok(asked)) => return Reply::LookUp(LookUp(asked)),
+            Some(Err(refusal)) => return Reply::Ready(refusal),
+            None => {}
         }
         let Self { store, library, host } = self;
         Reply::Ready(answer_api(library, store, host, method, target, body))
@@ -56,9 +67,14 @@ impl Api {
 
 impl LookUp {
     pub fn finish(self) -> ApiResponse {
-        match look_up(&self.0) {
-            Ok(candidates) => ApiResponse::json(200, &candidates),
-            Err(problem) => ApiResponse::error(502, problem),
-        }
+        let found = match self.0 {
+            Asked::Works(questions) => {
+                look_up(&questions).map(|found| ApiResponse::json(200, &found))
+            }
+            Asked::Person(person) => {
+                look_up_person(&person).map(|found| ApiResponse::json(200, &found))
+            }
+        };
+        found.unwrap_or_else(|problem| ApiResponse::error(502, problem))
     }
 }

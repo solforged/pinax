@@ -2,6 +2,7 @@
 //! reader's mark in it allows, and the rest is counted.
 
 use crate::authors::{Who, Writers, works_that_are};
+use crate::entries::OwnLifetime;
 use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::names::{Names, is_of_people};
@@ -135,6 +136,8 @@ pub struct Connection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryView {
     pub card: ResolvedCard,
+    /// Given when the reader has said when this person lived, and the card shows that.
+    pub own_lifetime: Option<OwnLifetime>,
     /// How others read this entry, oldest first.
     pub perspectives: Vec<PerspectiveView>,
     /// How this entry, as a person or a school, reads others.
@@ -164,6 +167,7 @@ pub fn describe_entry(
     if card.spoiler_gated {
         return Some(EntryView {
             card,
+            own_lifetime: None,
             perspectives: Vec::new(),
             holds: Vec::new(),
             perspectives_ahead: 0,
@@ -185,6 +189,10 @@ pub fn describe_entry(
         } else {
             Around::default()
         },
+        own_lifetime: library
+            .lifetimes_in_codex
+            .get(node_id)
+            .map(|in_codex| OwnLifetime { in_codex: in_codex.clone() }),
         card,
         in_library: works_that_are(library, node_id),
         wrote: writers.works_by(who).map(|record| record.work_id.clone()).collect(),

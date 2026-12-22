@@ -661,7 +661,8 @@ fn describe_subject(sheet: &Sheet, id: &NodeId, provenance: Provenance) -> Optio
     })
 }
 
-fn new_node(id: &NodeId, kind: NodeKind, label: &str, provenance: Provenance) -> Node {
+/// An entry that says nothing yet.
+pub(crate) fn new_node(id: &NodeId, kind: NodeKind, label: &str, provenance: Provenance) -> Node {
     Node {
         id: id.clone(),
         kind,

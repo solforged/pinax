@@ -72,6 +72,10 @@ pub struct FoldedEvents {
     pub entry_checks: BTreeMap<NodeId, EntryChecks>,
     /// What the reader calls entries.
     pub entry_names: BTreeMap<NodeId, EntryNames>,
+    /// People the reader has begun an entry for, by the name it was given.
+    pub added_people: BTreeMap<NodeId, String>,
+    /// When the reader says that people lived.
+    pub lifetimes: BTreeMap<NodeId, String>,
     pub removed_entries: BTreeSet<NodeId>,
     /// Standing answers by work, then node.
     pub name_answers: BTreeMap<String, BTreeMap<NodeId, NameAnswer>>,
@@ -113,6 +117,19 @@ pub fn fold_events<'a>(events: impl IntoIterator<Item = &'a UserEvent>) -> Folde
                 }
                 EntryChange::Named { names: None } => {
                     state.entry_names.remove(node_id);
+                }
+                EntryChange::Lived { lived: Some(lived) } => {
+                    state.lifetimes.insert(node_id.clone(), lived.clone());
+                }
+                EntryChange::Lived { lived: None } => {
+                    state.lifetimes.remove(node_id);
+                }
+                EntryChange::Added { name, lived } => {
+                    state.added_people.insert(node_id.clone(), name.clone());
+                    state.removed_entries.remove(node_id);
+                    if let Some(lived) = lived {
+                        state.lifetimes.insert(node_id.clone(), lived.clone());
+                    }
                 }
                 EntryChange::Removed => {
                     state.removed_entries.insert(node_id.clone());

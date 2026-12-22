@@ -10,11 +10,12 @@ use pinax_protocol::{
     check_answers, check_changes, check_differences, check_note_change,
     check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
     link_confirmed_names, list_entries, list_notes, list_people, look_around_author, open_work,
-    quotations_of, quote_for_sheet, read_entry_change, read_words, resolve_codex,
+    quotations_of, quote_for_sheet, read_entry_change, read_new_person, read_words, resolve_codex,
     resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, review_entry, search_work, validate_library,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -151,6 +152,15 @@ struct EditEntryReq {
 }
 
 #[derive(Deserialize)]
+struct AddPersonReq {
+    /// As the works of theirs have it.
+    name: String,
+    /// Their Wikidata item, if the reader has found it.
+    item: Option<NodeId>,
+    lived: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct PromoteWikiReq {
     node_id: NodeId,
 }
@@ -168,10 +178,14 @@ struct CaptureCardReq {
     tags: Vec<String>,
 }
 
+pub fn read_json<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiResponse> {
+    serde_json::from_slice(body)
+        .map_err(|err| ApiResponse::error(400, format!("invalid JSON: {err}")))
+}
+
 /// Reads what to look up on Wikidata, which is then done aside from other requests.
 pub fn questions_in(library: &LibraryState, body: &[u8]) -> Result<Vec<Question>, ApiResponse> {
-    let works: Vec<WorkToFind> = serde_json::from_slice(body)
-        .map_err(|err| ApiResponse::error(400, format!("invalid JSON: {err}")))?;
+    let works: Vec<WorkToFind> = read_json(body)?;
     let questions = works.iter().map(|work| Question::new(library, work));
     let questions: Option<Vec<_>> = questions.collect();
     questions.ok_or_else(|| ApiResponse::error(404, "no such work"))
@@ -828,30 +842,17 @@ fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let change = match read_entry_change(library, &req.node_id, req.change) {
-                Ok(change) => change,
-                Err(err) => {
-                    let status = match err {
-                        EntryChangeError::Unknown => 404,
-                        EntryChangeError::Nameless => 400,
-                        EntryChangeError::InWiki(_) | EntryChangeError::HasPerspective(_) => 409,
-                    };
-                    return ApiResponse::error(status, err.to_string());
-                }
+            let change = read_entry_change(library, &req.node_id, req.change)
+                .map(|change| (req.node_id, change));
+            save_entry_change(library, store, host, change)
+        }
+        ("POST", "/api/v1/events/add-person") => {
+            let req: AddPersonReq = match read_json(body) {
+                Ok(req) => req,
+                Err(refusal) => return refusal,
             };
-            let event = UserEvent::EditEntry {
-                schema: SCHEMA_VERSION,
-                ts: Utc::now(),
-                host: host.to_owned(),
-                node_id: req.node_id,
-                change,
-            };
-            // Sheets, authors and links all go by names, so everything is read again.
-            match store.append_event(&event).and_then(|_| store.load_placed()) {
-                Ok(fresh) => *library = fresh,
-                Err(err) => return ApiResponse::error(500, format!("failed to change it: {err}")),
-            }
-            ApiResponse::json(201, &serde_json::json!({ "ok": true }))
+            let change = read_new_person(library, &req.name, req.item, req.lived.as_deref());
+            save_entry_change(library, store, host, change)
         }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
@@ -906,6 +907,42 @@ fn dispatch_api(
         }
         _ => ApiResponse::error(404, format!("unknown route {method} {raw_path}")),
     }
+}
+
+/// Saves a change to an entry, unless it was refused, and gives the entry and the change to it.
+fn save_entry_change(
+    library: &mut LibraryState,
+    store: &LibraryStore,
+    host: &str,
+    change: Result<(NodeId, EntryChange), EntryChangeError>,
+) -> ApiResponse {
+    let (node_id, change) = match change {
+        Ok(change) => change,
+        Err(err) => {
+            let status = match err {
+                EntryChangeError::Unknown => 404,
+                EntryChangeError::Nameless | EntryChangeError::Lifetime(_) => 400,
+                EntryChangeError::InWiki(_)
+                | EntryChangeError::HasPerspective(_)
+                | EntryChangeError::NotAPerson
+                | EntryChangeError::Taken => 409,
+            };
+            return ApiResponse::error(status, err.to_string());
+        }
+    };
+    let event = UserEvent::EditEntry {
+        schema: SCHEMA_VERSION,
+        ts: Utc::now(),
+        host: host.to_owned(),
+        node_id: node_id.clone(),
+        change: change.clone(),
+    };
+    // Sheets, authors and links all go by names, so everything is read again.
+    match store.append_event(&event).and_then(|_| store.load_placed()) {
+        Ok(fresh) => *library = fresh,
+        Err(err) => return ApiResponse::error(500, format!("failed to change it: {err}")),
+    }
+    ApiResponse::json(201, &serde_json::json!({ "node_id": node_id, "change": change }))
 }
 
 /// Answers a request that moved a book's files.

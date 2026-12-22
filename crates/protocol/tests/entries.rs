@@ -1,10 +1,10 @@
-//! Renaming and removing entries, on a library read from disk.
+//! Adding, renaming, dating and removing entries, on a library read from disk.
 
 use pinax_protocol::{
-    EntryChange, EntryChangeError, EntryNames, FindQuery, LibraryState,
-    LibraryStore, NodeId, OpenWork, UserEvent, describe_entry, find_in_library, list_entries,
-    names_to_check, open_work, read_entry_change, resolve_library_overview, review_entry,
-    validate_library,
+    EntryChange, EntryChangeError, EntryNames, FindQuery, LibraryState, LibraryStore,
+    LifetimeError, NodeId, OpenWork, OwnLifetime, TimeSpan, UserEvent, describe_entry,
+    find_in_library, list_entries, names_to_check, open_work, read_entry_change, read_new_person,
+    resolve_library_overview, review_entry, validate_library,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,16 +48,30 @@ impl Shelf {
 
     fn change(&mut self, entry: &str, change: EntryChange) -> Result<LibraryState, EntryChangeError> {
         let change = read_entry_change(&self.load(), &id(entry), change)?;
+        Ok(self.save(id(entry), change))
+    }
+
+    fn add(
+        &mut self,
+        name: &str,
+        item: Option<&str>,
+        lived: Option<&str>,
+    ) -> Result<(String, LibraryState), EntryChangeError> {
+        let (id, change) = read_new_person(&self.load(), name, item.map(id), lived)?;
+        Ok((id.to_string(), self.save(id, change)))
+    }
+
+    fn save(&mut self, node_id: NodeId, change: EntryChange) -> LibraryState {
         self.changes += 1;
         let event = UserEvent::EditEntry {
             schema: 1,
             ts: format!("2026-12-21T10:{:02}:00Z", self.changes).parse().unwrap(),
             host: "laptop".into(),
-            node_id: id(entry),
+            node_id,
             change,
         };
         self.store.append_event(&event).unwrap();
-        Ok(self.load())
+        self.load()
     }
 }
 
@@ -168,6 +182,117 @@ fn a_removed_entry_is_nowhere_until_it_is_put_back() {
     assert_eq!(seen(&library), (true, 1, 1, true));
     assert_eq!(resolve_library_overview(&library).removed_entries, []);
     assert_eq!(shelf.change(BELINSKY, EntryChange::Restored).err(), Some(EntryChangeError::Unknown));
+}
+
+#[test]
+fn a_lifetime_is_read_as_people_write_it() {
+    let read = |text: &str| {
+        let span = TimeSpan::of_life(text)?;
+        assert_eq!(TimeSpan::of_life(&span.display).as_ref(), Ok(&span), "{text}");
+        Ok((span.start.year, span.end.map(|end| end.year), span.display))
+    };
+    for (text, born, died, display) in [
+        ("1818–1883", 1818, Some(1883), "1818–1883"),
+        (" 1818 -  1883 ", 1818, Some(1883), "1818–1883"),
+        ("1818-1883", 1818, Some(1883), "1818–1883"),
+        ("5 May 1818 – 14 March 1883", 1818, Some(1883), "5 May 1818–14 March 1883"),
+        ("1818-05-05/1883-03-14", 1818, Some(1883), "1818-05-05–1883-03-14"),
+        ("c. 624-546 BC", -624, Some(-546), "c. 624–546 BC"),
+        ("c. 4 BC–AD 65", -4, Some(65), "c. 4 BC–AD 65"),
+        ("c. AD 46–119", 46, Some(119), "c. AD 46–119"),
+        ("5th century BC", -500, Some(-401), "5th century BC"),
+        ("5th–4th century BC", -500, Some(-301), "5th–4th century BC"),
+        ("born 1938", 1938, None, "born 1938"),
+        ("b. 1938", 1938, None, "born 1938"),
+        ("1938–", 1938, None, "born 1938"),
+        ("1938-present", 1938, None, "born 1938"),
+        ("1938", 1938, None, "born 1938"),
+    ] {
+        assert_eq!(read(text), Ok((born, died, display.to_owned())), "{text}");
+    }
+    for text in ["", "long ago", "died 1650", "1818–?"] {
+        assert_eq!(read(text), Err(LifetimeError::Unclear), "{text}");
+    }
+    assert_eq!(read("1883–1818"), Err(LifetimeError::Backwards));
+}
+
+#[test]
+fn a_person_lived_when_the_reader_says() {
+    let mut shelf = Shelf::new("lived", false);
+    let lived = |lived: &str| EntryChange::Lived { lived: Some(lived.into()) };
+    let shown = |library: &LibraryState| {
+        let entry = describe_entry(library, &id(MARX), &[]).unwrap();
+        (entry.card.time_span.map(|span| span.display), entry.own_lifetime)
+    };
+    let none = Some(OwnLifetime { in_codex: None });
+    assert_eq!(shown(&shelf.load()), (None, None));
+    let library = shelf.change(MARX, lived("1818 - 1883")).unwrap();
+    assert_eq!(shown(&library), (Some("1818–1883".into()), none));
+    let library = shelf.change(MARX, lived(" ")).unwrap();
+    assert_eq!(shown(&library), (None, None));
+
+    // Where the codex says something, that is kept, and saying the same is no change to it.
+    let path = shelf.root.join("overlays/kolakowski-v1-codex/nodes.jsonl");
+    let span = r#""time_span":{"start":"1818","end":"1883","precision":"year","display":"1818–1883"},"#;
+    let nodes = fs::read_to_string(&path).unwrap();
+    let marx = nodes.lines().find(|line| line.contains(&format!(r#""id":"{MARX}""#))).unwrap();
+    let dated = marx.replacen('{', &format!("{{{span}"), 1);
+    fs::write(&path, nodes.replace(marx, &dated)).unwrap();
+    let library = shelf.change(MARX, lived("1820–1883")).unwrap();
+    let (display, own) = shown(&library);
+    assert_eq!(display.as_deref(), Some("1820–1883"));
+    assert_eq!(own.unwrap().in_codex.unwrap().display, "1818–1883");
+    assert_eq!(
+        read_entry_change(&library, &id(MARX), lived("1818-1883")),
+        Ok(EntryChange::Lived { lived: None })
+    );
+
+    let unclear = EntryChangeError::Lifetime(LifetimeError::Unclear);
+    assert_eq!(shelf.change(MARX, lived("long ago")).err(), Some(unclear));
+    // Neither an idea nor a character of a novel ever lived.
+    for entry in ["local:praxis", "work:brothers-karamazov/fyodor-karamazov"] {
+        assert_eq!(shelf.change(entry, lived("1818")).err(), Some(EntryChangeError::NotAPerson));
+    }
+}
+
+#[test]
+fn an_author_without_an_entry_is_given_one() {
+    let mut shelf = Shelf::new("added", false);
+    let author = |library: &LibraryState, name: &str| {
+        let authors = resolve_library_overview(library).authors;
+        let found = authors.into_iter().find(|author| author.name == name).unwrap();
+        found.entry.map(|id| id.to_string())
+    };
+    let lived = |library: &LibraryState, entry: &str| {
+        let card = describe_entry(library, &id(entry), &[]).unwrap().card;
+        card.time_span.map(|span| span.display)
+    };
+    let kolakowski = "Leszek Kołakowski";
+    let (entry, library) = shelf.add(kolakowski, None, None).unwrap();
+    assert_eq!(author(&library, kolakowski).as_deref(), Some(entry.as_str()));
+    assert_eq!(lived(&library, &entry), None);
+    assert_eq!(validate_library(&shelf.store.load().unwrap()).errors(), 0);
+    assert_eq!(shelf.add(kolakowski, None, None).err(), Some(EntryChangeError::Taken));
+
+    // Removed and begun again, they are who they were.
+    let library = shelf.change(&entry, EntryChange::Removed).unwrap();
+    assert_eq!(author(&library, kolakowski), None);
+    let (again, library) = shelf.add(kolakowski, None, Some("1927-2009")).unwrap();
+    assert_eq!((&again, lived(&library, &entry).as_deref()), (&entry, Some("1927–2009")));
+    assert_eq!(resolve_library_overview(&library).removed_entries, []);
+
+    // An item that is in the codex under another name takes this one too.
+    let dostoevsky = "Fyodor Dostoyevsky";
+    assert_eq!(shelf.add(dostoevsky, Some("local:praxis"), None).err(), Some(EntryChangeError::Unknown));
+    let (entry, library) = shelf.add(dostoevsky, Some(BELINSKY), None).unwrap();
+    assert_eq!((entry.as_str(), author(&library, dostoevsky).as_deref()), (BELINSKY, Some(BELINSKY)));
+    let card = describe_entry(&library, &id(BELINSKY), &[]).unwrap().card;
+    assert_eq!(card.label, "Vissarion Belinsky");
+    let library = shelf.change(BELINSKY, EntryChange::Named { names: None }).unwrap();
+    assert_eq!(author(&library, dostoevsky), None);
+    let (entry, library) = shelf.add(dostoevsky, Some("wd:Q991"), Some("1821–1881")).unwrap();
+    assert_eq!((entry.as_str(), author(&library, dostoevsky).as_deref()), ("wd:Q991", Some("wd:Q991")));
+    assert_eq!(lived(&library, "wd:Q991").as_deref(), Some("1821–1881"));
 }
 
 #[test]

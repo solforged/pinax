@@ -1,5 +1,6 @@
 use crate::authors::others_who_wrote;
 use crate::details::Corrections;
+use crate::entries::ADDED_OVERLAY;
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
     CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
@@ -149,8 +150,8 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
         }
     }
 
-    // 2. Validate overlays.
-    for (key, overlay) in &library.overlays {
+    // 2. Validate overlays. The entries the reader has begun are in one that is not stored.
+    for (key, overlay) in library.overlays.iter().filter(|(key, _)| *key != ADDED_OVERLAY) {
         let scope = format!("overlay:{key}");
         if overlay.manifest.schema != SCHEMA_VERSION {
             report.error(

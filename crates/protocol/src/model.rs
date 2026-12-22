@@ -296,6 +296,100 @@ pub struct TimeSpan {
     pub display: String,
 }
 
+/// Why a phrase does not say when someone lived.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LifetimeError {
+    #[error("that isn’t clear; write it like “1818–1883”, “c. 624–546 BC” or “born 1938”")]
+    Unclear,
+    #[error("they can’t have died before they were born")]
+    Backwards,
+}
+
+impl TimeSpan {
+    /// Reads when someone lived, from a phrase such as "1818–1883", "c. 624–546 BC", "c. 4 BC–AD
+    /// 65", "5th century BC" or "born 1938". Shows it as it was written, but for the dash.
+    pub fn of_life(text: &str) -> Result<Self, LifetimeError> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let without = |start: &str| {
+            let head = text.get(..start.len())?;
+            head.eq_ignore_ascii_case(start).then(|| &text[start.len()..])
+        };
+        if without("died ").or(without("d. ")).is_some() {
+            return Err(LifetimeError::Unclear);
+        }
+        let (from, to) = match without("born ").or(without("b. ")) {
+            Some(born) => (born, ""),
+            None => split_range(&text),
+        };
+        let (born, first_to) = HistoricalDate::read_first(&in_era_of(from, to))
+            .ok_or(LifetimeError::Unclear)?;
+        let is_open = ["", "present", "today", "now"].contains(&to.to_lowercase().as_str());
+        let died = if !is_open {
+            let (date, last) = HistoricalDate::read_first(to).ok_or(LifetimeError::Unclear)?;
+            // A century that someone died in may have been theirs to its end.
+            Some(if last == date.year { date } else { HistoricalDate { year: last, ..date } })
+        } else if first_to == born.year {
+            None
+        } else {
+            Some(HistoricalDate { year: first_to, ..born })
+        };
+        if died.is_some_and(|died| died < born) {
+            return Err(LifetimeError::Backwards);
+        }
+
+        let is_rough = ["c.", "ca.", "circa ", "about ", "around "].iter().any(|sign| {
+            let text = text.to_lowercase();
+            text.starts_with(sign) || text.contains(&format!(" {sign}")) || text.contains(&format!("–{sign}"))
+        });
+        Ok(Self {
+            start: born,
+            end: died,
+            precision: if text.contains("century") {
+                TimePrecision::Century
+            } else if is_rough {
+                TimePrecision::Decade
+            } else if born.day.is_some() {
+                TimePrecision::Day
+            } else {
+                TimePrecision::Year
+            },
+            display: match (died, is_open) {
+                (None, _) => format!("born {from}"),
+                (Some(_), true) => from.to_owned(),
+                (Some(_), false) => format!("{from}–{to}"),
+            },
+        })
+    }
+}
+
+/// Parts a phrase at the dash of a range, with nothing after it when it has none. The hyphens of
+/// `1818-05-05` are not one.
+fn split_range(text: &str) -> (&str, &str) {
+    let apart = ["–", "—", " - ", "/", " to "].iter().find_map(|dash| text.split_once(dash));
+    let apart = apart.or_else(|| {
+        // One at the very start is the sign of a year BC.
+        let at = text.get(1..)?.find('-')? + 1;
+        text.parse::<HistoricalDate>().is_err().then(|| (&text[..at], &text[at + 1..]))
+    });
+    let (from, to) = apart.unwrap_or((text, ""));
+    (from.trim(), to.trim())
+}
+
+/// Gives the start of a range what it shares with the end: "624–546 BC" says once that both are BC,
+/// and "5th–4th century BC" that both are centuries.
+fn in_era_of(from: &str, to: &str) -> String {
+    let is_bc = |text: &str| text.contains("BC") || text.contains("B.C.");
+    let is_ad = |text: &str| text.contains("AD") || text.contains("A.D.");
+    let mut from = from.to_owned();
+    if to.contains("century") && from.ends_with(['t', 'd', 'h']) {
+        from.push_str(" century");
+    }
+    if is_bc(to) && !is_bc(&from) && !is_ad(&from) {
+        from.push_str(" BC");
+    }
+    from
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFormat {
@@ -899,6 +993,17 @@ pub enum EntryChange {
         #[serde(default)]
         names: Option<EntryNames>,
     },
+    /// Said when a person lived, as `TimeSpan::of_life` reads it, or again what the codex does.
+    Lived {
+        #[serde(default)]
+        lived: Option<String>,
+    },
+    /// Began an entry for a person who had none, under the name on their works.
+    Added {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lived: Option<String>,
+    },
     Removed,
     /// Took back a removal.
     Restored,
@@ -1127,6 +1232,8 @@ pub struct LibraryState {
     pub sheet_problems: Vec<crate::sheets::SheetProblem>,
     /// What the overlays call the entries that the reader has renamed.
     pub names_in_codex: BTreeMap<NodeId, EntryNames>,
+    /// When the overlays say that people lived for whom the reader says otherwise.
+    pub lifetimes_in_codex: BTreeMap<NodeId, Option<TimeSpan>>,
     /// Entries of the overlays that the reader has removed.
     pub removed_entries: Vec<crate::entries::RemovedEntry>,
     /// The files all this was read from.

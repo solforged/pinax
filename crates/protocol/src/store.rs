@@ -4,7 +4,7 @@ use crate::interop::{
     InteropError, MnemeCard, MnemeDeck, OkfPage, capture_card_into_deck, check_deck_id,
     parse_okf_page, render_promoted_okf_page,
 };
-use crate::entries::{leave_out_removed, name_entries};
+use crate::entries::{edit_entries, leave_out_removed};
 use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
@@ -199,9 +199,9 @@ impl LibraryStore {
 
         // 5. Read the sheets, which name entries from all of these by what the reader calls them,
         // and can add some of their own.
-        name_entries(&mut state);
+        edit_entries(&mut state);
         read_sheets(&mut state, sheets);
-        name_entries(&mut state);
+        edit_entries(&mut state);
 
         Ok(state)
     }

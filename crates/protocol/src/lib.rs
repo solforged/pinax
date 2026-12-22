@@ -34,7 +34,9 @@ pub use details::{
     Corrections, Detail, DetailChanges, DetailError, DetailField, DetailValue, Differences, Said,
     Sourced, check_changes, check_differences, check_section_changes,
 };
-pub use entries::{EntryChangeError, RemovedEntry, read_entry_change};
+pub use entries::{
+    EntryChangeError, OwnLifetime, RemovedEntry, read_entry_change, read_new_person,
+};
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
     parse_okf_page, render_promoted_okf_page,
