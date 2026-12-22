@@ -32,6 +32,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
       anchors.jsonl     # SpanAnchor records
       quotes.jsonl      # Quotation records
       perspectives.jsonl  # Perspective records
+      sheets/           # Perspectives written by hand (<name>.md)
       bodies/           # Optional Markdown bodies (<slug>.md)
   events/
     <host>-YYYY-MM.jsonl  # Append-only per-host UserEvent log (schema: 1)
@@ -285,6 +286,7 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 | `holder` | `NodeId` | Yes | Whose reading it is |
 | `subject` | `NodeId` | Yes | The entry it is a reading of |
 | `dated` | `HistoricalDate?` | No | When they held it. One holder may have several perspectives on a subject, such as Marx in `1859` and in `1881` |
+| `siglum` | `string?` | No | Stands for the holder in the margin here, in place of what their node gives (§5.3) |
 | `gist` | `string` | Yes | The reading in a sentence or two of CommonMark |
 | `body_file` | `string?` | No | Relative path under `bodies/` for a longer account |
 | `source` | `string?` | No | Where the holder says so, in CommonMark: a title and page, or a `passage:` link. Leaving it out is a validation warning |
@@ -295,6 +297,44 @@ A perspective is how one person, school, or model reads a codex entry. Layers of
 Two questions are kept apart: whose reading it is (`holder`), and who wrote this account of it (`compiler.models` of the overlay; a person when there is none). Three models asked for Kautsky's view of one entry give three overlays with the same `holder` and `subject`. A model asked for its own view is itself the `holder`, with a node of its own.
 
 Nothing says how far into a book a perspective gives away. So it is held back until every `reading_order` facet of its holder and subject is within the `limit` of its work (§7.1), and then all of it shows, evidence included.
+
+### 5.9 `sheets/<name>.md`
+
+A sheet holds perspectives on one entry as Markdown, for writing by hand. It is read each time the library is loaded and gives the same records as `perspectives.jsonl`; nothing derived from it is written to disk.
+
+```markdown
+---
+type: concept
+title: Historical materialism
+---
+
+## Perspectives
+
+### Karl Marx
+dated:: 1859
+source:: [Preface §4](passage:marx-preface-1859#4)
+gist:: Law and politics rest on the relations of production.
+determinism:: Strong tendency
+
+Prose, as long as it needs to be, with the usual links (§5.5).
+
+> [!passage] [Preface §4](passage:marx-preface-1859#4)
+> No social order is ever destroyed before all the productive forces
+
+> [!against] [Reply to Zasulich](passage:marx-zasulich-1881#2)
+> expressly restricted to the countries of Western Europe
+
+### [Rosa Luxemburg](node:wd:Q7231)
+gist:: …
+```
+
+- **Front matter** follows OKF (§6.2). The sheet is about the entry with that `x-pinax-id`, or else the one whose label, alias, or `local:` slug is the `title`. With a `description`, the sheet is also a layer of that entry (§6.1), and adds it as `local:<slug>` when there is none; all text outside `## Perspectives` is then its body.
+- **`### Holder`** begins a perspective. A plain name must be that of exactly one entry. A `node:` link says which entry it is, and adds it when there is none.
+- **`key:: value`** lines give `gist`, which is required, and `dated`, `source`, and `siglum`. Any other key is a criterion. A value runs on until the next key or a blank line. An empty one counts as absent, and `dated` takes the first date in it.
+- **`> [!passage]`** quotes evidence for the reading, and **`> [!against]`** evidence that resists it. Each paragraph has the words and one `passage:` link. The words must be found once in the passage it names, in any version of the work, base first, ignoring case and the style of quotation marks and dashes. A paragraph without such a link quotes something outside the library and stays in the prose.
+- A citation by key, `[Republic](@plato1992 "bk. 8")`, is shown as "Republic (bk. 8)".
+
+`provenance` is the overlay's. What cannot be made out is left out and reported with its line, as an error in validation; the rest of the sheet still shows.
 
 ## 6. Epistemic cascade, `~/wiki`, and Mneme interop
 
@@ -407,7 +447,7 @@ An overlay fails validation if any of the following hold:
 2. Any `SpanAnchor` references a missing `doc_id` or `block_id` (when the target doc is loaded), has out-of-bounds or non-char-boundary byte offsets, or `block.text[start..end] != quote.exact`.
 3. Any inline `node:` link in a node's summary, body, or horizon facet points to a nonexistent `NodeId` across loaded overlays/wiki.
 4. Any inline `passage:` link points to a loaded work with a nonexistent locator (§3.1).
-5. Any `Edge` references a missing `from` or `to` `NodeId`, any `Quotation` an address that a loaded work does not have, or any `Perspective` a missing `holder`, `subject`, or `body_file`. A `Perspective` also fails with a duplicate `id` in its overlay or a malformed key in `criteria`. Rules 2 to 4 cover the anchors of quotations and evidence, and the links of a perspective, too.
+5. Any `Edge` references a missing `from` or `to` `NodeId`, any `Quotation` an address that a loaded work does not have, or any `Perspective` a missing `holder`, `subject`, or `body_file`. A `Perspective` also fails with a duplicate `id` in its overlay or a malformed key in `criteria`. Rules 2 to 4 cover the anchors of quotations and evidence, and the links of a perspective, too. Anything in a sheet that cannot be made out (§5.9) is an error as well.
 6. Any `TimeSpan` has an unparseable `HistoricalDate` or `end < start`.
 7. Any `reading_order` horizon facet references a nonexistent `reveal_at` target in its `work_id`, names a different work than its `work:`-scoped node, is out of reading order within that work, or cites a source block with `ord > reveal_at.ord` (spoiler leak).
 

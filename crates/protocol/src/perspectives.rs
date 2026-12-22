@@ -110,7 +110,10 @@ fn view(
     Some(PerspectiveView {
         overlay_id: overlay.manifest.overlay_id.clone(),
         id: perspective.id.clone(),
-        siglum: siglum(library, &holder),
+        siglum: match &perspective.siglum {
+            Some(siglum) => siglum.clone(),
+            None => siglum(library, &holder),
+        },
         holder,
         subject: name(&perspective.subject)?,
         dated: perspective.dated,

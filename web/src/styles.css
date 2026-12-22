@@ -1533,6 +1533,28 @@ body {
   line-height: 1.45;
 }
 
+.sheet-problems {
+  margin: 1.2rem 0 0;
+  padding: 0.6rem 0.8rem;
+  border-radius: 5px;
+  background: var(--draft-soft);
+  color: var(--ink);
+}
+
+.sheet-problems p {
+  margin: 0;
+}
+
+.sheet-problems ul {
+  margin: 0.3rem 0 0;
+  padding-left: 1.1rem;
+}
+
+.sheet-problems code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
 .picks {
   display: flex;
   flex-wrap: wrap;

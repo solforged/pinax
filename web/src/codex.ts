@@ -12,7 +12,12 @@ import {
   renderSnippet,
 } from "./markdown";
 import { describeSpellings, titleOf } from "./names";
-import { renderAuthor, renderPerspectives, wirePerspectives } from "./perspectives";
+import {
+  renderAuthor,
+  renderPerspectives,
+  renderSheetProblems,
+  wirePerspectives,
+} from "./perspectives";
 import { wireProtocolLinks } from "./rail";
 import type { TooltipStack } from "./tooltips";
 import type {
@@ -144,6 +149,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     ${card.time_span ? `<p class="entry-about">${escapeHtml(card.time_span.display)}</p>` : ""}
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${escapeHtml(standing)}</p>` : ""}
+    ${renderSheetProblems(library.sheet_problems.filter((p) => p.subject === card.node_id))}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
     ${renderAuthor(library, entry)}
     ${perspectives_ahead > 0 ? `<p class="further-on">${perspectives_ahead} ${perspectives_ahead === 1 ? "perspective" : "perspectives"} further on</p>` : ""}

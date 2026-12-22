@@ -1,7 +1,13 @@
 import { hrefOfEntry, hrefOfWork, passageLinkAttributes } from "./links";
 import { escapeHtml, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
 import { titleOf } from "./names";
-import type { EntryView, EvidenceView, LibraryOverview, PerspectiveView } from "./types";
+import type {
+  EntryView,
+  EvidenceView,
+  LibraryOverview,
+  PerspectiveView,
+  SheetProblem,
+} from "./types";
 
 /** The perspectives being compared, kept while their entry is redrawn. */
 const compared = { nodeId: "", keys: new Set<string>() };
@@ -141,6 +147,22 @@ export function wirePerspectives(section: HTMLElement, redraw: () => void): void
     redraw();
     section.querySelector<HTMLElement>(`[data-compare="${CSS.escape(key)}"]`)?.focus();
   });
+}
+
+/** What of the sheets does not show, each with its line, for whoever is writing them. */
+export function renderSheetProblems(problems: SheetProblem[]): string {
+  const files = [...new Set(problems.map((problem) => problem.path))];
+  return files
+    .map((path) => {
+      const items = problems
+        .filter((problem) => problem.path === path)
+        .map(({ line, message }) => {
+          const said = escapeHtml(message).replace(/`([^`]+)`/g, "<code>$1</code>");
+          return `<li>Line ${line}: ${said}</li>`;
+        });
+      return `<div class="sheet-problems" role="status"><p>Not shown from <code>${escapeHtml(path)}</code></p><ul>${items.join("")}</ul></div>`;
+    })
+    .join("");
 }
 
 /** What a person wrote, and how they read other entries. */

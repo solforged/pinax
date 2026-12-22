@@ -1,5 +1,6 @@
 import { hrefOfWork } from "./links";
 import { escapeHtml } from "./markdown";
+import { renderSheetProblems } from "./perspectives";
 import { dates } from "./notes";
 import type {
   LibraryOverview,
@@ -495,6 +496,7 @@ export function renderCatalogue(
         <tbody role="rowgroup"></tbody>
       </table>
       ${renderUnplaced(library)}
+      ${library.sheet_problems.length > 0 ? `<div class="shelf-note">${renderSheetProblems(library.sheet_problems)}</div>` : ""}
       ${renderRemoved(removed)}
     </div>
     <aside class="work-panel" id="work-panel" aria-label="Selected work" tabindex="-1"></aside>`;

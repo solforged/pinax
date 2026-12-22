@@ -131,6 +131,10 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
         .map(|p| p.rel_path.as_str())
         .collect();
 
+    for problem in &library.sheet_problems {
+        report.error(format!("{}:{}", problem.path, problem.line), &problem.message);
+    }
+
     // 2. Validate overlays.
     for (key, overlay) in &library.overlays {
         let scope = format!("overlay:{key}");

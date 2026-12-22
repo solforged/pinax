@@ -1,4 +1,6 @@
-use crate::model::{Node, NodeId, NodeKind, SCHEMA_VERSION, SourceRef, is_valid_id};
+use crate::model::{
+    Node, NodeId, NodeKind, ReviewStatus, SCHEMA_VERSION, SourceRef, is_valid_id,
+};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -141,6 +143,21 @@ pub struct OkfPage {
 }
 
 impl OkfPage {
+    pub fn node_kind(&self) -> NodeKind {
+        match self.doc_type.as_str() {
+            "concept" => NodeKind::Concept,
+            _ => NodeKind::Entity,
+        }
+    }
+
+    pub fn review_status(&self) -> ReviewStatus {
+        match self.status.as_str() {
+            "stable" => ReviewStatus::Stable,
+            "reviewed" => ReviewStatus::Reviewed,
+            _ => ReviewStatus::Draft,
+        }
+    }
+
     pub fn first_paragraph(&self) -> Option<String> {
         let mut out = Vec::new();
         for line in self.body.lines() {
@@ -378,7 +395,7 @@ fn yaml_quote(s: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-fn slugify(label: &str) -> String {
+pub(crate) fn slugify(label: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
     for ch in label.chars() {
@@ -425,7 +442,7 @@ fn strip_protocol_links(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Provenance, ReviewStatus};
+    use crate::model::Provenance;
 
     #[test]
     fn okf_roundtrip_preserves_x_pinax_id_and_aliases() {
