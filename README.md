@@ -19,7 +19,7 @@ Pinax separates immutable canonical texts from composable standoff overlays (nes
 ```sh
 nix develop -c cargo test --workspace
 nix develop -c cargo clippy --workspace --all-targets -- -D warnings
-nix develop -c bash -c 'cd web && bun install && bun run typecheck && bun run build'
+nix develop -c bash -c 'cd web && bun install && bun run typecheck && bun run test && bun run build'
 # A work with several versions, from texts built by Glossa (see recipes/).
 nix develop -c cargo run -p pinax -- --library .local/library ingest-glossa recipes/iliad.json --glossa ~/src/glossa
 # Another translation of a book you have: same --work-id, new --edition-id. If the work has numbering,
@@ -28,6 +28,8 @@ nix develop -c cargo run -p pinax -- --library .local/library ingest butler.epub
 nix develop -c cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-id my-book --edition-id my-ed
 nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```
+
+`bun run test` reads, notes and corrects things in a real browser, against the real server and a copy of `fixtures/library`. On macOS the browser comes with Bun; elsewhere it needs Chrome.
 
 `pinax validate` checks a library without a network connection. Add `--wikidata` to look up every Wikidata ID as well and list entries whose name doesn't match the item. If the item is right but goes by another name, add that name to the entry's aliases.
 
