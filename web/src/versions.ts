@@ -1,5 +1,5 @@
 import { escapeHtml } from "./markdown";
-import type { Contributor, DocView } from "./types";
+import type { Contributor, DocView, VersionLink } from "./types";
 
 /** What a version is described by, in a manifest or in a list of versions. */
 interface VersionInfo {
@@ -10,7 +10,10 @@ interface VersionInfo {
   published?: string | null;
 }
 
-const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
+/** The language of the interface, whose translations come before the others. */
+const READER_LANGUAGE = "en";
+
+const languageNames = new Intl.DisplayNames([READER_LANGUAGE], { type: "language" });
 
 /** Browsers leave some of these out, and show the bare tag. */
 const oldLanguages: Record<string, string> = {
@@ -20,11 +23,22 @@ const oldLanguages: Record<string, string> = {
   grc: "Ancient Greek",
 };
 
-function languageName(tag: string): string {
+/** The language itself, without the region or script a tag may add. */
+function baseLanguage(tag: string): string {
+  return tag.split("-")[0]!.toLowerCase();
+}
+
+export function isSameLanguage(a: string, b: string): boolean {
+  return baseLanguage(a) === baseLanguage(b);
+}
+
+export function languageName(tag: string): string {
+  // Ebooks tell British and American spelling apart, which says nothing about a version.
+  const shown = isSameLanguage(tag, READER_LANGUAGE) ? READER_LANGUAGE : tag;
   try {
-    return oldLanguages[tag] ?? languageNames.of(tag) ?? tag;
+    return oldLanguages[shown] ?? languageNames.of(shown) ?? shown;
   } catch {
-    return tag; // An EPUB may carry anything here.
+    return shown; // An EPUB may carry anything here.
   }
 }
 
@@ -39,20 +53,66 @@ export function versionName(version: VersionInfo): string {
 }
 
 /** The rest of what tells versions apart, such as "English, 1924". */
-export function versionDetails(version: VersionInfo): string {
+export function versionDetails(version: VersionInfo, withLanguage = true): string {
   const translators = people(version, "translator");
   const editors = people(version, "editor");
+  const isNamed = Boolean(version.name || translators);
   const parts = [];
-  if (version.name || translators) parts.push(languageName(version.language));
-  else if (editors) parts.push(`Edited by ${editors}`);
+  if (isNamed && withLanguage) parts.push(languageName(version.language));
+  if (!isNamed && editors) parts.push(`Edited by ${editors}`);
   if (version.name && translators) parts.push(`by ${translators}`);
   if (version.published) parts.push(version.published);
   return parts.join(", ");
 }
 
+export interface VersionGroup<T> {
+  label: string;
+  /** Whether the label already gives the language. */
+  namesLanguage: boolean;
+  versions: T[];
+}
+
+/** Sorts a work's versions into its original, translations for the reader, and the rest. */
+export function groupVersions<T extends VersionInfo>(
+  versions: T[],
+  original: string | null | undefined,
+): VersionGroup<T>[] {
+  const groups: VersionGroup<T>[] = [
+    { label: "Original", namesLanguage: false, versions: [] },
+    { label: languageName(READER_LANGUAGE), namesLanguage: true, versions: [] },
+    { label: "Other languages", namesLanguage: false, versions: [] },
+  ];
+  for (const version of versions) {
+    const isOriginal = original && isSameLanguage(version.language, original);
+    const at = isOriginal ? 0 : isSameLanguage(version.language, READER_LANGUAGE) ? 1 : 2;
+    groups[at]!.versions.push(version);
+  }
+  return groups.filter((group) => group.versions.length > 0);
+}
+
+/** Puts a version beside others, with an original on the left. */
+export function addVersion(
+  shown: string[],
+  version: VersionInfo,
+  original: string | null | undefined,
+): string[] {
+  return original && isSameLanguage(version.language, original)
+    ? [version.edition_id, ...shown]
+    : [...shown, version.edition_id];
+}
+
 /** The versions being read, the leading one first. */
 export function versionsOnScreen(doc: DocView): string[] {
   return [doc, ...(doc.beside?.texts ?? [])].map((text) => text.manifest.edition_id);
+}
+
+/** Whether another version can go beside the ones on screen. */
+export function canAddVersion(doc: DocView): boolean {
+  const shown = versionsOnScreen(doc);
+  return (
+    doc.versions.every((v) => v.is_lined_up || !shown.includes(v.edition_id)) &&
+    doc.versions.some((v) => v.is_lined_up && !shown.includes(v.edition_id))
+  );
 }
 
 export interface ReadingPlace {
@@ -88,43 +148,66 @@ export function saveVersions(workId: string, versions: string[]): void {
   else localStorage.removeItem(storageKey(workId));
 }
 
-/** Fills the list of a work's versions, with the ones on screen ticked. */
-export function renderVersionList(
-  container: HTMLElement,
+/**
+ * Fills the menu under a column's heading, which changes that column and leaves the others alone,
+ * or, with no column given, the menu that adds one.
+ */
+export function renderVersionMenu(
+  menu: HTMLElement,
   doc: DocView,
-  onChoose: (versions: string[]) => void,
+  column: number | null,
+  onChoose: (versions: string[], column: number) => void,
 ): void {
   const shown = versionsOnScreen(doc);
-  const canCompare = doc.versions.every((v) => v.is_lined_up || !shown.includes(v.edition_id));
-  container.innerHTML = doc.versions
-    .map((version) => {
-      const id = escapeHtml(version.edition_id);
-      const name = escapeHtml(versionName(version));
-      const isShown = shown.includes(version.edition_id);
-      const isFixed = isShown ? shown.length === 1 : !version.is_lined_up || !canCompare;
-      const details = [
-        versionDetails(version),
-        version.is_lined_up ? "" : "can’t be shown beside the others",
-      ];
-      return `
-        <div class="version-row">
-          <label>
-            <input type="checkbox" value="${id}"${isShown ? " checked" : ""}${isFixed ? " disabled" : ""} />
-            <span><b>${name}</b><span class="version-details">${escapeHtml(details.filter(Boolean).join("; "))}</span></span>
-          </label>
-          ${isShown && shown.length === 1 ? "" : `<button type="button" class="tt-btn" data-only="${id}" aria-label="Show only ${name}">Only</button>`}
-        </div>`;
-    })
-    .join("");
+  const current = column === null ? undefined : shown[column];
+  const othersStay = column === null || shown.length > 1;
 
-  for (const box of container.querySelectorAll<HTMLInputElement>("input")) {
-    box.addEventListener("change", () => {
-      // In the work's own order, so the original stays on the left.
-      const ids = doc.versions.map((v) => v.edition_id);
-      onChoose(ids.filter((id) => (id === box.value ? box.checked : shown.includes(id))));
+  const renderChoice = (version: VersionLink, withLanguage: boolean): string => {
+    const isCurrent = version.edition_id === current;
+    const isOpen = !isCurrent && shown.includes(version.edition_id);
+    const isAlone = othersStay && !version.is_lined_up;
+    const name = escapeHtml(versionName(version));
+    if (isOpen || isAlone) {
+      const why = isOpen ? "already open" : "can’t be shown beside the others";
+      return `<button type="button" class="menu-item" disabled>${name}, ${why}</button>`;
+    }
+    return `
+      <button type="button" class="menu-item" data-version="${escapeHtml(version.edition_id)}"${isCurrent ? ' aria-current="true"' : ""}>
+        <b>${name}</b> <span>${escapeHtml(versionDetails(version, withLanguage))}</span>
+      </button>`;
+  };
+
+  const groups = groupVersions(doc.versions, doc.work.language)
+    .map(
+      ({ label, namesLanguage, versions }) =>
+        `<div role="group" aria-label="${escapeHtml(label)}"><p class="menu-label">${escapeHtml(label)}</p>${versions.map((v) => renderChoice(v, !namesLanguage)).join("")}</div>`,
+    )
+    .join("");
+  const actions =
+    column !== null && shown.length > 1
+      ? `<hr />
+        <button type="button" class="menu-item" data-action="alone">Read this one alone</button>
+        <button type="button" class="menu-item" data-action="close">Close this column</button>`
+      : "";
+  menu.innerHTML = groups + actions;
+
+  for (const btn of menu.querySelectorAll<HTMLButtonElement>("[data-version]")) {
+    btn.addEventListener("click", () => {
+      const version = doc.versions.find((v) => v.edition_id === btn.dataset.version)!;
+      const versions =
+        column === null
+          ? addVersion(shown, version, doc.work.language)
+          : shown.with(column, version.edition_id);
+      onChoose(versions, versions.indexOf(version.edition_id));
     });
   }
-  for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-only]")) {
-    btn.addEventListener("click", () => onChoose([btn.dataset.only!]));
-  }
+  menu.querySelector('[data-action="alone"]')?.addEventListener("click", () => {
+    onChoose([current!], 0);
+  });
+  menu.querySelector('[data-action="close"]')?.addEventListener("click", () => {
+    onChoose(
+      shown.filter((id) => id !== current),
+      0,
+    );
+  });
 }

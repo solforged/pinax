@@ -11,6 +11,12 @@ export interface RailCallbacks {
   onFocusBlock: (blockId: string) => void;
   onTabChange: (tab: RailTab) => void;
   onSearchQuery: (query: string) => void;
+  onShowChange: (show: string) => void;
+}
+
+export interface ShowOption {
+  value: string;
+  label: string;
 }
 
 export interface RailRenderState {
@@ -21,6 +27,9 @@ export interface RailRenderState {
   codex: ResolvedCard[];
   codexFilter: "all" | NodeKind;
   onCodexFilterChange: (filter: "all" | NodeKind) => void;
+  /** How much of the codex to show: the chosen option's value, and all of them. */
+  show: string;
+  showOptions: ShowOption[];
   searchQuery: string;
   searchResults: SearchResults | null;
 }
@@ -45,7 +54,7 @@ export function renderRailPanel(
   if (state.activeTab === "context") {
     bodyHtml = renderContextBody(state.rail, state.addressOf);
   } else if (state.activeTab === "codex") {
-    bodyHtml = renderCodexBody(revealedCodex, lockedCount, state.codexFilter);
+    bodyHtml = `${renderShow(state)}${renderCodexBody(revealedCodex, lockedCount, state.codexFilter)}`;
   } else {
     bodyHtml = renderSearchBody(state.searchQuery, state.searchResults);
   }
@@ -61,6 +70,9 @@ export function renderRailPanel(
       state.onCodexFilterChange(btn.dataset.filter as "all" | NodeKind),
     );
   });
+
+  const show = container.querySelector<HTMLSelectElement>("#show-select");
+  show?.addEventListener("change", () => cb.onShowChange(show.value));
 
   const searchInput = container.querySelector<HTMLInputElement>("#rail-search-input");
   if (searchInput) {
@@ -230,6 +242,16 @@ function renderContextBody(rail: RailView | null, addressOf: RailRenderState["ad
       ${notesHtml}
     </section>
   `;
+}
+
+function renderShow({ show, showOptions }: RailRenderState): string {
+  const options = showOptions
+    .map(
+      ({ value, label }) =>
+        `<option value="${escapeHtml(value)}"${value === show ? " selected" : ""}>${escapeHtml(label)}</option>`,
+    )
+    .join("");
+  return `<label class="show-names">Show names <select id="show-select" class="plain-select">${options}</select></label>`;
 }
 
 function renderCodexBody(

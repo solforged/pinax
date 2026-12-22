@@ -1,14 +1,14 @@
 import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderLinks, renderRuler } from "./catalogue";
 import { escapeHtml } from "./markdown";
-import { type RailTab, renderRailPanel } from "./rail";
+import { type RailTab, renderRailPanel, type ShowOption } from "./rail";
 import { addressIn, renderDocument, type TextSelection } from "./reader";
 import "./styles.css";
 import { TooltipStack } from "./tooltips";
 import {
   hashOf,
   parseHash,
-  renderVersionList,
+  renderVersionMenu,
   saveVersions,
   savedVersions,
   versionsOnScreen,
@@ -30,6 +30,8 @@ interface AppState {
   /** What the library page last showed. */
   library: LibraryOverview | null;
   doc: DocView | null;
+  /** The chosen way of limiting the codex, and what it comes to in the open chapter. */
+  show: string;
   horizon: HorizonParam;
   visibleRange: [number, number];
   rail: RailView | null;
@@ -38,7 +40,10 @@ interface AppState {
   codexFilter: "all" | NodeKind;
   searchQuery: string;
   searchResults: SearchResults | null;
+  /** Whether the contents have a column of their own on wide screens. */
   tocOpen: boolean;
+  /** Whether the contents ask how far the reader has read. */
+  isMarking: boolean;
   /** Whether reaching the end of the open chapter moves the mark by itself. */
   endFinishesChapter: boolean;
   /** Links into the open chapter changed since it was loaded. */
@@ -49,6 +54,7 @@ interface AppState {
 const state: AppState = {
   library: null,
   doc: null,
+  show: "read",
   horizon: { mode: "unrestricted" },
   visibleRange: [0, 0],
   rail: null,
@@ -57,14 +63,19 @@ const state: AppState = {
   codexFilter: "all",
   searchQuery: "",
   searchResults: null,
-  tocOpen: true,
+  tocOpen: false,
+  isMarking: false,
   endFinishesChapter: true,
   docIsStale: false,
   cleanupReader: null,
 };
 
-/** On narrow screens the side panels and reading controls open as sheets over the page. */
-type Sheet = "contents" | "reading" | "margin";
+/** On narrow screens the side panels open as sheets over the page. */
+type Sheet = "contents" | "margin";
+const narrow = window.matchMedia("(max-width: 1050px)");
+
+/** As wide as `.menu`, to keep it on screen. */
+const MENU_PX = 304;
 
 /** Where the reader was in each chapter left this session, by the chapter's URL hash. */
 const places = new Map<string, number>();
@@ -73,29 +84,24 @@ const root = document.querySelector<HTMLElement>("#app")!;
 root.dataset.view = "library";
 root.innerHTML = `
   <header class="topbar">
-    <span class="brand-mark">PINAX</span>
-    <a class="ctrl-btn" id="library-link" href="#library">Library</a>
-    <button type="button" id="toc-toggle" class="ctrl-btn" title="Toggle table of contents">Contents</button>
-    <div class="here" id="here"></div>
-    <div class="controls" id="controls" tabindex="-1">
-      <details class="versions-menu" id="versions-menu">
-        <summary class="ctrl-btn"></summary>
-        <div class="versions-list"></div>
-      </details>
-      <label class="ctrl-group">
-        <span class="ctrl-label">Read to</span>
-        <select id="mark-select" class="ctrl-select" title="Moves on when you finish a chapter"></select>
-      </label>
-      <label class="ctrl-group">
-        <span class="ctrl-label">Show</span>
-        <select id="horizon-select" class="ctrl-select"></select>
-      </label>
+    <div class="bar-start">
+      <a id="library-link" href="#library"><span class="narrow-only">‹ </span>Library</a>
+      <b id="bar-title"></b>
     </div>
-    <button type="button" id="find-btn" class="ctrl-btn">Find</button>
+    <nav class="bar-chapter" id="bar-chapter" aria-label="Chapter">
+      <button type="button" class="bar-arrow" id="prev-btn" aria-label="Previous chapter" title="Previous chapter ([)">‹</button>
+      <button type="button" class="opens-menu" data-opens="contents" aria-controls="toc-col" aria-expanded="false" title="Contents"><span class="wide-only" id="bar-chapter-title"></span><span class="narrow-only" id="bar-chapter-label"></span></button>
+      <button type="button" class="bar-arrow" id="next-btn" aria-label="Next chapter" title="Next chapter (])">›</button>
+    </nav>
+    <div class="bar-end">
+      <button type="button" class="ctrl-btn many-only" data-opens="margin" aria-controls="margin" aria-expanded="false">Margin</button>
+      <button type="button" class="bar-progress" data-opens="marks" aria-controls="toc-col" aria-expanded="false" title="Change how far you’ve read"><span id="bar-status"></span><span id="bar-status-ruler"></span></button>
+      <button type="button" class="narrow-only" id="find-btn">Find</button>
+    </div>
   </header>
   <main class="library" id="library"><p>Loading library…</p></main>
-  <main class="desk has-toc" id="desk">
-    <aside class="toc-col" id="toc-col" aria-label="Table of contents" tabindex="-1"></aside>
+  <main class="desk" id="desk">
+    <aside class="toc-col" id="toc-col" aria-label="Contents" tabindex="-1"></aside>
     <article class="reader-col" id="reader-col"></article>
     <aside class="rail-col" id="margin" aria-label="Margin" tabindex="-1">
       <div class="rail-sticky" id="rail-col"></div>
@@ -105,29 +111,34 @@ root.innerHTML = `
   <nav class="bottombar" id="bottombar" aria-label="Reading controls">
     <div id="bar-ruler"></div>
     <button type="button" class="ctrl-btn" data-opens="contents" aria-controls="toc-col" aria-expanded="false">Contents</button>
-    <button type="button" class="ctrl-btn read-to" id="bar-mark" data-opens="reading" aria-controls="controls" aria-expanded="false"></button>
+    <button type="button" class="ctrl-btn read-to" id="bar-mark" data-opens="marks" aria-controls="toc-col" aria-expanded="false"></button>
     <button type="button" class="ctrl-btn" id="bar-margin" data-opens="margin" aria-controls="margin" aria-expanded="false">Margin</button>
   </nav>
+  <div id="version-menu" class="menu" popover></div>
   <div id="notice" class="notice" role="status" hidden></div>
   <div id="selection-bar" class="selection-bar" hidden></div>
   <div id="tooltip-layer" class="tooltip-layer"></div>
 `;
 
 const deskEl = document.querySelector<HTMLElement>("#desk")!;
-const tocToggle = document.querySelector<HTMLButtonElement>("#toc-toggle")!;
 const tocCol = document.querySelector<HTMLElement>("#toc-col")!;
 const libraryEl = document.querySelector<HTMLElement>("#library")!;
-const hereEl = document.querySelector<HTMLElement>("#here")!;
-const versionsMenu = document.querySelector<HTMLDetailsElement>("#versions-menu")!;
-const markSelect = document.querySelector<HTMLSelectElement>("#mark-select")!;
+const barTitle = document.querySelector<HTMLElement>("#bar-title")!;
+const barChapter = document.querySelector<HTMLElement>("#bar-chapter")!;
+const barChapterTitle = document.querySelector<HTMLElement>("#bar-chapter-title")!;
+const barChapterLabel = document.querySelector<HTMLElement>("#bar-chapter-label")!;
+const prevBtn = document.querySelector<HTMLButtonElement>("#prev-btn")!;
+const nextBtn = document.querySelector<HTMLButtonElement>("#next-btn")!;
+const barStatus = document.querySelector<HTMLElement>("#bar-status")!;
+const barStatusRuler = document.querySelector<HTMLElement>("#bar-status-ruler")!;
+const versionMenu = document.querySelector<HTMLElement>("#version-menu")!;
 const noticeEl = document.querySelector<HTMLElement>("#notice")!;
-const horizonSelect = document.querySelector<HTMLSelectElement>("#horizon-select")!;
 const findBtn = document.querySelector<HTMLButtonElement>("#find-btn")!;
 const backdrop = document.querySelector<HTMLElement>("#backdrop")!;
 const barRuler = document.querySelector<HTMLElement>("#bar-ruler")!;
 const barMark = document.querySelector<HTMLButtonElement>("#bar-mark")!;
 const barMargin = document.querySelector<HTMLButtonElement>("#bar-margin")!;
-const sheetButtons = document.querySelectorAll<HTMLButtonElement>("#bottombar [data-opens]");
+const openers = document.querySelectorAll<HTMLButtonElement>("[data-opens]");
 const readerCol = document.querySelector<HTMLElement>("#reader-col")!;
 const railCol = document.querySelector<HTMLElement>("#rail-col")!;
 const selectionBar = document.querySelector<HTMLElement>("#selection-bar")!;
@@ -149,12 +160,45 @@ let noticeTimer: number | undefined;
 let railDebounce: number | null = null;
 let searchDebounce: number | null = null;
 
+/** The column the version menu is open for; null when it adds one. */
+let menuColumn: number | null = null;
+
 function showSheet(sheet: Sheet | null): void {
   if (sheet) root.dataset.sheet = sheet;
   else delete root.dataset.sheet;
-  for (const btn of sheetButtons) {
-    btn.setAttribute("aria-expanded", String(btn.dataset.opens === sheet));
+  if (sheet !== "contents" && narrow.matches) state.isMarking = false;
+  drawOpen();
+}
+
+/** Shows which panels are open, in the page and on the buttons that open them. */
+function drawOpen(): void {
+  const contents = narrow.matches ? root.dataset.sheet === "contents" : state.tocOpen;
+  deskEl.classList.toggle("has-toc", state.tocOpen);
+  tocCol.classList.toggle("is-marking", state.isMarking);
+  const isOpen: Record<string, boolean> = {
+    contents: contents && !state.isMarking,
+    marks: contents && state.isMarking,
+    margin: root.dataset.sheet === "margin",
+  };
+  for (const btn of openers) {
+    btn.setAttribute("aria-expanded", String(isOpen[btn.dataset.opens!]));
   }
+}
+
+/** Opens the contents, to go to a chapter or to say how far the book has been read. */
+function toggleContents(toMark: boolean, isOpen: boolean): void {
+  state.isMarking = toMark && !isOpen;
+  if (narrow.matches) {
+    showSheet(isOpen ? null : "contents");
+  } else {
+    state.tocOpen = !isOpen;
+    drawOpen();
+  }
+  if (isOpen) return;
+  const scroller = narrow.matches ? tocCol : tocCol.querySelector<HTMLElement>(".toc-sticky");
+  const item = tocCol.querySelector<HTMLElement>(toMark ? ".toc-mark" : ".toc-item.is-active");
+  if (scroller) scroller.scrollTop = item ? item.offsetTop - scroller.clientHeight / 2 : 0;
+  if (narrow.matches) tocCol.focus({ preventScroll: true });
 }
 
 function drawRail(): void {
@@ -174,6 +218,8 @@ function drawRail(): void {
         state.codexFilter = filter;
         drawRail();
       },
+      show: state.show,
+      showOptions: state.doc ? showOptionsFor(state.doc) : [],
       searchQuery: state.searchQuery,
       searchResults: state.searchResults,
     },
@@ -191,6 +237,7 @@ function drawRail(): void {
         }
       },
       onFocusBlock: (blockId) => focusBlock(blockId),
+      onShowChange: (show) => void changeShow(show),
       onTabChange: (tab) => {
         state.railTab = tab;
         drawRail();
@@ -279,18 +326,30 @@ function focusBlock(locator: string): void {
   el.scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
-function renderToc(doc: DocView): void {
-  if (doc.manifest.outline.length <= 1) {
-    tocCol.innerHTML = `<div class="toc-sticky"><div class="toc-title">Contents</div><p class="rail-empty">Single-section work.</p></div>`;
-    return;
-  }
+/** Names the open book and chapter in the bar. */
+function drawPlace(doc: DocView): void {
+  barTitle.textContent = doc.work.title;
+  const { outline } = doc.manifest;
+  const chapter = outline.find((entry) => entry.id === doc.active_section);
+  barChapter.hidden = outline.length < 2;
+  barChapterTitle.textContent = doc.active_section_title ?? "Contents";
+  barChapterLabel.textContent = chapter?.label ?? "Contents";
+  prevBtn.disabled = !doc.prev_section;
+  nextBtn.disabled = !doc.next_section;
+}
 
+function renderToc(doc: DocView): void {
   const items = doc.manifest.outline
     .map((entry) => {
       const isActive = doc.active_section === entry.id;
+      const id = escapeHtml(entry.id);
+      const label = escapeHtml(entry.label);
+      const mark = doc.chapters.includes(entry.id)
+        ? `<button type="button" class="toc-set" data-mark-section="${id}" aria-label="Mark as read to the end of ${label}">Mark read</button>`
+        : "";
       return `
         <li class="toc-item level-${entry.level}${isActive ? " is-active" : ""}">
-          <button type="button" class="toc-btn" data-toc-section="${escapeHtml(entry.id)}">${escapeHtml(entry.label)}</button>
+          <button type="button" class="toc-btn" data-toc-section="${id}"${isActive ? ' aria-current="true"' : ""}>${label}</button>${mark}
         </li>
       `;
     })
@@ -298,10 +357,21 @@ function renderToc(doc: DocView): void {
 
   tocCol.innerHTML = `
     <div class="toc-sticky">
-      <div class="toc-title">Contents <span class="rail-count">${doc.manifest.outline.length}</span></div>
+      <div class="toc-title">How far have you read?</div>
+      <button type="button" class="toc-set toc-start" data-mark-section="">Mark as not started</button>
       <ol class="toc-list">${items}</ol>
     </div>
   `;
+
+  for (const btn of tocCol.querySelectorAll<HTMLButtonElement>(".toc-set")) {
+    btn.addEventListener("click", async () => {
+      tooltips.clearAll();
+      await moveMark("set", btn.dataset.markSection || null);
+      // The button leaves the chapter that has just been marked.
+      const beside = btn.closest(".toc-item") ?? tocCol;
+      beside.querySelector<HTMLElement>(".toc-btn")?.focus({ preventScroll: true });
+    });
+  }
 
   tocCol.querySelectorAll<HTMLButtonElement>(".toc-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -315,37 +385,35 @@ function renderToc(doc: DocView): void {
   });
 }
 
-/** Shows how far the book has been read: the select, the contents list, and any chapter ahead. */
+/** Shows how far the book has been read: in the bar, the contents, and any chapter ahead. */
 function drawMark(doc: DocView): void {
   const { outline } = doc.manifest;
   const finished = doc.reading.read_to?.section_id ?? null;
-  barRuler.innerHTML = renderRuler(outline, doc.total_blocks, doc.reading.read_to);
-  barMark.textContent = describeReadTo(outline, doc.total_blocks, doc.reading.read_to);
+  const ruler = renderRuler(outline, doc.total_blocks, doc.reading.read_to);
+  const status = describeReadTo(outline, doc.total_blocks, doc.reading.read_to);
+  barRuler.innerHTML = ruler;
+  barStatusRuler.innerHTML = ruler;
+  barMark.textContent = status;
+  barStatus.textContent = status;
 
-  const chapters = outline.filter((entry) => doc.chapters.includes(entry.id));
-  markSelect.innerHTML = [
-    `<option value="">Not started</option>`,
-    ...chapters.map(
-      (entry) => `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.label)}</option>`,
-    ),
-  ].join("");
-  markSelect.value = finished ?? "";
-
+  const markedAt = outline.findIndex((entry) => entry.id === finished);
+  tocCol.classList.toggle("has-mark", finished !== null);
   tocCol.querySelector(".toc-mark")?.remove();
-  if (finished) {
-    tocCol
-      .querySelector(`[data-toc-section="${CSS.escape(finished)}"]`)
-      ?.closest(".toc-item")
-      ?.insertAdjacentHTML("afterend", `<li class="toc-mark">Read to here</li>`);
-  }
+  tocCol.querySelectorAll(".toc-item").forEach((item, i) => {
+    item.classList.toggle("is-read", i <= markedAt);
+    item.classList.toggle("is-marked", i === markedAt);
+    if (i === markedAt) {
+      item.insertAdjacentHTML("afterend", `<li class="toc-mark">Read to here</li>`);
+    }
+  });
 
   readerCol.querySelector(".ahead-note")?.remove();
   const before = doc.active_section
     ? doc.chapters[doc.chapters.indexOf(doc.active_section) - 1]
     : undefined;
-  if (doc.reading.is_ahead && horizonSelect.value === "read" && before) {
+  if (doc.reading.is_ahead && state.show === "read" && before) {
     const explanation = finished
-      ? `You’ve read to ${escapeHtml(markSelect.selectedOptions[0]?.label ?? finished)}. Names explained after that stay hidden here.`
+      ? `You’ve read to ${escapeHtml(outline[markedAt]?.label ?? finished)}. Names explained after that stay hidden here.`
       : "You haven’t marked any of this book as read, so names stay hidden here.";
     readerCol.querySelector(".book-body")?.insertAdjacentHTML(
       "beforebegin",
@@ -416,45 +484,42 @@ async function moveMark(mark: MarkMove, sectionId: string | null): Promise<void>
 
   if (mark === "advance" && movedBy > 0) {
     const previous = before.read_to?.section_id ?? null;
-    showNotice(
-      `Read to ${markSelect.selectedOptions[0]?.label ?? "here"}`,
-      () => void moveMark("set", previous),
-    );
+    const status = describeReadTo(doc.manifest.outline, doc.total_blocks, reading.read_to);
+    showNotice(status, () => void moveMark("set", previous));
   }
   if (reading.limit !== before.limit) {
-    applyHorizonValue(horizonSelect.value, doc);
+    limitCodex(doc, state.show);
     await syncRailAndCodex();
     await refreshSearch();
   }
 }
 
-function populateHorizonOptions(doc: DocView, keepSelection?: string): void {
-  const opts: Array<{ value: string; label: string }> = [
+function showOptionsFor(doc: DocView): ShowOption[] {
+  return [
     { value: "read", label: "Up to where I’ve read" },
     { value: "unrestricted", label: "Everything" },
+    ...doc.era_dates.map((era) => ({ value: `era:${era}`, label: `Historical era · ${era}` })),
   ];
-
-  for (const era of doc.era_dates) {
-    opts.push({ value: `era:${era}`, label: `Historical era · ${era}` });
-  }
-
-  horizonSelect.innerHTML = opts
-    .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
-    .join("");
-
-  horizonSelect.value =
-    keepSelection && opts.some((o) => o.value === keepSelection) ? keepSelection : "read";
-  applyHorizonValue(horizonSelect.value, doc);
 }
 
-function applyHorizonValue(val: string, doc: DocView): void {
-  if (val === "read") {
+function limitCodex(doc: DocView, show: string): void {
+  state.show = showOptionsFor(doc).some((option) => option.value === show) ? show : "read";
+  if (state.show === "read") {
     state.horizon = { mode: "reading", ord: doc.reading.limit };
-  } else if (val.startsWith("era:")) {
-    state.horizon = { mode: "historical_era", era: val.slice(4) };
+  } else if (state.show.startsWith("era:")) {
+    state.horizon = { mode: "historical_era", era: state.show.slice(4) };
   } else {
     state.horizon = { mode: "unrestricted" };
   }
+}
+
+async function changeShow(show: string): Promise<void> {
+  if (!state.doc) return;
+  tooltips.clearAll();
+  limitCodex(state.doc, show);
+  drawMark(state.doc);
+  await Promise.all([syncRailAndCodex(), refreshSearch()]);
+  railCol.querySelector<HTMLElement>("#show-select")?.focus({ preventScroll: true });
 }
 
 function showSelectionBar(sel: TextSelection): void {
@@ -542,8 +607,8 @@ async function jumpToPassage(workId: string, locator: string): Promise<void> {
 function blockAtTop(): string | undefined {
   const topbarPx = 60;
   if (window.scrollY < topbarPx) return undefined;
-  const columnHeads = readerCol.querySelector(".beside-head")?.getBoundingClientRect().bottom ?? 0;
-  const from = Math.max(topbarPx, columnHeads);
+  const heads = readerCol.querySelector(".version-heads")!.getBoundingClientRect();
+  const from = Math.max(topbarPx, heads.bottom + 4);
   const blocks = readerCol.querySelectorAll<HTMLElement>(".doc-block[data-ord]");
   const top = [...blocks].find((el) => el.getBoundingClientRect().bottom > from);
   return top?.dataset.blockId;
@@ -583,21 +648,38 @@ async function showVersions(versions: string[]): Promise<void> {
   });
 }
 
-function drawVersions(doc: DocView): void {
+function hideVersionMenu(): void {
+  if (versionMenu.matches(":popover-open")) versionMenu.hidePopover();
+}
+
+/** Fills the version menu for a column. The button itself then opens it, or closes its own. */
+function prepareVersionMenu(button: HTMLElement, column: number | null, ev: Event): void {
+  if (!state.doc) return;
+  if (versionMenu.matches(":popover-open")) {
+    if (menuColumn === column) return;
+    ev.preventDefault(); // Moves to this column instead of closing.
+  }
+  menuColumn = column;
+  renderVersionMenu(versionMenu, state.doc, column, (versions, at) => {
+    hideVersionMenu();
+    void showVersions(versions).then(() => {
+      readerCol
+        .querySelector<HTMLElement>(`.version-heads [data-column="${at}"]`)
+        ?.focus({ preventScroll: true });
+    });
+  });
+  const { left } = button.getBoundingClientRect();
+  const heads = button.closest(".version-heads")!.getBoundingClientRect();
+  const leftmost = Math.min(left, document.body.clientWidth - MENU_PX - 16);
+  versionMenu.style.setProperty("--left", `${Math.max(0, leftmost)}px`);
+  versionMenu.style.setProperty("--top", `${heads.bottom}px`);
+}
+
+function drawColumns(doc: DocView): void {
   const shown = versionsOnScreen(doc).length;
-  versionsMenu.hidden = doc.versions.length < 2;
-  versionsMenu.querySelector("summary")!.textContent = `${shown} of ${doc.versions.length} versions`;
-  renderVersionList(
-    versionsMenu.querySelector<HTMLElement>(".versions-list")!,
-    doc,
-    (versions) => {
-      if (versions.length === 1) versionsMenu.open = false;
-      void showVersions(versions);
-    },
-  );
   deskEl.classList.toggle("is-beside", shown > 1);
-  // The margin gives way to more than two columns.
-  deskEl.classList.toggle("is-wide", shown > 2);
+  // The margin gives way to more than two columns, and opens over them.
+  root.classList.toggle("has-many", shown > 2);
 }
 
 function rememberPlace(): void {
@@ -630,6 +712,7 @@ async function openWork(
 ): Promise<void> {
   rememberPlace();
   showSheet(null);
+  hideVersionMenu();
   tooltips.clearAll();
   selectionBar.hidden = true;
   if (state.cleanupReader) {
@@ -661,14 +744,13 @@ async function openWork(
   } else if (location.hash !== hash) {
     history.pushState(null, "", hash);
   }
-  const chapter = doc.manifest.outline.find((entry) => entry.id === doc.active_section)?.label;
-  hereEl.innerHTML = `<b>${escapeHtml(doc.work.title)}</b>${chapter ? `<span>${escapeHtml(chapter)}</span>` : ""}`;
+  drawPlace(doc);
 
   const before = state.horizon;
-  populateHorizonOptions(doc, sameWork ? horizonSelect.value : undefined);
+  limitCodex(doc, sameWork ? state.show : "read");
   const movedOn = "ord" in before && "ord" in state.horizon && state.horizon.ord > before.ord;
   renderToc(doc);
-  drawVersions(doc);
+  drawColumns(doc);
 
   const firstOrd = doc.blocks[0]?.ord ?? 0;
   const lastOrd = doc.blocks[doc.blocks.length - 1]?.ord ?? firstOrd;
@@ -685,6 +767,7 @@ async function openWork(
       await moveMark("advance", section);
     },
     onSelectForAnnotation: (sel) => showSelectionBar(sel),
+    onVersionMenu: prepareVersionMenu,
   });
   drawMark(doc);
 
@@ -821,29 +904,40 @@ async function refreshLibrary(): Promise<void> {
   if (JSON.stringify(library) !== JSON.stringify(state.library)) showLibrary(library);
 }
 
-tocToggle.addEventListener("click", () => {
-  state.tocOpen = !state.tocOpen;
-  deskEl.classList.toggle("has-toc", state.tocOpen);
-});
-
-for (const btn of sheetButtons) {
+for (const btn of openers) {
   btn.addEventListener("click", () => {
-    const sheet = btn.dataset.opens as Sheet;
-    if (root.dataset.sheet === sheet) {
-      showSheet(null);
+    const isOpen = btn.getAttribute("aria-expanded") === "true";
+    if (btn.dataset.opens !== "margin") {
+      toggleContents(btn.dataset.opens === "marks", isOpen);
       return;
     }
-    showSheet(sheet);
-    document.getElementById(btn.getAttribute("aria-controls")!)?.focus({ preventScroll: true });
-    if (sheet === "contents") {
-      tocCol.querySelector(".toc-item.is-active")?.scrollIntoView({ block: "center" });
-    } else if (sheet === "margin" && state.railTab === "search") {
+    showSheet(isOpen ? null : "margin");
+    if (isOpen) return;
+    document.getElementById("margin")!.focus({ preventScroll: true });
+    if (narrow.matches && state.railTab === "search") {
       // Search has its own button, so this one goes back to what is beside the text.
       state.railTab = "context";
       drawRail();
     }
   });
 }
+
+for (const [btn, section] of [
+  [prevBtn, "prev_section"],
+  [nextBtn, "next_section"],
+] as const) {
+  btn.addEventListener("click", () => {
+    const to = state.doc?.[section];
+    if (to) void openWork(state.doc!.manifest.work_id, to);
+  });
+}
+
+// What is a sheet on a narrow screen is a column on a wide one.
+narrow.addEventListener("change", () => {
+  hideVersionMenu();
+  showSheet(null);
+});
+window.addEventListener("scroll", hideVersionMenu, { passive: true });
 
 findBtn.addEventListener("click", () => {
   showSheet("margin");
@@ -853,33 +947,12 @@ findBtn.addEventListener("click", () => {
 
 backdrop.addEventListener("click", () => showSheet(null));
 
-markSelect.addEventListener("change", () => {
-  tooltips.clearAll();
-  void moveMark("set", markSelect.value || null);
-});
-
-horizonSelect.addEventListener("change", () => {
-  if (!state.doc) return;
-  tooltips.clearAll();
-  applyHorizonValue(horizonSelect.value, state.doc);
-  drawMark(state.doc);
-  void syncRailAndCodex();
-  void refreshSearch();
-});
-
-document.addEventListener("pointerdown", (ev) => {
-  if (!versionsMenu.contains(ev.target as Node)) versionsMenu.open = false;
-});
-
 // Keyboard shortcuts: `[` previous chapter, `]` next chapter when not typing in an input.
 document.addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape" && versionsMenu.open) {
-    versionsMenu.open = false;
-    versionsMenu.querySelector("summary")!.focus();
-    return;
-  }
-  if (ev.key === "Escape" && root.dataset.sheet) {
-    const opener = document.querySelector<HTMLElement>('#bottombar [aria-expanded="true"]');
+  if (ev.key === "Escape" && root.dataset.sheet && !versionMenu.matches(":popover-open")) {
+    const opener = [...openers].find(
+      (btn) => btn.getAttribute("aria-expanded") === "true" && btn.checkVisibility(),
+    );
     showSheet(null);
     opener?.focus();
   }
