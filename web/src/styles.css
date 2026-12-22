@@ -2772,6 +2772,48 @@ label.version-choice:has(:disabled) {
   line-height: 1.66;
 }
 
+/* A table wider than its column scrolls sideways. */
+div:has(> .text-table) {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.text-table {
+  border-collapse: collapse;
+  font-size: 0.8em;
+  line-height: 1.4;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.text-table td {
+  padding: 0.22em 0;
+  vertical-align: top;
+}
+
+.text-table td + td {
+  padding-left: 1.1em;
+}
+
+.text-table:has(.figure) tr + tr {
+  border-top: 1px solid var(--rule);
+}
+
+.text-table .to-right {
+  text-align: right;
+}
+
+.text-table .figure {
+  white-space: nowrap;
+}
+
+.text-table .table-title {
+  font-weight: 600;
+}
+
+.text-table .table-note {
+  color: var(--ink-muted);
+}
+
 /* A verse line too long for the column wraps with an indent, so it doesn't look like two. */
 .line {
   display: block;
