@@ -1,9 +1,5 @@
-mod add;
-mod lookup;
-mod replace;
 mod serve;
 mod suggest;
-mod wikidata;
 
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -518,7 +514,7 @@ fn main() -> ExitCode {
             let mut lookup_failed = false;
             if wikidata {
                 let ids = wikidata_ids(&library);
-                match wikidata::fetch_items(&ids) {
+                match pinax_api::fetch_items(&ids) {
                     Ok(items) => {
                         check_wikidata_names(&library, &items, &mut report);
                         names_checked = Some(ids.len());

@@ -8,12 +8,8 @@ authors.workspace = true
 [dependencies]
 chrono.workspace = true
 clap.workspace = true
+pinax-api.workspace = true
 pinax-ingest.workspace = true
 pinax-protocol.workspace = true
-serde = { workspace = true }
 serde_json.workspace = true
 tiny_http.workspace = true
-ureq.workspace = true
-
-[dev-dependencies]
-zip.workspace = true
