@@ -27,7 +27,7 @@ pub use interop::{
     parse_okf_page, render_promoted_okf_page,
 };
 pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
-pub use matches::{NameMatch, link_confirmed_names, names_to_check};
+pub use matches::{KnownName, NameMatch, known_names, link_confirmed_names, names_to_check};
 pub use model::*;
 pub use notes::{NoteContent, NoteError, NotePlace, NoteView, check_note_change, list_notes};
 pub use places::{
@@ -47,7 +47,7 @@ pub use resolve::{
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, search_work,
 };
-pub use search::{SearchHitBlock, Snippet};
+pub use search::{SearchHitBlock, Snippet, fold_text};
 pub use shelf::Works;
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};

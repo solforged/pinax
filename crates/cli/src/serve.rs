@@ -1,3 +1,4 @@
+use crate::add::{AddBookReq, add_book, check_book};
 use chrono::Utc;
 use pinax_protocol::{
     DetailChanges, DualKeyAnchor, FindQuery, HistoricalDate, HorizonCursor, LibraryState,
@@ -32,7 +33,7 @@ impl ApiResponse {
         }
     }
 
-    fn error(status: u16, message: impl Into<String>) -> Self {
+    pub fn error(status: u16, message: impl Into<String>) -> Self {
         Self::json(
             status,
             &serde_json::json!({ "error": message.into() }),
@@ -648,6 +649,22 @@ pub fn dispatch_api(
                 200,
                 &resolve_reading_position(library, &req.doc_id, edition, open),
             )
+        }
+        ("POST", "/api/v1/books/check") => match check_book(library, body) {
+            Ok(check) => ApiResponse::json(200, &check),
+            Err(refusal) => refusal,
+        },
+        // The body is the file itself, so what the reader said of it is in the address.
+        ("POST", "/api/v1/books") => {
+            let said = query.get("book").map_or("", String::as_str);
+            let req: AddBookReq = match serde_json::from_str(said) {
+                Ok(r) => r,
+                Err(err) => return ApiResponse::error(400, format!("invalid 'book': {err}")),
+            };
+            match add_book(library, store, host, body, req) {
+                Ok(added) => ApiResponse::json(201, &added),
+                Err(refusal) => refusal,
+            }
         }
         ("POST", "/api/v1/events/details") => {
             let req: DetailsReq = match serde_json::from_slice(body) {

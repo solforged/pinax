@@ -322,6 +322,44 @@ export interface EntryView {
   names_to_check: NameMatch[];
 }
 
+/** What an EPUB holds, before anything of it is added. */
+export interface BookCheck {
+  title: string;
+  authors: string[];
+  language: string;
+  translators: string[];
+  sections: { id: string; title: string; level: number; words: number }[];
+  /** Files left out on purpose, such as a title page. */
+  set_aside: string[];
+  /** Text that cannot be read; `letters` is null for a whole file. */
+  lost: { file: string; letters: number | null }[];
+  /** So much is lost that the reader has to agree to it. */
+  is_incomplete: boolean;
+  names: { label: string; mentions: number }[];
+  /** Versions made from this very file before. */
+  already_in: { work_id: string; edition_id: string }[];
+}
+
+/** What the reader says of a book to add. */
+export interface BookToAdd {
+  work:
+    | { kind: "existing"; work_id: string }
+    | { kind: "new"; title: string; authors: string[]; language: string; written: string };
+  language: string;
+  translators: string[];
+  published: string;
+  /** Sections not to add. */
+  leave_out: string[];
+  accept_lost: boolean;
+}
+
+export interface AddedBook {
+  work_id: string;
+  edition_id: string;
+  /** Why it cannot be read beside the work's other versions, if it cannot. */
+  apart_because: string | null;
+}
+
 /** A highlight or a question, with the words of the book it is about. */
 export type NoteView = {
   id: string;

@@ -29,6 +29,13 @@ pub struct NameMatch {
     pub quote: Option<Snippet>,
 }
 
+/// A codex name that a text uses, and how often.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownName {
+    pub label: String,
+    pub mentions: usize,
+}
+
 /// A name reduced to what editions agree on: "Hay Market" and "Haymarket" are the same.
 struct Name {
     key: Vec<char>,
@@ -236,6 +243,24 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
 /// not introduced yet is left out until it has. Searches the whole text.
 pub fn names_to_check(library: &LibraryState, work_id: &str) -> Vec<NameMatch> {
     find_unanswered(library, work_id, names_from_elsewhere(library, work_id))
+}
+
+/// Lists the codex names that a text not in the library uses, most mentioned first. Entries the
+/// reader has not met are left out.
+pub fn known_names(library: &LibraryState, doc: &CanonicalDoc) -> Vec<KnownName> {
+    let names = names_from_elsewhere(library, doc.work_id());
+    let mut known: Vec<KnownName> = find_mentions(doc, &names)
+        .into_iter()
+        .filter_map(|(id, mentions)| {
+            let card = resolve_node_at_marks(library, id).filter(|card| !card.spoiler_gated)?;
+            Some(KnownName {
+                label: card.label,
+                mentions: mentions.len(),
+            })
+        })
+        .collect();
+    known.sort_by_key(|name| std::cmp::Reverse(name.mentions));
+    known
 }
 
 /// The books that use a node's name without being tied to it, and where the reader has not said
