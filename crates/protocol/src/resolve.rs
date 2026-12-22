@@ -1813,8 +1813,17 @@ pub(crate) fn build_snippet(text: &str, approx_lower_byte: usize, needle_len: us
         .char_indices()
         .take_while(|(b, _)| *b < approx_lower_byte)
         .count();
-    let start = approx_char.saturating_sub(55);
-    let end = (approx_char + needle_len + 85).min(chars.len());
+    // Cut between words, unless there is no space near by, as in a script written without them.
+    let is_space = |at: &usize| chars[*at].is_whitespace();
+    let start = match approx_char.saturating_sub(55) {
+        0 => 0,
+        cut => (cut..approx_char).find(is_space).map_or(cut, |at| at + 1),
+    };
+    let after = approx_char + needle_len;
+    let end = match after + 85 {
+        cut if cut >= chars.len() => chars.len(),
+        cut => (after..cut).rfind(is_space).unwrap_or(cut),
+    };
     let mut out = String::new();
     if start > 0 {
         out.push('…');
