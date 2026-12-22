@@ -1319,10 +1319,11 @@ fn push_ncx_entry(
     label_opt: Option<&str>,
     out: &mut Vec<TocEntry>,
 ) {
-    let (zip_path, fragment) = toc_target(ncx_dir, src);
-    let Some(raw_label) = label_opt else {
+    // Outside the entries of the contents are lists of printed pages, or of pictures.
+    let Some(raw_label) = label_opt.filter(|_| depth > 0) else {
         return;
     };
+    let (zip_path, fragment) = toc_target(ncx_dir, src);
     let parent = parent_stack
         .iter()
         .rev()
@@ -2479,6 +2480,14 @@ mod tests {
         assert_eq!(result.report.left_out, [set_aside]);
         let wrong = ingest(book(&files, &contents), &[], &["chapter-9"]).unwrap_err();
         assert!(wrong.to_string().contains("there are chapter-1, chapter-2"), "{wrong}");
+    }
+
+    #[test]
+    fn printed_pages_are_not_taken_for_contents() {
+        let ncx = r##"<ncx><navMap><navPoint><navLabel><text>One</text></navLabel><content src="a.html#c1"/></navPoint></navMap><pageList><pageTarget><navLabel><text>[Pg 1]</text></navLabel><content src="a.html#p1"/></pageTarget></pageList></ncx>"##;
+        let entries = parse_epub2_ncx(ncx, "");
+        let headings: Vec<_> = entries.iter().map(|entry| entry.heading.as_str()).collect();
+        assert_eq!(headings, ["One"]);
     }
 
     #[test]
