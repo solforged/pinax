@@ -156,7 +156,7 @@ export function renderDocument(
   doc: DocView,
   cb: ReaderCallbacks,
 ): () => void {
-  const authors = doc.manifest.authors.join(", ");
+  const authors = doc.work.authors.join(", ");
   const blocksHtml = doc.blocks
     .map((block) => {
       const spans = doc.spans_by_block[block.id] ?? [];

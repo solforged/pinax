@@ -8,6 +8,7 @@ pub mod resolve;
 pub mod store;
 pub mod validate;
 pub mod wikidata;
+pub mod works;
 
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
@@ -27,11 +28,14 @@ pub use reanchor::{
 pub use resolve::{
     BlockSpanView, DocView, FoldedEvents, HorizonCursor, InlineMarkView, LibraryOverview,
     OverlaySummary, PassageView, RailEvent, RailNote, RailPassage, RailView, ReadMark,
-    ReadingPosition, ResolvedCard, SearchHitBlock, SearchResults, SharedEntries, WorkSummary,
-    fold_events, resolve_codex, resolve_doc_view, resolve_doc_view_section, resolve_hover,
-    resolve_library_overview, resolve_node, resolve_passage, resolve_rail,
-    resolve_reading_position, search_work,
+    ReadingPosition, ResolvedCard, SearchHitBlock, SearchResults, SharedEntries, VersionSummary,
+    WorkLinks, WorkSummary, fold_events, resolve_codex, resolve_doc_view,
+    resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
+    resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
 };
 pub use store::{LibraryStore, StoreError};
 pub use validate::{Severity, ValidationIssue, ValidationReport, validate_library};
 pub use wikidata::{WikidataItem, check_wikidata_names, wikidata_ids};
+pub use works::{
+    Contributor, ContributorRole, Version, Work, WorkError, WorkRecord,
+};

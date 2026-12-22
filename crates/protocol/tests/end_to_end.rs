@@ -1,12 +1,13 @@
 use chrono::{DateTime, Utc};
 use pinax_protocol::{
-    BlockKind, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState, LibraryStore,
-    MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage, Provenance, RailNote,
-    ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
-    ValidationReport, WikidataItem, check_wikidata_names, link_confirmed_names, names_to_check,
+    BlockKind, CanonicalDoc, DualKeyAnchor, HorizonCursor, HorizonFacet, InlineLink, LibraryState,
+    LibraryStore, MarkMove, MnemeCard, MnemeCardKind, NameAnswer, NodeId, OkfPage, Provenance,
+    RailNote, ReanchorOutcome, ReviewStatus, Severity, SourceRef, TextQuoteSelector, UserEvent,
+    ValidationReport, WikidataItem, Work, WorkRecord, check_wikidata_names, link_confirmed_names,
+    names_to_check,
     place_anchors, reanchor_overlay, resolve_doc_view, resolve_hover, resolve_library_overview,
-    resolve_node, resolve_passage, resolve_rail, resolve_reading_position, search_work,
-    validate_library, wikidata_ids,
+    resolve_node, resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links,
+    search_work, validate_library, wikidata_ids,
 };
 use std::path::PathBuf;
 
@@ -355,6 +356,21 @@ fn search_counts_matches_past_the_cursor_without_quoting_them() {
 
 const BK: &str = "brothers-karamazov";
 
+/// Replaces a work by its base version alone, changed by `edit`.
+fn edit_base(library: &mut LibraryState, work_id: &str, edit: impl FnOnce(&mut CanonicalDoc)) {
+    let work = &library.works[work_id];
+    let mut doc = work.base().doc.clone();
+    edit(&mut doc);
+    doc.manifest.places = None;
+    let record = WorkRecord {
+        levels: Vec::new(),
+        base: doc.manifest.edition_id.clone(),
+        ..work.record.clone()
+    };
+    let work = Work::new(record, vec![(doc, Vec::new())]).unwrap();
+    library.works.insert(work_id.to_owned(), work);
+}
+
 fn move_mark(library: &mut LibraryState, minute: u32, block_id: &str, mark: MarkMove) {
     library.events.push(UserEvent::Progress {
         schema: 1,
@@ -363,6 +379,7 @@ fn move_mark(library: &mut LibraryState, minute: u32, block_id: &str, mark: Mark
             .with_timezone(&Utc),
         host: "hyperion".into(),
         doc_id: BK.into(),
+        edition_id: None,
         block_id: block_id.into(),
         ord: 0,
         mark,
@@ -425,12 +442,13 @@ fn spoilers_show_through_the_open_chapter_only_when_it_is_next() {
 fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
     let mut library = load_fixture_store().load().unwrap();
     // Turn the fixture into: a preface, a part divider, then the first chapter.
-    let doc = library.docs.get_mut(BK).unwrap();
-    for (block, section) in doc.blocks.iter_mut().zip([
-        "preface", "preface", "part-1", "chapter-1", "chapter-1", "chapter-1",
-    ]) {
-        block.section_id = section.into();
-    }
+    edit_base(&mut library, BK, |doc| {
+        for (block, section) in doc.blocks.iter_mut().zip([
+            "preface", "preface", "part-1", "chapter-1", "chapter-1", "chapter-1",
+        ]) {
+            block.section_id = section.into();
+        }
+    });
     let limit = |library: &LibraryState, open| {
         resolve_reading_position(library, BK, Some(open)).unwrap().limit
     };
@@ -445,18 +463,19 @@ fn front_matter_and_part_dividers_do_not_hold_back_the_next_chapter() {
 fn only_sections_of_headings_are_part_dividers() {
     let mut library = load_fixture_store().load().unwrap();
     // A chapter, a part page with a subtitle, a one-verse epigraph, then the next chapter.
-    let doc = library.docs.get_mut(BK).unwrap();
-    for (block, (section, kind)) in doc.blocks.iter_mut().zip([
-        ("chapter-1-1", BlockKind::Heading),
-        ("chapter-1-1", BlockKind::Paragraph),
-        ("part-2", BlockKind::Heading),
-        ("part-2", BlockKind::Heading),
-        ("epigraph", BlockKind::Verse),
-        ("chapter-2-1", BlockKind::Paragraph),
-    ]) {
-        block.section_id = section.into();
-        block.kind = kind;
-    }
+    edit_base(&mut library, BK, |doc| {
+        for (block, (section, kind)) in doc.blocks.iter_mut().zip([
+            ("chapter-1-1", BlockKind::Heading),
+            ("chapter-1-1", BlockKind::Paragraph),
+            ("part-2", BlockKind::Heading),
+            ("part-2", BlockKind::Heading),
+            ("epigraph", BlockKind::Verse),
+            ("chapter-2-1", BlockKind::Paragraph),
+        ]) {
+            block.section_id = section.into();
+            block.kind = kind;
+        }
+    });
 
     let view = resolve_doc_view(&library, BK).unwrap();
     assert_eq!(view.chapters, ["chapter-1-1", "epigraph", "chapter-2-1"]);
@@ -466,20 +485,52 @@ fn only_sections_of_headings_are_part_dividers() {
 }
 
 #[test]
+fn a_chapter_finished_in_a_translation_moves_the_one_mark_of_the_work() {
+    const MARX: &str = "marx-theses-on-feuerbach";
+    let mut library = load_fixture_store().load().unwrap();
+    let overview = resolve_library_overview(&library);
+    let marx = overview.docs.iter().find(|w| w.work_id == MARX).unwrap();
+    let editions: Vec<&str> = marx.versions.iter().map(|v| v.edition_id.as_str()).collect();
+    assert_eq!(editions, ["public-domain-1845", "original-1845"]);
+
+    let read_to = |library: &LibraryState| {
+        let position = resolve_reading_position(library, MARX, None).unwrap();
+        position.read_to.map(|mark| mark.block_id)
+    };
+    let mut read = |minute: u32, edition: Option<&str>, block: &str| {
+        library.events.push(UserEvent::Progress {
+            schema: 1,
+            ts: format!("2026-12-21T10:{minute:02}:00Z").parse().unwrap(),
+            host: "test".into(),
+            doc_id: MARX.into(),
+            edition_id: edition.map(str::to_owned),
+            block_id: block.into(),
+            ord: 0,
+            mark: MarkMove::Advance,
+        });
+        read_to(&library)
+    };
+    assert_eq!(read(1, Some("original-1845"), "de.p2").as_deref(), Some("th04"));
+    // Reading less far in the English does not pull the mark back.
+    assert_eq!(read(2, None, "th01").as_deref(), Some("th04"));
+    // A version that has left the library no longer counts.
+    assert_eq!(read(3, Some("sold-1920"), "de.p3").as_deref(), Some("th04"));
+}
+
+#[test]
 fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
     const MARX: &str = "marx-theses-on-feuerbach";
     let mut library = load_fixture_store().load().unwrap();
     let set_text = |library: &mut LibraryState, block: usize, text: &str| {
-        library.docs.get_mut(MARX).unwrap().blocks[block].text = text.into();
+        edit_base(library, MARX, |doc| doc.blocks[block].text = text.into());
     };
     set_text(&mut library, 0, "Old Zosima, whom Alyosha loved.");
     set_text(&mut library, 1, "Father Zosima spoke, and ZOSIMAS were many.");
     let zosima: NodeId = "work:brothers-karamazov/zosima".parse().unwrap();
     let alyosha: NodeId = "work:brothers-karamazov/alexei-karamazov".parse().unwrap();
     let asked = |library: &LibraryState| -> Vec<(NodeId, usize)> {
-        names_to_check(library)
+        names_to_check(library, MARX)
             .into_iter()
-            .filter(|m| m.doc_id == MARX)
             .map(|m| (m.node_id, m.mentions))
             .collect()
     };
@@ -497,9 +548,8 @@ fn a_confirmed_name_links_two_books_and_a_rejected_one_does_not() {
         link_confirmed_names(library);
     };
     let shared = |library: &LibraryState| {
-        let overview = resolve_library_overview(library);
-        let marx = overview.docs.into_iter().find(|d| d.work_id == MARX).unwrap();
-        let bk = marx.shares_with.into_iter().find(|s| s.work_id == BK);
+        let links = resolve_work_links(library, MARX).unwrap();
+        let bk = links.shares_with.into_iter().find(|s| s.work_id == BK);
         bk.map(|s| (s.labels, s.not_met))
     };
 
@@ -663,7 +713,7 @@ fn replacing_an_edition_moves_spans_and_highlights_or_sets_them_aside() {
     let alt_doc =
         LibraryStore::load_doc_dir(&repo_root().join("fixtures/alt-editions/brothers-karamazov-alt"))
             .unwrap();
-    library.docs.insert("brothers-karamazov".into(), alt_doc);
+    edit_base(&mut library, "brothers-karamazov", |doc| *doc = alt_doc);
 
     // The raw library still reports its anchors as stale.
     assert!(!validate_library(&library).is_ok());
@@ -748,7 +798,7 @@ fn promote_wiki_and_capture_mneme_card_roundtrip_on_disk() {
         .unwrap()
         .with_timezone(&Utc);
 
-    let promoted = store.promote_node_to_wiki(&feuerbach, None, now).unwrap();
+    let (promoted, _) = store.promote_node_to_wiki(&feuerbach, None, now).unwrap();
     assert!(promoted.exists());
     // Refuses accidental overwrite of curated file.
     assert!(store.promote_node_to_wiki(&feuerbach, None, now).is_err());

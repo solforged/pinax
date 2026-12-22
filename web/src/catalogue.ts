@@ -5,6 +5,7 @@ import type {
   NameMatch,
   OutlineEntry,
   ReadMark,
+  WorkLinks,
   WorkSummary,
 } from "./types";
 
@@ -49,11 +50,11 @@ function titleOf(library: LibraryOverview, workId: string): string {
 }
 
 /** What this book has in common with each other one, by name where the reader has met it. */
-function renderShared(library: LibraryOverview, work: WorkSummary): string {
-  return work.shares_with
+function renderShared(library: LibraryOverview, links: WorkLinks): string {
+  return links.shares_with
     .map(({ work_id, labels, not_met }) => {
       const later = not_met > 0 ? [`${not_met} you haven’t met yet`] : [];
-      return `<p class="catalogue-shared">Shares with <cite>${escapeHtml(titleOf(library, work_id))}</cite>: ${escapeHtml([...labels, ...later].join(", "))}</p>`;
+      return `<p>Shares with <cite>${escapeHtml(titleOf(library, work_id))}</cite>: ${escapeHtml([...labels, ...later].join(", "))}</p>`;
     })
     .join("");
 }
@@ -75,15 +76,43 @@ function renderNameMatch(library: LibraryOverview, match: NameMatch, index: numb
     </li>`;
 }
 
-function renderNamesToCheck(library: LibraryOverview): string {
-  if (library.names_to_check.length === 0) return "";
-  const items = library.names_to_check.map((match, i) => renderNameMatch(library, match, i));
+/** Finding shared names searches a whole book, so it waits until a book is picked. */
+function renderNamePicker(works: WorkSummary[]): string {
+  if (works.length < 2) return "";
+  const options = works.map(
+    (work) => `<option value="${escapeHtml(work.work_id)}">${escapeHtml(work.title)}</option>`,
+  );
   return `
     <section class="name-checks">
       <h2>Names in more than one book</h2>
-      <p>If a name means the same thing in both, its codex entry will open from either book.</p>
-      <ul>${items.join("")}</ul>
+      <label>Find names in <select class="ctrl-select"><option value="">Choose a book</option>${options.join("")}</select></label>
+      <div class="name-results" aria-live="polite"></div>
     </section>`;
+}
+
+/** Fills in what the picked book shares with the others, and the names still to be answered. */
+export function renderLinks(
+  container: HTMLElement,
+  library: LibraryOverview,
+  links: WorkLinks,
+  onAnswerName: (match: NameMatch, answer: NameAnswer) => void,
+): void {
+  const items = links.names_to_check.map((match, i) => renderNameMatch(library, match, i));
+  const shared = renderShared(library, links);
+  container.innerHTML =
+    items.length > 0
+      ? `${shared}
+        <p>If a name means the same thing in both, its codex entry will open from either book.</p>
+        <ul>${items.join("")}</ul>`
+      : shared || "<p>No names in common with other books.</p>";
+  for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-answer]")) {
+    btn.addEventListener("click", () => {
+      onAnswerName(
+        links.names_to_check[Number(btn.dataset.name)]!,
+        btn.dataset.answer as NameAnswer,
+      );
+    });
+  }
 }
 
 /** Books being read come first, latest first; the rest follow by title. */
@@ -112,7 +141,7 @@ function renderUnplaced(library: LibraryOverview): string {
 export function renderCatalogue(
   container: HTMLElement,
   library: LibraryOverview,
-  onAnswerName: (match: NameMatch, answer: NameAnswer) => void,
+  onFindNames: (workId: string, results: HTMLElement) => void,
 ): void {
   if (library.docs.length === 0) {
     container.innerHTML = `
@@ -122,8 +151,8 @@ export function renderCatalogue(
     return;
   }
 
-  const rows = [...library.docs]
-    .sort(byLastRead)
+  const works = [...library.docs].sort(byLastRead);
+  const rows = works
     .map((work, i) => {
       const status = describeReadTo(work.outline, work.block_count, work.read_to);
       const started = status !== "Not started";
@@ -141,7 +170,6 @@ export function renderCatalogue(
           </td>
           <td role="cell" class="catalogue-codex">
             <span>Codex: </span>${work.codex_count > 0 ? countOf(work.codex_count, "entry", "entries") : "None"}
-            ${renderShared(library, work)}
           </td>
         </tr>`;
     })
@@ -163,14 +191,10 @@ export function renderCatalogue(
       </thead>
       <tbody role="rowgroup">${rows}</tbody>
     </table>
-    ${renderNamesToCheck(library)}`;
+    ${renderNamePicker(works)}`;
 
-  for (const btn of container.querySelectorAll<HTMLButtonElement>("[data-answer]")) {
-    btn.addEventListener("click", () => {
-      onAnswerName(
-        library.names_to_check[Number(btn.dataset.name)]!,
-        btn.dataset.answer as NameAnswer,
-      );
-    });
-  }
+  const picker = container.querySelector<HTMLSelectElement>(".name-checks select");
+  picker?.addEventListener("change", () => {
+    onFindNames(picker.value, container.querySelector<HTMLElement>(".name-results")!);
+  });
 }

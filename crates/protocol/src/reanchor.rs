@@ -101,30 +101,51 @@ impl<'a> AnchorTarget<'a> {
     }
 }
 
-/// Fits every overlay span and user highlight to the loaded editions, in memory only.
+/// Texts anchors can be fitted to, by work and edition.
+type Targets<'a> = BTreeMap<(&'a str, &'a str), AnchorTarget<'a>>;
+
+/// Fits every overlay span and user highlight to its own version, or to the base once that is
+/// gone, in memory only.
 /// Anchors without a unique match move to `library.unplaced` instead of keeping stale offsets.
 pub fn place_anchors(library: &mut LibraryState) {
     let LibraryState {
-        docs,
+        works,
         overlays,
         events,
         unplaced,
         ..
     } = library;
-    let targets: BTreeMap<&str, AnchorTarget> = docs
+    let targets: Targets = works
         .iter()
-        .map(|(work_id, doc)| (work_id.as_str(), AnchorTarget::new(doc)))
+        .flat_map(|(work_id, work)| {
+            work.versions()
+                .map(move |v| ((work_id.as_str(), v.doc.manifest.edition_id.as_str()), &v.doc))
+        })
+        .map(|(ids, doc)| (ids, AnchorTarget::new(doc)))
         .collect();
+    let target_of = |anchor: &DualKeyAnchor| {
+        let version = works
+            .get(&anchor.doc_id)?
+            .version_or_base(&anchor.edition_id);
+        targets.get(&(
+            version.doc.work_id(),
+            version.doc.manifest.edition_id.as_str(),
+        ))
+    };
 
     for overlay in overlays.values_mut() {
         let origin = format!("overlay:{}", overlay.manifest.overlay_id);
         overlay
             .anchors
-            .retain_mut(|span| place_anchor(&mut span.anchor, &span.id, &origin, &targets, unplaced));
+            .retain_mut(|span| {
+                let target = target_of(&span.anchor);
+                place_anchor(&mut span.anchor, &span.id, &origin, target, unplaced)
+            });
     }
     events.retain_mut(|event| match event {
         UserEvent::Highlight { id, anchor, .. } | UserEvent::Crystallize { id, anchor, .. } => {
-            place_anchor(anchor, id, "events", &targets, unplaced)
+            let target = target_of(anchor);
+            place_anchor(anchor, id, "events", target, unplaced)
         }
         _ => true,
     });
@@ -135,10 +156,10 @@ fn place_anchor(
     anchor: &mut DualKeyAnchor,
     anchor_id: &str,
     origin: &str,
-    targets: &BTreeMap<&str, AnchorTarget>,
+    target: Option<&AnchorTarget>,
     unplaced: &mut Vec<UnplacedAnchor>,
 ) -> bool {
-    let Some(target) = targets.get(anchor.doc_id.as_str()) else {
+    let Some(target) = target else {
         return true;
     };
     let ambiguous = match reanchor_onto(anchor, target) {
@@ -460,12 +481,17 @@ mod tests {
                 work_id: "brothers-karamazov".into(),
                 edition_id: "alt-ed".into(),
                 title: "The Brothers Karamazov".into(),
-                authors: vec!["Fyodor Dostoyevsky".into()],
+                contributors: vec![],
                 language: "en".into(),
+                published: None,
+                license: None,
+                credits: None,
                 source_format: SourceFormat::Plain,
                 source_sha256: "deadbeef".into(),
-                canonical_cite_scheme: None,
+                block_count: blocks.len() as u32,
+                places: None,
                 outline: vec![],
+                details_from: BTreeMap::new(),
             },
             blocks,
         }

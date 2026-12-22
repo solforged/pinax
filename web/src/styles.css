@@ -256,12 +256,6 @@ body {
   display: none;
 }
 
-.catalogue-shared {
-  margin: 0.2rem 0 0;
-  line-height: 1.45;
-  color: var(--ink-muted);
-}
-
 .name-checks {
   max-width: 760px;
   margin-top: 2.6rem;
@@ -270,6 +264,17 @@ body {
 .name-checks h2 {
   margin: 0;
   font-size: 1.3rem;
+}
+
+.name-checks label {
+  display: block;
+  margin-top: 0.5rem;
+  font-family: var(--ui);
+  font-size: 0.86rem;
+}
+
+.name-results {
+  margin-top: 0.8rem;
 }
 
 .name-checks p {

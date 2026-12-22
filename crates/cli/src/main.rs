@@ -241,7 +241,7 @@ fn main() -> ExitCode {
             include_boilerplate,
         };
         return match ingest_epub_file(&epub_path, &opts)
-            .and_then(|res| write_ingested(store.library_root(), &res).map(|dir| (res, dir)))
+            .and_then(|res| write_ingested(&store, &res).map(|dir| (res, dir)))
         {
             Ok((res, dir)) => {
                 println!(
@@ -322,8 +322,8 @@ fn main() -> ExitCode {
                 println!("{}", serde_json::to_string_pretty(&report).unwrap());
             } else if report.issues.is_empty() {
                 println!(
-                    "pinax validate: OK ({} docs, {} overlays, {} wiki pages{})",
-                    library.docs.len(),
+                    "pinax validate: OK ({} works, {} overlays, {} wiki pages{})",
+                    library.works.len(),
                     library.overlays.len(),
                     library.wiki_pages.len(),
                     names_checked
@@ -447,7 +447,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             };
             match store.promote_node_to_wiki(n, body.map(String::as_str), Utc::now()) {
-                Ok(path) => {
+                Ok((path, _)) => {
                     println!("promoted {node} -> {}", path.display());
                     ExitCode::SUCCESS
                 }

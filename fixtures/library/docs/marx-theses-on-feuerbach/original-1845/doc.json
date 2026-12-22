@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "work_id": "marx-theses-on-feuerbach",
+  "edition_id": "original-1845",
+  "title": "Thesen über Feuerbach",
+  "language": "de",
+  "published": "1845",
+  "source_format": "markdown",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+  "block_count": 3,
+  "places": {
+    "source": "native"
+  },
+  "outline": [
+    {
+      "id": "thesen",
+      "level": 1,
+      "label": "I-XI",
+      "title": "Thesen über Feuerbach",
+      "start_ord": 0
+    }
+  ]
+}

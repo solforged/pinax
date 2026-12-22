@@ -3,7 +3,8 @@ use pinax_protocol::{
     DualKeyAnchor, HistoricalDate, HorizonCursor, LibraryState, LibraryStore, MarkMove, MnemeCard,
     MnemeCardKind, NameAnswer, NodeId, SCHEMA_VERSION, UserEvent, link_confirmed_names,
     resolve_codex, resolve_doc_view_section, resolve_hover, resolve_library_overview, resolve_node,
-    resolve_passage, resolve_rail, resolve_reading_position, search_work, validate_library,
+    resolve_passage, resolve_rail, resolve_reading_position, resolve_work_links, search_work,
+    validate_library,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -117,9 +118,9 @@ pub fn run_server(
     let server = Server::http(bind).map_err(|e| format!("failed to bind {bind}: {e}"))?;
     println!("pinax serve listening on http://{bind}");
     println!(
-        "  library: {} ({} docs, {} overlays, {} wiki pages)",
+        "  library: {} ({} works, {} overlays, {} wiki pages)",
         store.library_root().display(),
-        library.docs.len(),
+        library.works.len(),
         library.overlays.len(),
         library.wiki_pages.len()
     );
@@ -254,7 +255,7 @@ pub fn dispatch_api(
             200,
             &serde_json::json!({
                 "status": "ok",
-                "docs": library.docs.len(),
+                "works": library.works.len(),
                 "overlays": library.overlays.len(),
                 "wiki_pages": library.wiki_pages.len(),
                 "wiki_configured": store.wiki_root().is_some(),
@@ -262,6 +263,13 @@ pub fn dispatch_api(
             }),
         ),
         ("GET", "/api/v1/library") => ApiResponse::json(200, &resolve_library_overview(library)),
+        ("GET", "/api/v1/links") => {
+            let doc_id = query.get("doc_id").map_or("", String::as_str);
+            match resolve_work_links(library, doc_id) {
+                Some(links) => ApiResponse::json(200, &links),
+                None => ApiResponse::error(404, format!("work '{doc_id}' not found")),
+            }
+        }
         // The served library has its anchors already fitted, so validate what is on disk.
         ("GET", "/api/v1/validate") => match store.load() {
             Ok(stored) => ApiResponse::json(200, &validate_library(&stored)),
@@ -450,7 +458,7 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            let Some(doc) = library.docs.get(&req.doc_id) else {
+            let Some(doc) = library.base(&req.doc_id) else {
                 return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
             };
             let read_to = match (&req.section_id, req.mark) {
@@ -475,6 +483,7 @@ pub fn dispatch_api(
                     ts: Utc::now(),
                     host: host.to_owned(),
                     doc_id: req.doc_id.clone(),
+                    edition_id: None,
                     block_id: block.id.clone(),
                     ord: block.ord,
                     mark: req.mark,
@@ -491,9 +500,10 @@ pub fn dispatch_api(
                 Ok(r) => r,
                 Err(err) => return ApiResponse::error(400, format!("invalid JSON: {err}")),
             };
-            if !library.docs.contains_key(&req.doc_id) {
+            if !library.works.contains_key(&req.doc_id) {
                 return ApiResponse::error(404, format!("work '{}' not found", req.doc_id));
             }
+            let doc_id = req.doc_id.clone();
             let mut nodes = library.overlays.values().flat_map(|ov| &ov.nodes);
             if !nodes.any(|n| n.id == req.node_id) {
                 return ApiResponse::error(404, format!("node '{}' not found", req.node_id));
@@ -511,7 +521,7 @@ pub fn dispatch_api(
             }
             library.events.push(event);
             link_confirmed_names(library);
-            ApiResponse::json(200, &resolve_library_overview(library))
+            ApiResponse::json(200, &resolve_work_links(library, &doc_id))
         }
         ("POST", "/api/v1/promote-wiki") => {
             let req: PromoteWikiReq = match serde_json::from_slice(body) {
@@ -527,11 +537,13 @@ pub fn dispatch_api(
             let Some((node, body_text)) = found else {
                 return ApiResponse::error(404, format!("node '{}' not found in overlays", req.node_id));
             };
-            match store.promote_node_to_wiki(&node, body_text.as_deref(), Utc::now()) {
-                Ok(path) => {
-                    if let Ok(fresh) = store.load_placed() {
-                        *library = fresh;
-                    }
+            let promoted = store
+                .promote_node_to_wiki(&node, body_text.as_deref(), Utc::now())
+                .and_then(|promoted| Ok((promoted, store.load_wiki()?)));
+            match promoted {
+                Ok(((path, event), wiki_pages)) => {
+                    library.events.push(event);
+                    library.wiki_pages = wiki_pages;
                     ApiResponse::json(
                         201,
                         &serde_json::json!({ "ok": true, "path": path.display().to_string() }),
@@ -560,15 +572,11 @@ pub fn dispatch_api(
                 suspended: false,
             };
             match store.capture_mneme_card(&req.deck_id, &req.deck_title, None, card, now) {
-                Ok(path) => {
-                    if let Ok(fresh) = store.load_placed() {
-                        *library = fresh;
-                    }
-                    ApiResponse::json(
-                        201,
-                        &serde_json::json!({ "ok": true, "path": path.display().to_string() }),
-                    )
-                }
+                // Cards live in Mneme's decks; nothing the library shows depends on them.
+                Ok(path) => ApiResponse::json(
+                    201,
+                    &serde_json::json!({ "ok": true, "path": path.display().to_string() }),
+                ),
                 Err(err) => ApiResponse::error(409, format!("card capture failed: {err}")),
             }
         }
@@ -584,8 +592,7 @@ fn build_verified_anchor(
     end: usize,
 ) -> Result<DualKeyAnchor, String> {
     let doc = library
-        .docs
-        .get(doc_id)
+        .base(doc_id)
         .ok_or_else(|| format!("doc '{doc_id}' not found"))?;
     let block = doc
         .block_by_id(block_id)

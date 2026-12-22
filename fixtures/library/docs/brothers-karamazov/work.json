@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "work_id": "brothers-karamazov",
+  "title": "The Brothers Karamazov (Study Fixture)",
+  "authors": [
+    "Fyodor Dostoyevsky"
+  ],
+  "base": "garnett-fixture"
+}

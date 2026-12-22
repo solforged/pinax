@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "work_id": "marx-theses-on-feuerbach",
+  "title": "Theses on Feuerbach",
+  "original_title": "Thesen über Feuerbach",
+  "authors": [
+    "Karl Marx"
+  ],
+  "language": "de",
+  "written": "1845",
+  "levels": [
+    "Thesis"
+  ],
+  "base": "public-domain-1845"
+}

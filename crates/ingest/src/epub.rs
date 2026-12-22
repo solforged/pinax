@@ -1,8 +1,8 @@
 use pinax_protocol::{
     AnchorRole, Block, BlockKind, CanonicalDoc, DocManifest, DualKeyAnchor, InlineMark,
-    InlineMarkKind, Node, NodeId, NodeKind, OutlineEntry, OverlayBundle, OverlayKind,
+    InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry, OverlayBundle, OverlayKind,
     OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SourceFormat, SourceRef, SpanAnchor,
-    TextQuoteSelector, is_valid_id,
+    StoreError, TextQuoteSelector, WorkRecord, is_valid_id,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -29,10 +29,8 @@ pub enum IngestError {
     InvalidEpub(String),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
-    #[error(
-        "{dir} already holds edition '{edition_id}' from a different source file; use another work id, or remove that directory first to replace the text"
-    )]
-    DifferentSource { dir: PathBuf, edition_id: String },
+    #[error(transparent)]
+    Store(#[from] StoreError),
     #[error("nothing was written, because text from the book would be lost:{}", list_lost(.0))]
     Incomplete(ImportReport),
 }
@@ -111,6 +109,8 @@ pub struct EpubIngestOptions {
 
 #[derive(Clone, Debug)]
 pub struct IngestResult {
+    /// The work's record, for a work the library does not have yet.
+    pub work: WorkRecord,
     pub doc: CanonicalDoc,
     pub notes_overlay: Option<OverlayBundle>,
     pub report: ImportReport,
@@ -340,24 +340,42 @@ pub fn ingest_epub_reader<R: Read + Seek>(
         ));
     }
 
-    let manifest = DocManifest {
+    let title = opf
+        .title
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| opts.work_id.clone());
+    let work = WorkRecord {
         schema: SCHEMA_VERSION,
         work_id: opts.work_id.clone(),
-        edition_id: opts.edition_id.clone(),
-        title: opf
-            .title
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| opts.work_id.clone()),
+        title: title.clone(),
+        original_title: None,
         authors: if opf.authors.is_empty() {
             vec!["Unknown".to_owned()]
         } else {
             opf.authors
         },
+        language: None,
+        written: None,
+        levels: Vec::new(),
+        base: opts.edition_id.clone(),
+        details_from: BTreeMap::new(),
+    };
+    let manifest = DocManifest {
+        schema: SCHEMA_VERSION,
+        work_id: opts.work_id.clone(),
+        edition_id: opts.edition_id.clone(),
+        title,
+        contributors: Vec::new(),
         language: opf.language.unwrap_or_else(|| "en".to_owned()),
+        published: None,
+        license: None,
+        credits: None,
         source_format: SourceFormat::Epub,
         source_sha256,
-        canonical_cite_scheme: None,
+        block_count: blocks.len() as u32,
+        places: None,
         outline,
+        details_from: BTreeMap::new(),
     };
 
     let notes_overlay = build_notes_overlay(
@@ -368,64 +386,24 @@ pub fn ingest_epub_reader<R: Read + Seek>(
     );
 
     Ok(IngestResult {
+        work,
         doc: CanonicalDoc { manifest, blocks },
         notes_overlay,
         report,
     })
 }
 
-/// Refuses to replace a work's canonical text with text from another source file. Re-ingesting
-/// the same file is allowed, since loading re-fits anchors when block boundaries shift.
-fn ensure_same_source(doc_dir: &Path, manifest: &DocManifest) -> Result<(), IngestError> {
-    let path = doc_dir.join("doc.json");
-    let raw = match fs::read(&path) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(IngestError::Io { path, source }),
-    };
-    let existing: DocManifest = serde_json::from_slice(&raw)?;
-    if existing.source_sha256 != manifest.source_sha256 {
-        return Err(IngestError::DifferentSource {
-            dir: doc_dir.to_path_buf(),
-            edition_id: existing.edition_id,
-        });
-    }
-    Ok(())
-}
-
-/// Writes an ingested document (and optional deterministic endnotes overlay) into `<library_root>`.
-pub fn write_ingested(library_root: &Path, result: &IngestResult) -> Result<PathBuf, IngestError> {
+/// Writes an ingested document (and optional deterministic endnotes overlay) into the library.
+pub fn write_ingested(
+    store: &LibraryStore,
+    result: &IngestResult,
+) -> Result<PathBuf, IngestError> {
     if result.report.is_incomplete() {
         return Err(IngestError::Incomplete(result.report.clone()));
     }
-    let doc_dir = library_root.join("docs").join(&result.doc.manifest.work_id);
-    ensure_same_source(&doc_dir, &result.doc.manifest)?;
-    fs::create_dir_all(&doc_dir).map_err(|source| IngestError::Io {
-        path: doc_dir.clone(),
-        source,
-    })?;
-
-    let mut manifest_json = serde_json::to_string_pretty(&result.doc.manifest)?;
-    manifest_json.push('\n');
-    let manifest_path = doc_dir.join("doc.json");
-    fs::write(&manifest_path, manifest_json).map_err(|source| IngestError::Io {
-        path: manifest_path,
-        source,
-    })?;
-
-    let mut blocks_jsonl = String::new();
-    for block in &result.doc.blocks {
-        blocks_jsonl.push_str(&serde_json::to_string(block)?);
-        blocks_jsonl.push('\n');
-    }
-    let blocks_path = doc_dir.join("blocks.jsonl");
-    fs::write(&blocks_path, blocks_jsonl).map_err(|source| IngestError::Io {
-        path: blocks_path,
-        source,
-    })?;
-
+    let doc_dir = store.write_version(&result.work, &result.doc, &[])?;
     if let Some(ref ov) = result.notes_overlay {
-        write_overlay(library_root, ov)?;
+        write_overlay(store.library_root(), ov)?;
     }
 
     Ok(doc_dir)
@@ -1793,7 +1771,7 @@ fn head_chars(s: &str, n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pinax_protocol::{LibraryState, validate_library};
+    use pinax_protocol::{LibraryState, Work, validate_library};
     use std::io::Write;
     use zip::write::SimpleFileOptions;
 
@@ -1911,7 +1889,8 @@ mod tests {
         assert!(!ov.nodes[0].summary.contains('↩'));
 
         let mut lib = LibraryState::default();
-        lib.docs.insert(res.doc.work_id().to_owned(), res.doc);
+        let work = Work::new(res.work, vec![(res.doc, Vec::new())]).unwrap();
+        lib.works.insert(work.record.work_id.clone(), work);
         lib.overlays
             .insert(ov.manifest.overlay_id.clone(), ov);
         let report = validate_library(&lib);
@@ -1979,7 +1958,8 @@ mod tests {
         // The syntax error hides the rest of the file from the parser.
         let broken = book("<html><body><p>Second.</p><!-- <p>Never closed</p></body></html>");
         let library = std::env::temp_dir().join(format!("pinax-lossy-{}", std::process::id()));
-        let err = write_ingested(&library, &broken).unwrap_err();
+        let store = LibraryStore::new(library.clone(), None, "test".into());
+        let err = write_ingested(&store, &broken).unwrap_err();
         assert!(err.to_string().contains("b.xhtml: "), "{err}");
         assert!(!library.exists());
     }
@@ -2032,19 +2012,30 @@ mod tests {
         // Re-ingesting the same file is fine; another file must not replace the text.
         let library = std::env::temp_dir().join(format!("pinax-ingest-{}", std::process::id()));
         let _ = fs::remove_dir_all(&library);
-        let doc_dir = write_ingested(&library, &res).unwrap();
-        write_ingested(&library, &res).unwrap();
+        let store = LibraryStore::new(library.clone(), None, "test".into());
+        let doc_dir = write_ingested(&store, &res).unwrap();
+        write_ingested(&store, &res).unwrap();
         let stored = fs::read(doc_dir.join("doc.json")).unwrap();
 
         let mut other = res;
-        other.doc.manifest.edition_id = "new-translation".into();
         other.doc.manifest.source_sha256 = "22".repeat(32);
-        let err = write_ingested(&library, &other).unwrap_err();
+        let err = write_ingested(&store, &other).unwrap_err();
         assert!(matches!(
             &err,
-            IngestError::DifferentSource { edition_id, .. } if edition_id == "pdf-conv"
+            IngestError::Store(StoreError::DifferentSource(dir)) if *dir == doc_dir
         ));
         assert_eq!(fs::read(doc_dir.join("doc.json")).unwrap(), stored);
+
+        // As another version of the work it is welcome, and the first stays the base.
+        other.doc.manifest.edition_id = "new-translation".into();
+        other.work.base = "new-translation".into();
+        write_ingested(&store, &other).unwrap();
+        let works = store.load().unwrap().works;
+        let editions: Vec<&str> = works["kolakowski-v1"]
+            .versions()
+            .map(|v| v.doc.manifest.edition_id.as_str())
+            .collect();
+        assert_eq!(editions, ["pdf-conv", "new-translation"]);
         let _ = fs::remove_dir_all(&library);
     }
 }

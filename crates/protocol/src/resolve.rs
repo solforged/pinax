@@ -6,7 +6,9 @@ use crate::model::{
     HistoricalDate, HorizonFacet, InlineMarkKind, LibraryState, MarkMove, NameAnswer, Node, NodeId,
     NodeKind, OutlineEntry, OverlayKind, Provenance, ReviewStatus, SourceRef, TimeSpan, UserEvent,
 };
+use crate::places::PlacesInfo;
 use crate::reanchor::UnplacedAnchor;
+use crate::works::{Contributor, WorkRecord};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -164,12 +166,22 @@ fn marked_block<'a>(
     let moves = library.events.iter().filter(
         |ev| matches!(ev, UserEvent::Progress { doc_id, .. } if doc_id == doc.work_id()),
     );
+    let work = library.works.get(doc.work_id())?;
     let mut marked: Option<(&Block, DateTime<Utc>)> = None;
     for ev in in_log_order(moves) {
-        let UserEvent::Progress { block_id, mark, .. } = ev else {
+        let UserEvent::Progress {
+            edition_id,
+            block_id,
+            mark,
+            ..
+        } = ev
+        else {
             continue;
         };
-        let Some(block) = doc.block_by_id(block_id) else {
+        let Some(block) = work
+            .base_block(edition_id.as_deref(), block_id)
+            .and_then(|b| doc.blocks.get(b.ord as usize))
+        else {
             continue;
         };
         if *mark == MarkMove::Set || marked.is_none_or(|(m, _)| block.ord > m.ord) {
@@ -223,7 +235,7 @@ pub fn resolve_reading_position(
     work_id: &str,
     open_section: Option<&str>,
 ) -> Option<ReadingPosition> {
-    let doc = library.docs.get(work_id)?;
+    let doc = library.base(work_id)?;
     let marked = marked_block(library, doc);
     let sections = sections(doc);
     let read = read_through(&sections, marked.map(|(block, _)| block));
@@ -445,7 +457,7 @@ fn reading_gate<'a>(
     else {
         return ReadingGate::Open;
     };
-    let doc = library.docs.get(gating_work);
+    let doc = library.base(gating_work);
     node.horizons
         .iter()
         .filter_map(|facet| match facet {
@@ -729,7 +741,7 @@ pub fn resolve_passage(
     locator: &str,
     window: usize,
 ) -> Option<PassageView> {
-    let doc = library.docs.get(work_id)?;
+    let doc = library.base(work_id)?;
     let target = doc.resolve_locator(locator)?;
     let idx = doc.blocks.iter().position(|b| b.id == target.id)?;
     let lo = idx.saturating_sub(window);
@@ -751,7 +763,7 @@ pub fn resolve_rail(
     end_ord: u32,
     horizon: &HorizonCursor,
 ) -> Option<RailView> {
-    let doc = library.docs.get(doc_id)?;
+    let doc = library.base(doc_id)?;
     let visible_blocks: BTreeSet<&str> = doc
         .blocks
         .iter()
@@ -763,8 +775,7 @@ pub fn resolve_rail(
     let mut anchored_nodes: BTreeMap<NodeId, BTreeSet<String>> = BTreeMap::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if span.anchor.doc_id == doc_id && visible_blocks.contains(span.anchor.block_id.as_str())
-            {
+            if doc.holds(&span.anchor) && visible_blocks.contains(span.anchor.block_id.as_str()) {
                 anchored_nodes
                     .entry(span.target.clone())
                     .or_default()
@@ -866,7 +877,7 @@ pub fn resolve_rail(
     // Add user highlights and crystallized Q&As inside the visible range.
     let folded = fold_events(&library.events);
     for hl in folded.highlights {
-        if hl.anchor.doc_id == doc_id && visible_blocks.contains(hl.anchor.block_id.as_str()) {
+        if doc.holds(&hl.anchor) && visible_blocks.contains(hl.anchor.block_id.as_str()) {
             notes.push(RailNote::Highlight {
                 id: hl.id,
                 block_id: hl.anchor.block_id,
@@ -877,7 +888,7 @@ pub fn resolve_rail(
         }
     }
     for cr in folded.crystallized {
-        if cr.anchor.doc_id == doc_id && visible_blocks.contains(cr.anchor.block_id.as_str()) {
+        if doc.holds(&cr.anchor) && visible_blocks.contains(cr.anchor.block_id.as_str()) {
             notes.push(RailNote::Crystallized {
                 id: cr.id,
                 block_id: cr.anchor.block_id,
@@ -901,18 +912,41 @@ pub fn resolve_rail(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkSummary {
     pub work_id: String,
-    pub edition_id: String,
     pub title: String,
+    pub original_title: Option<String>,
     pub authors: Vec<String>,
-    pub language: String,
-    pub block_count: usize,
+    /// Language the work was written in, if known.
+    pub language: Option<String>,
+    pub written: Option<String>,
+    /// Every version, the base first.
+    pub versions: Vec<VersionSummary>,
+    /// Blocks in the base version, which `outline` and `read_to` refer to.
+    pub block_count: u32,
     pub outline: Vec<OutlineEntry>,
     pub read_to: Option<ReadMark>,
     /// Codex entries tied to this work, not counting its own notes.
     pub codex_count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionSummary {
+    pub edition_id: String,
+    pub title: String,
+    pub contributors: Vec<Contributor>,
+    pub language: String,
+    pub published: Option<String>,
+    pub license: Option<String>,
+    pub credits: Option<String>,
+    /// How this version lines up with the others; none when it does not.
+    pub places: Option<PlacesInfo>,
+}
+
+/// What a work has in common with the rest of the library. Needs a search of its text, so it is
+/// worked out for one work at a time.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkLinks {
     pub shares_with: Vec<SharedEntries>,
-    pub has_historical_eras: bool,
-    pub era_dates: Vec<HistoricalDate>,
+    pub names_to_check: Vec<NameMatch>,
 }
 
 /// Codex entries that both a work and `work_id` mention.
@@ -941,7 +975,6 @@ pub struct LibraryOverview {
     pub overlays: Vec<OverlaySummary>,
     pub wiki_page_count: usize,
     pub unplaced: Vec<UnplacedAnchor>,
-    pub names_to_check: Vec<NameMatch>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -966,6 +999,7 @@ pub struct InlineMarkView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocView {
+    pub work: WorkRecord,
     pub manifest: DocManifest,
     pub blocks: Vec<Block>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
@@ -1011,41 +1045,52 @@ pub fn utf8_byte_to_utf16(text: &str, byte_idx: usize) -> Option<usize> {
 
 /// Summarizes all loaded works, overlays, reading progress, and available horizon axes.
 pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
-    let mut docs = Vec::with_capacity(library.docs.len());
-    let mut mentioned: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
-    for span in library.overlays.values().flat_map(|ov| &ov.anchors) {
-        if library.docs.contains_key(&span.anchor.doc_id) {
-            mentioned
+    // One pass over the overlays, however many works there are.
+    let mut entries: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
+    let mut notes: BTreeSet<&NodeId> = BTreeSet::new();
+    for overlay in library.overlays.values() {
+        for node in &overlay.nodes {
+            if node.kind == NodeKind::Passage {
+                notes.insert(&node.id);
+            }
+            for work_id in &overlay.manifest.target_works {
+                entries.entry(work_id).or_default().insert(&node.id);
+            }
+        }
+        for span in &overlay.anchors {
+            entries
                 .entry(&span.anchor.doc_id)
                 .or_default()
                 .insert(&span.target);
         }
     }
 
-    for doc in library.docs.values() {
-        let era_dates = collect_era_dates(library, doc.work_id());
-        docs.push(WorkSummary {
-            work_id: doc.manifest.work_id.clone(),
-            edition_id: doc.manifest.edition_id.clone(),
-            title: doc.manifest.title.clone(),
-            authors: doc.manifest.authors.clone(),
-            language: doc.manifest.language.clone(),
-            block_count: doc.blocks.len(),
-            outline: doc.manifest.outline.clone(),
-            read_to: resolve_reading_position(library, doc.work_id(), None)
-                .and_then(|position| position.read_to),
-            codex_count: codex_node_ids(library, doc.work_id())
-                .iter()
-                .filter(|id| {
-                    let layers = node_layers(library, id);
-                    layers.first().is_none_or(|(n, _)| n.kind != NodeKind::Passage)
-                })
-                .count(),
-            shares_with: shared_entries(library, &mentioned, doc.work_id()),
-            has_historical_eras: !era_dates.is_empty(),
-            era_dates,
-        });
-    }
+    let docs = library
+        .works
+        .iter()
+        .map(|(work_id, work)| {
+            let base = &work.base().doc.manifest;
+            WorkSummary {
+                work_id: work_id.clone(),
+                title: work.record.title.clone(),
+                original_title: work.record.original_title.clone(),
+                authors: work.record.authors.clone(),
+                language: work.record.language.clone(),
+                written: work.record.written.clone(),
+                versions: work
+                    .versions()
+                    .map(|v| VersionSummary::new(&v.doc.manifest))
+                    .collect(),
+                block_count: base.block_count,
+                outline: base.outline.clone(),
+                read_to: resolve_reading_position(library, work_id, None)
+                    .and_then(|position| position.read_to),
+                codex_count: entries
+                    .get(work_id.as_str())
+                    .map_or(0, |ids| ids.difference(&notes).count()),
+            }
+        })
+        .collect();
 
     let overlays = library
         .overlays
@@ -1066,15 +1111,43 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         overlays,
         wiki_page_count: library.wiki_pages.len(),
         unplaced: library.unplaced.clone(),
-        names_to_check: names_to_check(library),
     }
 }
 
-fn shared_entries(
-    library: &LibraryState,
-    mentioned: &BTreeMap<&str, BTreeSet<&NodeId>>,
-    work_id: &str,
-) -> Vec<SharedEntries> {
+impl VersionSummary {
+    fn new(manifest: &DocManifest) -> Self {
+        Self {
+            edition_id: manifest.edition_id.clone(),
+            title: manifest.title.clone(),
+            contributors: manifest.contributors.clone(),
+            language: manifest.language.clone(),
+            published: manifest.published.clone(),
+            license: manifest.license.clone(),
+            credits: manifest.credits.clone(),
+            places: manifest.places.clone(),
+        }
+    }
+}
+
+/// Codex entries a work shares with others, and names in it that may be entries from elsewhere.
+pub fn resolve_work_links(library: &LibraryState, work_id: &str) -> Option<WorkLinks> {
+    library.works.get(work_id)?;
+    Some(WorkLinks {
+        shares_with: shared_entries(library, work_id),
+        names_to_check: names_to_check(library, work_id),
+    })
+}
+
+fn shared_entries(library: &LibraryState, work_id: &str) -> Vec<SharedEntries> {
+    let mut mentioned: BTreeMap<&str, BTreeSet<&NodeId>> = BTreeMap::new();
+    for span in library.overlays.values().flat_map(|ov| &ov.anchors) {
+        if library.works.contains_key(&span.anchor.doc_id) {
+            mentioned
+                .entry(&span.anchor.doc_id)
+                .or_default()
+                .insert(&span.target);
+        }
+    }
     let Some(own) = mentioned.get(work_id) else {
         return Vec::new();
     };
@@ -1118,7 +1191,7 @@ pub fn resolve_doc_view_section(
     section_id: Option<&str>,
     auto_paginate: bool,
 ) -> Option<DocView> {
-    let doc = library.docs.get(work_id)?;
+    let doc = library.base(work_id)?;
     let folded = fold_events(&library.events);
     let total_blocks = doc.blocks.len();
 
@@ -1161,7 +1234,7 @@ pub fn resolve_doc_view_section(
     let mut spans_by_block: BTreeMap<String, Vec<BlockSpanView>> = BTreeMap::new();
     for overlay in library.overlays.values() {
         for span in &overlay.anchors {
-            if span.anchor.doc_id != work_id
+            if !doc.holds(&span.anchor)
                 || !visible_block_ids.contains(span.anchor.block_id.as_str())
             {
                 continue;
@@ -1233,7 +1306,7 @@ pub fn resolve_doc_view_section(
 
     let mut highlights_by_block: BTreeMap<String, Vec<HighlightState>> = BTreeMap::new();
     for hl in folded.highlights {
-        if hl.anchor.doc_id == work_id && visible_block_ids.contains(hl.anchor.block_id.as_str()) {
+        if doc.holds(&hl.anchor) && visible_block_ids.contains(hl.anchor.block_id.as_str()) {
             highlights_by_block
                 .entry(hl.anchor.block_id.clone())
                 .or_default()
@@ -1244,6 +1317,7 @@ pub fn resolve_doc_view_section(
     let reading = resolve_reading_position(library, work_id, chosen_section.as_deref())?;
 
     Some(DocView {
+        work: library.works.get(work_id)?.record.clone(),
         manifest: doc.manifest.clone(),
         blocks,
         spans_by_block,
@@ -1357,7 +1431,7 @@ pub fn search_work(
     horizon: &HorizonCursor,
     limit: usize,
 ) -> Option<SearchResults> {
-    let doc = library.docs.get(work_id)?;
+    let doc = library.base(work_id)?;
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return Some(SearchResults {
