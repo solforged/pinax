@@ -384,9 +384,10 @@ body {
 
 .show-names {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.2rem 0.5rem;
   margin-bottom: 0.75rem;
   padding-bottom: 0.45rem;
   border-bottom: 1px solid var(--rule);
@@ -1886,12 +1887,14 @@ label.version-choice:has(:disabled) {
 }
 
 @media (min-width: 1051px) {
+  /* The margin takes what a wide window has to spare, before the page itself grows. */
   .desk.is-beside {
-    grid-template-columns: minmax(0, 1fr) 290px;
-    max-width: 1720px;
+    --margin: clamp(290px, 23vw, 420px);
+    grid-template-columns: minmax(0, 1fr) var(--margin);
+    max-width: calc(1430px + var(--margin));
   }
   .desk.is-beside.has-toc {
-    grid-template-columns: 190px minmax(0, 1fr) 290px;
+    grid-template-columns: 190px minmax(0, 1fr) var(--margin);
   }
   .has-many .desk {
     grid-template-columns: minmax(0, 1fr);
@@ -2006,6 +2009,7 @@ label.version-choice:has(:disabled) {
   top: 4.3rem;
   max-height: calc(100vh - 5.2rem);
   overflow-y: auto;
+  scrollbar-width: thin;
   padding-right: 0.25rem;
 }
 
