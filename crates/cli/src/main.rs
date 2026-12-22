@@ -4,7 +4,7 @@ mod suggest;
 use chrono::Utc;
 use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{
-    EpubIngestOptions, GlossaVersion, ImportReport, IngestResult, LeftOutReason, align,
+    EpubIngestOptions, GlossaVersion, ImportReport, IngestResult, LeftOutReason, Numbering, align,
     import_glossa, ingest_epub_file, keep_ids, place_by_numbers, read_recipe, write_ingested,
 };
 use pinax_protocol::{
@@ -115,10 +115,12 @@ enum Commands {
         leave_out: Vec<String>,
         /// What the numbers printed in the text count, e.g. `Section`. They become the addresses
         /// of a new work, so that 36 is the same passage in every version. Other versions of it are
-        /// then numbered without being asked.
+        /// then numbered without being asked. Where every chapter counts from one, give both, e.g.
+        /// `Essay` and then `Section`, and an address for each chapter.
         #[arg(long, value_name = "LEVEL", conflicts_with = "align_via")]
-        numbered: Option<String>,
-        /// Address for a section of a numbered work that has no number, e.g. `vorrede=Preface`
+        numbered: Vec<String>,
+        /// Address for a section of a numbered work that stands outside its numbers, e.g.
+        /// `vorrede=Preface`, or for a chapter that has numbers of its own, e.g. `part-1=1`
         /// (repeatable). Give the same one in every version.
         #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
         section_address: Vec<(String, String)>,
@@ -322,47 +324,50 @@ fn print_report(report: &ImportReport) {
     }
 }
 
-/// Reads the numbers printed in a book, if the work goes by them or is new and `level` says so.
+/// Reads the numbers printed in a book, if the work goes by them or is new and `levels` says so.
 /// Says what was found.
 fn number_sections(
     book: &mut IngestResult,
     known: Option<&Work>,
-    level: Option<String>,
+    levels: Vec<String>,
     named: &BTreeMap<String, String>,
 ) -> Result<Option<String>, String> {
-    if let Some(work) = known {
-        book.work.levels.clone_from(&work.record.levels);
-        if let Some(level) = &level
-            && book.work.levels != [level.as_str()]
-        {
-            let by = match book.work.levels.as_slice() {
+    let is_asked = !levels.is_empty() || !named.is_empty();
+    match known {
+        Some(work) if !levels.is_empty() && levels != work.record.levels => {
+            let by = match work.record.levels.as_slice() {
                 [] => "paragraph".to_owned(),
                 levels => levels.join(" and "),
             };
-            return Err(format!("'{}' goes by {by}, not by {level}", work.record.work_id));
+            let levels = levels.join(" and ");
+            return Err(format!("'{}' goes by {by}, not by {levels}", work.record.work_id));
         }
-    } else {
-        book.work.levels.extend(level.clone());
+        Some(work) => book.work.levels.clone_from(&work.record.levels),
+        None => book.work.levels = levels,
     }
-    if book.work.levels.len() != 1 {
-        return match named.keys().next() {
-            Some(_) => Err("only a work numbered by one level has sections to address".to_owned()),
-            None => Ok(None),
-        };
+    match book.work.levels.len() {
+        1 => {}
+        2 if is_asked => {}
+        _ if is_asked => {
+            return Err("only a work numbered by one level or two has sections to address".into());
+        }
+        _ => return Ok(None),
     }
-    match place_by_numbers(&mut book.doc, named, known) {
-        Ok(found) => {
+    match place_by_numbers(&mut book.doc, book.work.levels.len(), named, known) {
+        Ok(Numbering { places, read, skipped }) => {
             book.doc.manifest.places = Some(PlacesInfo::Native);
-            book.places = found.places;
-            let (count, first, last) = (found.count, found.first, found.last);
-            let mut says = format!("  numbered: {count} addresses, {first} to {last}");
-            if !found.skipped.is_empty() {
-                let skipped: Vec<String> = found.skipped.iter().map(u32::to_string).collect();
+            let count = places.iter().filter(|row| matches!(row, PlaceRow::Block { .. })).count();
+            let mut says = format!("  numbered: {count} addresses");
+            if let (Some(first), Some(last)) = (read.first(), read.last()) {
+                says.push_str(&format!(", with {} numbers from {first} to {last}", read.len()));
+            }
+            if !skipped.is_empty() {
                 says.push_str(&format!(", without {}", skipped.join(", ")));
             }
+            book.places = places;
             Ok(Some(says))
         }
-        Err(err) if level.is_some() || !named.is_empty() => Err(err.to_string()),
+        Err(err) if is_asked => Err(err.to_string()),
         Err(err) => Ok(Some(format!("  can only be read by itself: {err}"))),
     }
 }

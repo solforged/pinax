@@ -199,7 +199,7 @@ fn number(word: &str) -> Option<u32> {
     word.parse().ok().or_else(|| roman(word)).or_else(|| spelled(word))
 }
 
-fn roman(text: &str) -> Option<u32> {
+pub(crate) fn roman(text: &str) -> Option<u32> {
     let values: Vec<u32> = text
         .chars()
         .map(|c| match c {

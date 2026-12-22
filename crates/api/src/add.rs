@@ -281,11 +281,15 @@ pub fn line_up(
     language: &str,
 ) -> Result<(PlacesInfo, Vec<PlaceRow>), String> {
     // Every version prints numbers of one level, such as those of aphorisms, and needs no other to
-    // be compared with.
-    if work.record.levels.len() == 1 {
-        let found = place_by_numbers(doc, &BTreeMap::new(), Some(work));
-        let found = found.map_err(|err| err.to_string())?;
-        return Ok((PlacesInfo::Native, found.places));
+    // be compared with. Those of two levels need chapters with addresses, which only a text that
+    // takes the place of another has.
+    let levels = work.record.levels.len();
+    if levels > 0 {
+        match place_by_numbers(doc, levels, &BTreeMap::new(), Some(work)) {
+            Ok(found) => return Ok((PlacesInfo::Native, found.places)),
+            Err(err) if levels == 1 => return Err(err.to_string()),
+            Err(_) => {}
+        }
     }
     let is_numbered = !work.record.levels.is_empty();
     let via = work
@@ -602,7 +606,7 @@ pub mod tests {
         let named = BTreeMap::from([("preface".to_owned(), "Preface".to_owned())]);
         first.work.levels = vec!["Section".into()];
         first.doc.manifest.places = Some(PlacesInfo::Native);
-        first.places = place_by_numbers(&mut first.doc, &named, None).unwrap().places;
+        first.places = place_by_numbers(&mut first.doc, 1, &named, None).unwrap().places;
         write_ingested(&store, &first).unwrap();
         let mut library = store.load_placed().unwrap();
 
