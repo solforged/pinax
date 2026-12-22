@@ -13,7 +13,7 @@ use pinax_protocol::{
     resolve_hover,
     resolve_node, resolve_passage, resolve_rail, validate_library, wikidata_ids,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -83,6 +83,13 @@ enum Commands {
         /// `chapter-2=Haruki Wada` (repeatable, also for one section).
         #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_author)]
         section_author: Vec<(String, String)>,
+        /// A heading of a book whose file marks none, as its paragraphs read (repeatable).
+        /// Sections then start at these alone.
+        #[arg(long, value_name = "TEXT")]
+        heading: Vec<String>,
+        /// Leave out a section, such as a list of contents (repeatable).
+        #[arg(long, value_name = "SECTION")]
+        leave_out: Vec<String>,
         /// Line this version up with the others by comparing it with this one, which must know its
         /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
         #[arg(long, value_name = "EDITION_ID")]
@@ -342,6 +349,8 @@ fn main() -> ExitCode {
         translator,
         published,
         section_author,
+        heading,
+        leave_out,
         align_via,
     } = cli.command
     {
@@ -349,8 +358,10 @@ fn main() -> ExitCode {
             work_id: work_id.clone(),
             edition_id,
             include_boilerplate,
+            headings: heading,
         };
-        let mut res = match ingest_epub_file(&epub_path, &opts) {
+        let unwanted: BTreeSet<String> = leave_out.into_iter().collect();
+        let mut res = match ingest_epub_file(&epub_path, &opts, &unwanted) {
             Ok(res) => res,
             Err(err) => {
                 eprintln!("pinax ingest: {err}");

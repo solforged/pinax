@@ -113,6 +113,7 @@ pub fn check_book(
         work_id: "check".to_owned(),
         edition_id: "check".to_owned(),
         include_boilerplate: false,
+        headings: Vec::new(),
     };
     let book = ingest_epub(file, &opts, &BTreeSet::new()).map_err(|err| unreadable(&err))?;
     let IngestResult { work, doc, report, .. } = book;
@@ -212,6 +213,7 @@ pub fn add_book(
         work_id: work_id.clone(),
         edition_id: edition_id.clone(),
         include_boilerplate: false,
+        headings: Vec::new(),
     };
     let mut book = ingest_epub(file, &opts, &req.leave_out).map_err(|err| unreadable(&err))?;
     if req.accept_lost {

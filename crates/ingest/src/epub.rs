@@ -3,14 +3,14 @@ use pinax_protocol::{
     DualKeyAnchor, InlineMark, InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry,
     OverlayBundle, OverlayKind, OverlayManifest, PlaceRow, Provenance, ReviewStatus,
     SCHEMA_VERSION, SourceFormat, SourceRef, SpanAnchor, StoreError, TextQuoteSelector, WorkRecord,
-    is_valid_id,
+    fold_text, is_valid_id,
 };
 use crate::sections::{Heading, section_ids};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sha2::{Digest, Sha256};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -35,10 +35,17 @@ pub enum IngestError {
     Store(#[from] StoreError),
     #[error("nothing was written, because text from the book would be lost:{}", list_lost(.0))]
     Incomplete(ImportReport),
+    #[error("no section '{id}'; there are {there_are}")]
+    NoSection { id: String, there_are: String },
+    #[error("no paragraph reads \"{0}\"")]
+    NoHeading(String),
 }
 
 /// Lost text, in letters per 1,000 kept, above which a book is not written.
 const MAX_LOST_PER_1000: usize = 5;
+/// Words that may stand above a section's heading, such as its number or an epigraph. More of them
+/// are the end of the section before.
+const MAX_ABOVE_HEADING: usize = 100;
 
 /// How much of the book's text reached its blocks, and where the rest went.
 #[derive(Clone, Debug, Default)]
@@ -116,6 +123,9 @@ pub struct EpubIngestOptions {
     pub work_id: String,
     pub edition_id: String,
     pub include_boilerplate: bool,
+    /// The headings of a book that marks none, as its paragraphs read. A heading may run over
+    /// several. Sections then start at these alone, whatever the contents list.
+    pub headings: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -152,16 +162,18 @@ const BOILERPLATE_STEMS: &[&str] = &[
 ];
 
 /// Ingests an EPUB 2 or EPUB 3 file into a canonical Pinax document bundle plus an optional
-/// deterministic editorial overlay for internal endnotes/footnotes.
+/// deterministic editorial overlay for internal endnotes/footnotes. Leaves out the sections
+/// `unwanted`, given by ID.
 pub fn ingest_epub_file(
     epub_path: &Path,
     opts: &EpubIngestOptions,
+    unwanted: &BTreeSet<String>,
 ) -> Result<IngestResult, IngestError> {
     let raw_bytes = fs::read(epub_path).map_err(|source| IngestError::Io {
         path: epub_path.to_path_buf(),
         source,
     })?;
-    ingest_epub(&raw_bytes, opts, &BTreeSet::new())
+    ingest_epub(&raw_bytes, opts, unwanted)
 }
 
 /// Ingests an EPUB held in memory, without the sections `unwanted`, given by ID.
@@ -198,11 +210,180 @@ pub fn ingest_epub_reader<R: Read + Seek>(
 /// A file of the book that has text to read.
 struct Page<'a> {
     file: &'a str,
-    /// Where the contents list it, if they do.
-    listed: Option<&'a TocEntry>,
-    /// Letters in the file, wherever they went.
-    letters: usize,
     parsed: ParsedXhtml,
+}
+
+/// Text of one file that is all in one section.
+struct Piece<'a> {
+    file: &'a str,
+    blocks: Vec<RawBlock>,
+    note_refs: Vec<RawNoteRef>,
+}
+
+impl Piece<'_> {
+    /// Takes off everything from block `at` on.
+    fn split_off(&mut self, at: usize) -> Self {
+        let kept_refs = self.note_refs.partition_point(|note_ref| note_ref.block < at);
+        let mut note_refs = self.note_refs.split_off(kept_refs);
+        for note_ref in &mut note_refs {
+            note_ref.block -= at;
+        }
+        Self {
+            file: self.file,
+            blocks: self.blocks.split_off(at),
+            note_refs,
+        }
+    }
+}
+
+struct Section<'a> {
+    /// Its entry in the contents, if they list it.
+    listed: Option<usize>,
+    /// Its heading, where that is known from elsewhere than its own text.
+    given_heading: Option<String>,
+    /// Title of the file it starts in, for want of anything better.
+    file_title: Option<String>,
+    pieces: Vec<Piece<'a>>,
+}
+
+impl Section<'_> {
+    fn heading(&self) -> Option<&str> {
+        let mut blocks = self.pieces.iter().flat_map(|piece| &piece.blocks);
+        self.given_heading.as_deref().or_else(|| {
+            let heading = blocks.find(|block| block.kind == BlockKind::Heading)?;
+            Some(heading.text.trim())
+        })
+    }
+}
+
+/// Starts a section at each file, and within a file at each entry of the contents that is no
+/// deeper than its first: chapters that share a file, but not the parts of a chapter. Some books
+/// are cut into files by size alone, so that a file may begin with the end of the section before.
+fn cut_by_contents<'a>(pages: Vec<Page<'a>>, toc: &[TocEntry]) -> Vec<Section<'a>> {
+    let mut entries_of: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (at, entry) in toc.iter().enumerate() {
+        entries_of.entry(&entry.zip_path).or_default().push(at);
+    }
+    let mut sections: Vec<Section> = Vec::new();
+    for Page { file, parsed } in pages {
+        let ParsedXhtml { head_title, blocks, note_refs, starts, .. } = parsed;
+        let start_of = |entry: usize| {
+            let start = starts.get(toc[entry].fragment.as_deref()?)?;
+            Some(*start).filter(|start| *start < blocks.len())
+        };
+        let entries = entries_of.get(file).map_or(&[][..], Vec::as_slice);
+        let first = entries.first().copied();
+        let words = |block: &RawBlock| block.text.split_whitespace().count();
+
+        // Where in the file each section starts, and the entry it has.
+        let mut cuts: Vec<(usize, Option<usize>)> = vec![(0, first)];
+        if let Some(start) = first.and_then(start_of)
+            && blocks[..start].iter().map(words).sum::<usize>() > MAX_ABOVE_HEADING
+            && !sections.is_empty()
+        {
+            cuts[0].0 = start;
+        }
+        for &entry in entries.iter().skip(1) {
+            if first.is_some_and(|first| toc[entry].depth <= toc[first].depth)
+                && let Some(start) = start_of(entry)
+                && cuts.last().is_some_and(|(last, _)| *last < start)
+            {
+                cuts.push((start, Some(entry)));
+            }
+        }
+
+        let mut piece = Piece { file, blocks, note_refs };
+        let mut from = 0;
+        for (start, listed) in cuts {
+            if start > from {
+                let rest = piece.split_off(start - from);
+                let before = std::mem::replace(&mut piece, rest);
+                sections.last_mut().expect("the first cut is at 0").pieces.push(before);
+                from = start;
+            }
+            sections.push(Section {
+                listed,
+                given_heading: None,
+                file_title: head_title.clone(),
+                pieces: Vec::new(),
+            });
+        }
+        sections.last_mut().expect("just added").pieces.push(piece);
+    }
+    sections
+}
+
+/// Makes headings of the paragraphs that read like `headings`, and starts a section at each. What
+/// stands before the first goes by the title of the book.
+fn cut_at_headings<'a>(
+    mut pages: Vec<Page<'a>>,
+    headings: &[String],
+    book_title: Option<&str>,
+) -> Result<Vec<Section<'a>>, IngestError> {
+    // Page and block that each starts at.
+    let mut starts: BTreeMap<(usize, usize), String> = BTreeMap::new();
+    for heading in headings {
+        let sought = words(heading);
+        // A list of contents in the text comes before the headings themselves.
+        let found = pages.iter().enumerate().rev().find_map(|(at_page, page)| {
+            let blocks = &page.parsed.blocks;
+            (0..blocks.len()).rev().find_map(|at| {
+                let count = count_reading_as(&blocks[at..], &sought)?;
+                Some((at_page, at, count))
+            })
+        });
+        let (page, at, count) = found.ok_or_else(|| IngestError::NoHeading(heading.clone()))?;
+        let blocks = &mut pages[page].parsed.blocks[at..at + count];
+        for block in &mut *blocks {
+            block.kind = BlockKind::Heading;
+            block.prefix = "h";
+            block.inline_marks.clear();
+        }
+        let texts: Vec<&str> = blocks.iter().map(|block| block.text.trim()).collect();
+        starts.insert((page, at), texts.join(" "));
+    }
+
+    let section = |heading: Option<String>| Section {
+        listed: None,
+        given_heading: heading,
+        file_title: None,
+        pieces: Vec::new(),
+    };
+    let mut sections = vec![section(book_title.map(str::to_owned))];
+    for (at_page, Page { file, parsed }) in pages.into_iter().enumerate() {
+        let mut piece = Piece { file, blocks: parsed.blocks, note_refs: parsed.note_refs };
+        let mut from = 0;
+        for (&(_, start), heading) in starts.range((at_page, 0)..(at_page + 1, 0)) {
+            if start > from {
+                let rest = piece.split_off(start - from);
+                let before = std::mem::replace(&mut piece, rest);
+                sections.last_mut().expect("never empty").pieces.push(before);
+                from = start;
+            }
+            sections.push(section(Some(heading.clone())));
+        }
+        sections.last_mut().expect("never empty").pieces.push(piece);
+    }
+    sections.retain(|section| !section.pieces.is_empty());
+    Ok(sections)
+}
+
+/// How many of `blocks`, from the first on, have the words of a heading between them.
+fn count_reading_as(blocks: &[RawBlock], heading: &[String]) -> Option<usize> {
+    let mut rest = heading;
+    for (count, block) in (1..).zip(blocks) {
+        rest = rest.strip_prefix(words(&block.text).as_slice())?;
+        if rest.is_empty() {
+            return Some(count);
+        }
+    }
+    None
+}
+
+fn words(text: &str) -> Vec<String> {
+    let text = fold_text(text);
+    let words = text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty());
+    words.map(str::to_owned).collect()
 }
 
 fn read_epub<R: Read + Seek>(
@@ -219,13 +400,11 @@ fn read_epub<R: Read + Seek>(
     let opf_xml = read_zip_string(&mut archive, &opf_path)?;
     let opf = parse_opf(&opf_xml, &opf_dir)?;
 
-    // Build TOC map (resolved zip path -> TocLabel) from EPUB 3 nav or EPUB 2 NCX.
+    // From the EPUB 3 nav or the EPUB 2 NCX.
     let toc_entries = load_toc(&mut archive, &opf);
-    let mut toc_by_href: BTreeMap<&str, &TocEntry> = BTreeMap::new();
-    for entry in &toc_entries {
-        toc_by_href.entry(&entry.zip_path).or_insert(entry);
-    }
     let mut pages: Vec<Page> = Vec::new();
+    // Letters in each file, wherever they went.
+    let mut letters_in: BTreeMap<&str, usize> = BTreeMap::new();
     let mut report = ImportReport::default();
 
     for idref in &opf.spine {
@@ -280,59 +459,70 @@ fn read_epub<R: Read + Seek>(
                 LeftOutReason::Trimmed { letters: skipped }
             });
         }
-        let lost = source_letters.saturating_sub(parsed.kept_letters() + skipped);
+        let lost = source_letters.saturating_sub(kept_letters(&parsed.blocks) + skipped);
         if lost > 0 {
             leave_out(LeftOutReason::Lost { letters: lost });
         }
         if !parsed.blocks.is_empty() {
-            pages.push(Page {
-                file: &item.zip_path,
-                listed: toc_by_href.get(item.zip_path.as_str()).copied(),
-                letters: source_letters,
-                parsed,
-            });
+            letters_in.insert(&item.zip_path, source_letters);
+            pages.push(Page { file: &item.zip_path, parsed });
         }
     }
 
+    let sections = if opts.headings.is_empty() {
+        cut_by_contents(pages, &toc_entries)
+    } else {
+        cut_at_headings(pages, &opts.headings, opf.title.as_deref())?
+    };
     // Sections are named before any is dropped, so that `unwanted` means those the reader saw.
-    let stems: Vec<String> = pages.iter().map(|page| file_stem_slug(page.file)).collect();
-    let headings: Vec<Heading> = pages
+    let stems: Vec<String> =
+        sections.iter().map(|section| file_stem_slug(section.pieces[0].file)).collect();
+    let headings: Vec<Heading> = sections
         .iter()
-        .zip(levels(pages.iter().map(|page| page.file), &toc_entries))
+        .zip(levels(&sections, &toc_entries))
         .zip(&stems)
-        .map(|((page, level), file)| {
-            let heading = page.listed.map(|entry| &entry.heading);
-            let heading = heading.or(page.parsed.first_heading.as_ref());
-            Heading { text: heading.map_or("", |text| text), level, file }
+        .map(|((section, level), file)| {
+            let heading = section.listed.map(|entry| toc_entries[entry].heading.as_str());
+            Heading { text: heading.or_else(|| section.heading()).unwrap_or(""), level, file }
         })
         .collect();
-    let mut sections: Vec<_> = section_ids(&headings).into_iter().zip(pages).collect();
-    sections.retain(|(id, page)| {
-        let is_wanted = !unwanted.contains(id);
-        if !is_wanted {
-            report.left_out.retain(|part| part.file != page.file);
-            report.left_out.push(LeftOut {
-                file: page.file.to_owned(),
-                reason: LeftOutReason::SetAside { letters: page.letters },
-            });
+    let ids = section_ids(&headings);
+    if let Some(id) = unwanted.iter().find(|id| !ids.contains(id)) {
+        return Err(IngestError::NoSection { id: id.clone(), there_are: ids.join(", ") });
+    }
+    let (sections, dropped): (Vec<_>, Vec<_>) =
+        ids.into_iter().zip(sections).partition(|(id, _)| !unwanted.contains(id));
+    let mut dropped_in: BTreeMap<&str, usize> = BTreeMap::new();
+    for piece in dropped.iter().flat_map(|(_, section)| &section.pieces) {
+        *dropped_in.entry(piece.file).or_default() += kept_letters(&piece.blocks);
+    }
+    let pieces = sections.iter().flat_map(|(_, section)| &section.pieces);
+    let kept_files: HashSet<&str> = pieces.map(|piece| piece.file).collect();
+    for (file, mut letters) in dropped_in {
+        // Nothing is missed from a file that is left out whole.
+        if !kept_files.contains(file) {
+            report.left_out.retain(|part| part.file != file);
+            letters = letters_in[file];
         }
-        is_wanted
-    });
+        report.left_out.push(LeftOut {
+            file: file.to_owned(),
+            reason: LeftOutReason::SetAside { letters },
+        });
+    }
+    let (ids, sections): (Vec<String>, Vec<Section>) = sections.into_iter().unzip();
 
     let mut blocks: Vec<Block> = Vec::new();
     let mut outline: Vec<OutlineEntry> = Vec::new();
     let mut note_refs: Vec<PendingNoteRef> = Vec::new();
     let mut footnotes_by_html_id: BTreeMap<String, (String, String)> = BTreeMap::new();
     let mut ord: u32 = 0;
-    let levels = levels(sections.iter().map(|(_, page)| page.file), &toc_entries);
-    for ((section_id, page), level) in sections.into_iter().zip(levels) {
-        let Page { file, listed, parsed, .. } = page;
-        report.kept += parsed.kept_letters();
-        let (label, title) = match listed {
+    let levels = levels(&sections, &toc_entries);
+    for ((section_id, section), level) in ids.into_iter().zip(sections).zip(levels) {
+        let (label, title) = match section.listed.map(|entry| &toc_entries[entry]) {
             Some(entry) => (entry.label.clone(), entry.title.clone()),
             None => {
-                let title = parsed.first_heading.or(parsed.head_title);
-                let title = title.unwrap_or_else(|| section_id.clone());
+                let title = section.heading().or(section.file_title.as_deref());
+                let title = title.unwrap_or(&section_id).to_owned();
                 (title.clone(), title)
             }
         };
@@ -347,52 +537,60 @@ fn read_epub<R: Read + Seek>(
             authors: Vec::new(),
         });
 
-        let in_section = |id: &str| format!("{section_id}.{id}");
-        for raw_block in parsed.blocks {
-            if let Some(ref html_id) = raw_block.source_html_id
-                && raw_block.kind == BlockKind::Footnote
-            {
-                // A note of several paragraphs opens at its first and reads as all of them.
-                let key = format!("{file}#{html_id}");
-                match footnotes_by_html_id.entry(key) {
-                    Entry::Vacant(slot) => {
-                        slot.insert((in_section(&raw_block.id), raw_block.text.clone()));
+        // Blocks numbered so far under each prefix.
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for Piece { file, blocks: raw_blocks, note_refs: raw_refs } in section.pieces {
+            report.kept += kept_letters(&raw_blocks);
+            let first = blocks.len();
+            for raw_block in raw_blocks {
+                let count = counts.entry(raw_block.prefix).or_default();
+                *count += 1;
+                let id = format!("{section_id}.{}{count:03}", raw_block.prefix);
+                if let Some(html_id) = &raw_block.source_html_id
+                    && raw_block.kind == BlockKind::Footnote
+                {
+                    // A note of several paragraphs opens at its first and reads as all of them.
+                    let key = format!("{file}#{html_id}");
+                    match footnotes_by_html_id.entry(key) {
+                        Entry::Vacant(slot) => {
+                            slot.insert((id.clone(), raw_block.text.clone()));
+                        }
+                        Entry::Occupied(mut slot) if letters(&raw_block.text) > 0 => {
+                            let text = &mut slot.get_mut().1;
+                            text.push('\n');
+                            text.push_str(&raw_block.text);
+                        }
+                        Entry::Occupied(_) => {}
                     }
-                    Entry::Occupied(mut slot) if letters(&raw_block.text) > 0 => {
-                        let text = &mut slot.get_mut().1;
-                        text.push('\n');
-                        text.push_str(&raw_block.text);
-                    }
-                    Entry::Occupied(_) => {}
                 }
+                blocks.push(Block {
+                    id,
+                    ord,
+                    section_id: section_id.clone(),
+                    kind: raw_block.kind,
+                    text: raw_block.text,
+                    inline_marks: raw_block.inline_marks,
+                    cite: raw_block.cite,
+                    page_milestone: raw_block.page_milestone,
+                    asset_ref: None,
+                });
+                ord += 1;
             }
-            blocks.push(Block {
-                id: in_section(&raw_block.id),
-                ord,
-                section_id: section_id.clone(),
-                kind: raw_block.kind,
-                text: raw_block.text,
-                inline_marks: raw_block.inline_marks,
-                cite: raw_block.cite,
-                page_milestone: raw_block.page_milestone,
-                asset_ref: None,
-            });
-            ord += 1;
-        }
 
-        let base_dir = parent_dir(file);
-        for nr in parsed.note_refs {
-            let target_zip = resolve_href_with_fragment(&base_dir, file, &nr.href);
-            note_refs.push(PendingNoteRef {
-                block_id: in_section(&nr.block_id),
-                section_id: section_id.clone(),
-                start: nr.start,
-                end: nr.end,
-                exact: nr.exact,
-                prefix: nr.prefix,
-                suffix: nr.suffix,
-                target_key: target_zip,
-            });
+            let base_dir = parent_dir(file);
+            for nr in raw_refs {
+                let target_zip = resolve_href_with_fragment(&base_dir, file, &nr.href);
+                note_refs.push(PendingNoteRef {
+                    block_id: blocks[first + nr.block].id.clone(),
+                    section_id: section_id.clone(),
+                    start: nr.start,
+                    end: nr.end,
+                    exact: nr.exact,
+                    prefix: nr.prefix,
+                    suffix: nr.suffix,
+                    target_key: target_zip,
+                });
+            }
         }
     }
 
@@ -685,6 +883,8 @@ fn credit(people: Vec<Person>) -> (Vec<String>, Vec<Contributor>) {
 
 struct TocEntry {
     zip_path: String,
+    /// The element it points at, when that is not the whole file.
+    fragment: Option<String>,
     depth: u8,
     /// What the contents call it.
     heading: String,
@@ -693,21 +893,22 @@ struct TocEntry {
     title: String,
 }
 
-/// Each file's depth in the contents, counting only the entries above it that are among `files`
-/// too. Some books list everything under their title page, which is left out.
-fn levels<'a>(
-    files: impl ExactSizeIterator<Item = &'a str>,
-    toc: &[TocEntry],
-) -> Vec<Option<u8>> {
-    let mut levels = vec![None; files.len()];
-    let at: HashMap<&str, usize> = files.zip(0..).collect();
+/// Each section's depth in the contents, counting only the entries above it for files that have
+/// one of `sections` too. Some books list everything under their title page, which is left out.
+fn levels(sections: &[Section], toc: &[TocEntry]) -> Vec<Option<u8>> {
+    let mut levels = vec![None; sections.len()];
+    let listed = sections.iter().enumerate().filter_map(|(at, section)| Some((section.listed?, at)));
+    let section_at: HashMap<usize, usize> = listed.collect();
+    let files: HashSet<&str> = section_at.keys().map(|&at| toc[at].zip_path.as_str()).collect();
     let mut above: Vec<u8> = Vec::new();
-    for entry in toc {
+    for (at, entry) in toc.iter().enumerate() {
         above.retain(|depth| *depth < entry.depth);
-        let Some(&at) = at.get(entry.zip_path.as_str()) else {
+        if !files.contains(entry.zip_path.as_str()) {
             continue;
-        };
-        levels[at].get_or_insert((above.len() as u8 + 1).min(4));
+        }
+        if let Some(&section) = section_at.get(&at) {
+            levels[section] = Some((above.len() as u8 + 1).min(4));
+        }
         above.push(entry.depth);
     }
     levels
@@ -988,8 +1189,7 @@ fn parse_epub3_nav(xml: &str, nav_dir: &str) -> Vec<TocEntry> {
                         b"a" if in_anchor => {
                             in_anchor = false;
                             let clean = collapse_ws(&anchor_text);
-                            let zip_path =
-                                join_zip_path(nav_dir, anchor_href.split('#').next().unwrap_or(""));
+                            let (zip_path, fragment) = toc_target(nav_dir, &anchor_href);
                             if !clean.is_empty() && !zip_path.is_empty() {
                                 current_li_label = Some(clean.clone());
                                 let parent = parent_stack
@@ -1000,6 +1200,7 @@ fn parse_epub3_nav(xml: &str, nav_dir: &str) -> Vec<TocEntry> {
                                 let (label, title) = contextualize_toc_title(parent.as_deref(), &clean);
                                 out.push(TocEntry {
                                     zip_path,
+                                    fragment,
                                     depth: ol_depth,
                                     heading: clean,
                                     label,
@@ -1118,7 +1319,7 @@ fn push_ncx_entry(
     label_opt: Option<&str>,
     out: &mut Vec<TocEntry>,
 ) {
-    let zip_path = join_zip_path(ncx_dir, src.split('#').next().unwrap_or(""));
+    let (zip_path, fragment) = toc_target(ncx_dir, src);
     let Some(raw_label) = label_opt else {
         return;
     };
@@ -1130,11 +1331,19 @@ fn push_ncx_entry(
     let (label, title) = contextualize_toc_title(parent.as_deref(), raw_label);
     out.push(TocEntry {
         zip_path,
+        fragment,
         depth,
         heading: raw_label.to_owned(),
         label,
         title,
     });
+}
+
+/// The file that an entry of the contents points to, and the element in it.
+fn toc_target(toc_dir: &str, href: &str) -> (String, Option<String>) {
+    let (file, fragment) = href.split_once('#').unwrap_or((href, ""));
+    let fragment = Some(fragment.to_owned()).filter(|id| !id.is_empty());
+    (join_zip_path(toc_dir, file), fragment)
 }
 
 fn is_book_wrapper_label(label: &str) -> bool {
@@ -1165,8 +1374,8 @@ fn contextualize_toc_title(parent: Option<&str>, raw: &str) -> (String, String) 
 // XHTML spine document -> semantic canonical blocks + inline marks + noterefs
 
 struct RawBlock {
-    /// Its ID within the section.
-    id: String,
+    /// What its ID starts with; its number depends on the section.
+    prefix: &'static str,
     kind: BlockKind,
     text: String,
     inline_marks: Vec<InlineMark>,
@@ -1176,7 +1385,8 @@ struct RawBlock {
 }
 
 struct RawNoteRef {
-    block_id: String,
+    /// Index of the block it is in.
+    block: usize,
     start: usize,
     end: usize,
     exact: String,
@@ -1198,17 +1408,16 @@ struct PendingNoteRef {
 
 struct ParsedXhtml {
     head_title: Option<String>,
-    first_heading: Option<String>,
     blocks: Vec<RawBlock>,
     note_refs: Vec<RawNoteRef>,
+    /// Index of the block that each element with an ID starts in, or right before.
+    starts: HashMap<String, usize>,
     /// Letters in parts left out on purpose.
     skipped_letters: usize,
 }
 
-impl ParsedXhtml {
-    fn kept_letters(&self) -> usize {
-        self.blocks.iter().map(|block| letters(&block.text)).sum()
-    }
+fn kept_letters(blocks: &[RawBlock]) -> usize {
+    blocks.iter().map(|block| letters(&block.text)).sum()
 }
 
 /// Text being gathered into one block.
@@ -1331,11 +1540,9 @@ struct PageParser {
     current_li_id: Option<String>,
     current_page: Option<String>,
     active: Option<ActiveBlock>,
-    /// Blocks numbered so far under each id prefix.
-    counts: BTreeMap<&'static str, usize>,
     blocks: Vec<RawBlock>,
     note_refs: Vec<RawNoteRef>,
-    first_heading: Option<String>,
+    starts: HashMap<String, usize>,
 }
 
 /// Whether a paragraph is broken into lines on purpose. Many books mark verse in no other way.
@@ -1424,9 +1631,6 @@ impl PageParser {
                 mark.end = mark.end.min(done.text.len());
             }
         }
-        if done.kind == BlockKind::Heading && self.first_heading.is_none() {
-            self.first_heading = Some(done.text.trim().to_owned());
-        }
         // Bare text has its own numbering, so finding more of it never renumbers the rest.
         let prefix = match done.kind {
             _ if bare => "b",
@@ -1436,9 +1640,6 @@ impl PageParser {
             BlockKind::Table => "t",
             _ => "p",
         };
-        let count = self.counts.entry(prefix).or_default();
-        *count += 1;
-        let id = format!("{prefix}{count:03}");
 
         let text = done.text;
         let in_text = |start: usize, end: usize| {
@@ -1451,7 +1652,7 @@ impl PageParser {
         for (start, end, href) in done.finished_noterefs {
             if in_text(start, end) {
                 self.note_refs.push(RawNoteRef {
-                    block_id: id.clone(),
+                    block: self.blocks.len(),
                     start,
                     end,
                     exact: text[start..end].to_owned(),
@@ -1461,13 +1662,13 @@ impl PageParser {
                 });
             }
         }
-        // Decided after the id, so telling verse apart never renumbers a book.
+        // Decided after the prefix, so telling verse apart never renumbers a book.
         let kind = match done.kind {
             BlockKind::Paragraph if is_lines(&text) => BlockKind::Verse,
             kind => kind,
         };
         self.blocks.push(RawBlock {
-            id,
+            prefix,
             kind,
             text,
             inline_marks: done.inline_marks,
@@ -1495,6 +1696,9 @@ impl PageParser {
                 }
                 _ => self.finish(),
             }
+        }
+        if let Some(id) = &html_id {
+            self.starts.entry(id.clone()).or_insert(self.blocks.len());
         }
 
         if tag == "hgroup" {
@@ -1599,10 +1803,9 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
         current_li_id: None,
         current_page: None,
         active: None,
-        counts: BTreeMap::new(),
         blocks: Vec::new(),
         note_refs: Vec::new(),
-        first_heading: None,
+        starts: HashMap::new(),
     };
 
     // Text after a syntax error is reported as lost by the caller's letter count.
@@ -1630,14 +1833,18 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
                     if page_break && let Some(label) = attr_value(&e, b"title") {
                         page.current_page = Some(label);
                     }
+                    let is_gutenberg = || {
+                        attr_value(&e, b"class")
+                            .is_some_and(|c| c.split_whitespace().any(|c| c == "pg-boilerplate"))
+                    };
                     // Printed page numbers, links back from notes (`↩`), scripts, in-page
-                    // contents lists, and front matter.
+                    // contents lists, front matter, and Project Gutenberg's own notices.
                     if page_break
                         || matches!(tag.as_str(), "script" | "style" | "nav")
                         || (tag == "a" && is_type("backlink"))
-                        || (tag == "section"
-                            && !include_boilerplate
-                            && has_boilerplate_type(&etype))
+                        || (!include_boilerplate
+                            && (tag == "section" && has_boilerplate_type(&etype)
+                                || is_gutenberg()))
                     {
                         skip_depth = 1;
                     } else {
@@ -1659,6 +1866,9 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
                     && page.active.as_ref().is_some_and(|blk| !blk.holds_blocks())
                 {
                     page.finish();
+                }
+                if let Some(id) = attr_value(&e, b"id") {
+                    page.starts.entry(id).or_insert(page.blocks.len());
                 }
             }
             Event::Text(t) => {
@@ -1698,9 +1908,9 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
 
     ParsedXhtml {
         head_title: Some(collapse_ws(&head_title)).filter(|t| !t.is_empty()),
-        first_heading: page.first_heading,
         blocks: page.blocks,
         note_refs: page.note_refs,
+        starts: page.starts,
         skipped_letters,
     }
 }
@@ -1986,6 +2196,7 @@ mod tests {
                 work_id: "crime-and-punishment".into(),
                 edition_id: "se-garnett".into(),
                 include_boilerplate: false,
+                headings: Vec::new(),
             },
             "00".repeat(32),
         )
@@ -2114,7 +2325,7 @@ mod tests {
         parse_xhtml_document(&xhtml, false)
             .blocks
             .into_iter()
-            .map(|b| (b.id.starts_with('b'), b.text))
+            .map(|b| (b.prefix == "b", b.text))
             .collect()
     }
 
@@ -2145,18 +2356,163 @@ mod tests {
         let kinds: Vec<_> = parse_xhtml_document(&xhtml, false)
             .blocks
             .into_iter()
-            .map(|b| (b.id, b.kind))
+            .map(|b| (b.prefix, b.kind))
             .collect();
-        let paragraph = |id: &str| (id.to_owned(), BlockKind::Paragraph);
+        let paragraph = ("p", BlockKind::Paragraph);
+        assert_eq!(kinds, [("p", BlockKind::Verse), paragraph, paragraph, paragraph]);
+    }
+
+    /// An EPUB 2 book of the files given, each a name and its body, with contents of the entries
+    /// given: how deep, what they say, and where they point.
+    fn book(files: &[(&str, &str)], contents: &[(usize, &str, &str)]) -> std::io::Cursor<Vec<u8>> {
+        let items: String = files
+            .iter()
+            .map(|(name, _)| format!(r#"<item id="{name}" href="{name}" media-type="application/xhtml+xml"/>"#))
+            .collect();
+        let spine: String =
+            files.iter().map(|(name, _)| format!(r#"<itemref idref="{name}"/>"#)).collect();
+        let mut ncx = String::new();
+        let mut open = 0;
+        for (depth, text, src) in contents {
+            ncx.push_str(&"</navPoint>".repeat((open + 1usize).saturating_sub(*depth)));
+            open = *depth;
+            ncx.push_str(&format!(
+                r#"<navPoint><navLabel><text>{text}</text></navLabel><content src="{src}"/>"#
+            ));
+        }
+        ncx.push_str(&"</navPoint>".repeat(open));
+        let mut entries = vec![
+            (
+                "META-INF/container.xml",
+                r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#
+                    .to_owned(),
+            ),
+            (
+                "book.opf",
+                format!(
+                    r#"<package><metadata><dc:title>The Book</dc:title></metadata><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>{items}</manifest><spine toc="ncx">{spine}</spine></package>"#
+                ),
+            ),
+            ("toc.ncx", format!("<ncx><navMap>{ncx}</navMap></ncx>")),
+        ];
+        for (name, body) in files {
+            entries.push((name, format!("<html><body>{body}</body></html>")));
+        }
+        let entries: Vec<(&str, &str)> =
+            entries.iter().map(|(name, text)| (*name, text.as_str())).collect();
+        build_test_epub(&entries)
+    }
+
+    fn ingest(
+        book: std::io::Cursor<Vec<u8>>,
+        headings: &[&str],
+        unwanted: &[&str],
+    ) -> Result<IngestResult, IngestError> {
+        let opts = EpubIngestOptions {
+            work_id: "w".into(),
+            edition_id: "e".into(),
+            include_boilerplate: false,
+            headings: headings.iter().map(|heading| heading.to_string()).collect(),
+        };
+        let unwanted = unwanted.iter().map(|id| id.to_string()).collect();
+        ingest_epub(&book.into_inner(), &opts, &unwanted)
+    }
+
+    /// Each block's ID, with the first word of its text.
+    fn first_words(result: &IngestResult) -> Vec<(&str, &str)> {
+        let word = |text| str::split_whitespace(text).next().unwrap();
+        result.doc.blocks.iter().map(|b| (b.id.as_str(), word(&b.text))).collect()
+    }
+
+    #[test]
+    fn chapters_that_share_a_file_are_sections_of_their_own() {
+        let tail = "tail ".repeat(MAX_ABOVE_HEADING + 1);
+        let second = format!(
+            r##"<p>{tail}<a epub:type="noteref" href="#n">1</a></p><p>Epigraph.</p><h2 id="c2">Two</h2><h3 id="c2s">Part of two</h3><p>Second.</p><a id="c3"/><h2>Three</h2><p>Third<a epub:type="noteref" href="#n">1</a>.</p><section epub:type="footnotes"><p id="n">A note.</p></section>"##
+        );
+        let files = [
+            ("a.html", r#"<h2 id="c1">One</h2><p>First.</p>"#),
+            ("b.html", second.as_str()),
+            ("c.html", r#"<p>IV</p><h2 id="c4">Four</h2><p>Fourth.</p>"#),
+        ];
+        let contents = [
+            (1, "Chapter 1", "a.html#c1"),
+            (1, "Chapter 2", "b.html#c2"),
+            (2, "Part of two", "b.html#c2s"),
+            (1, "Chapter 3", "b.html#c3"),
+            (1, "Chapter 4", "c.html#c4"),
+        ];
+        let result = ingest(book(&files, &contents), &[], &[]).unwrap();
         assert_eq!(
-            kinds,
+            first_words(&result),
             [
-                ("p001".to_owned(), BlockKind::Verse),
-                paragraph("p002"),
-                paragraph("p003"),
-                paragraph("p004"),
+                ("chapter-1.h001", "One"),
+                ("chapter-1.p001", "First."),
+                // The file starts with the end of the chapter before.
+                ("chapter-1.p002", "tail"),
+                ("chapter-1.p003", "Epigraph."),
+                ("chapter-2.h001", "Two"),
+                ("chapter-2.h002", "Part"),
+                ("chapter-2.p001", "Second."),
+                ("chapter-3.h001", "Three"),
+                ("chapter-3.p001", "Third1."),
+                ("chapter-3.fn001", "A"),
+                // A number above a heading is no such end.
+                ("chapter-4.p001", "IV"),
+                ("chapter-4.h001", "Four"),
+                ("chapter-4.p002", "Fourth."),
             ]
         );
+        let titles: Vec<_> = result.doc.manifest.outline.iter().map(|o| o.title.as_str()).collect();
+        assert_eq!(titles, ["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"]);
+        let notes = result.notes_overlay.unwrap();
+        let marked: Vec<_> = notes.anchors.iter().map(|a| a.anchor.block_id.as_str()).collect();
+        assert_eq!(marked, ["chapter-1.p002", "chapter-3.p001"]);
+
+        // One of them can be left out, and the rest of its file stays.
+        let result = ingest(book(&files, &contents), &[], &["chapter-2"]).unwrap();
+        assert!(first_words(&result).contains(&("chapter-3.h001", "Three")));
+        let set_aside = LeftOut {
+            file: "b.html".into(),
+            reason: LeftOutReason::SetAside { letters: "TwoPartoftwoSecond".len() },
+        };
+        assert_eq!(result.report.left_out, [set_aside]);
+        let wrong = ingest(book(&files, &contents), &[], &["chapter-9"]).unwrap_err();
+        assert!(wrong.to_string().contains("there are chapter-1, chapter-2"), "{wrong}");
+    }
+
+    #[test]
+    fn a_book_without_headings_is_cut_at_those_it_is_given() {
+        let files = [
+            (
+                "a.html",
+                r#"<div class="pg-boilerplate"><h2>The Project Gutenberg eBook</h2></div><p>Vorrede</p><p>Erstes Hauptstück: Der <i>freie</i> Geist</p><p>Vorrede.</p><p>Vorausgesetzt.</p><p>Erstes Hauptstück:</p><p>Der <i>freie</i> Geist.</p><p>1.</p>"#,
+            ),
+            ("b.html", "<p>Weiter.</p><p>Ende.</p>"),
+        ];
+        let contents = [(1, "The License", "b.html")];
+        let headings = ["Erstes Hauptstück: Der freie Geist", "Vorrede"];
+        let result = ingest(book(&files, &contents), &headings, &[]).unwrap();
+        assert_eq!(
+            first_words(&result),
+            [
+                ("the-book.p001", "Vorrede"),
+                ("the-book.p002", "Erstes"),
+                ("vorrede.h001", "Vorrede."),
+                ("vorrede.p001", "Vorausgesetzt."),
+                ("erstes-hauptstuck-der-freie-geist.h001", "Erstes"),
+                ("erstes-hauptstuck-der-freie-geist.h002", "Der"),
+                ("erstes-hauptstuck-der-freie-geist.p001", "1."),
+                // It goes on in the next file.
+                ("erstes-hauptstuck-der-freie-geist.p002", "Weiter."),
+                ("erstes-hauptstuck-der-freie-geist.p003", "Ende."),
+            ]
+        );
+        let titles: Vec<_> = result.doc.manifest.outline.iter().map(|o| o.title.as_str()).collect();
+        assert_eq!(titles, ["The Book", "Vorrede.", "Erstes Hauptstück: Der freie Geist."]);
+
+        let missing = ingest(book(&files, &contents), &["Zweites Hauptstück"], &[]).unwrap_err();
+        assert!(missing.to_string().contains("Zweites Hauptstück"), "{missing}");
     }
 
     #[test]
@@ -2179,6 +2535,7 @@ mod tests {
                 work_id: "w".into(),
                 edition_id: "e".into(),
                 include_boilerplate: false,
+                headings: Vec::new(),
             };
             ingest_epub_reader(epub, &opts, "00".repeat(32)).unwrap()
         };
@@ -2237,6 +2594,7 @@ mod tests {
                 work_id: "kolakowski-v1".into(),
                 edition_id: "pdf-conv".into(),
                 include_boilerplate: false,
+                headings: Vec::new(),
             },
             "11".repeat(32),
         )
@@ -2312,6 +2670,7 @@ mod tests {
                 work_id: "notes-test".into(),
                 edition_id: "ed-a".into(),
                 include_boilerplate: false,
+                headings: Vec::new(),
             },
             "aa".repeat(32),
         )
@@ -2322,6 +2681,7 @@ mod tests {
                 work_id: "notes-test".into(),
                 edition_id: "ed-b".into(),
                 include_boilerplate: false,
+                headings: Vec::new(),
             },
             "bb".repeat(32),
         )

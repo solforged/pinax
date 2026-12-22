@@ -48,6 +48,7 @@ pub fn replace_text(
         work_id: req.work_id.clone(),
         edition_id: req.edition_id.clone(),
         include_boilerplate: false,
+        headings: Vec::new(),
     };
     let mut book = ingest_epub(file, &opts, &req.leave_out).map_err(|err| unreadable(&err))?;
     if book.report.is_incomplete() && !req.accept_lost {
