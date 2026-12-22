@@ -1516,7 +1516,8 @@ mod tests {
         assert_eq!(post("null", taken).1["details_from"]["written"], "wd:Q623153");
         assert_eq!(post("null", r#"{"written":null}"#).1["written"], "1845");
         assert_eq!(post("null", r#"{"written":"1845"},"from":"local:me""#).0, 400);
-        assert_eq!(post("null", r#"{"language":"de"},"from":"wd:Q623153""#).0, 200);
+        // A work is not the item that a detail was taken from.
+        assert_eq!(post("null", r#"{"language":"de"},"from":"wd:Q8275""#).1["wikidata"], "wd:Q623153");
 
         // What the reader keeps about a work is no correction, and versions have none of it.
         let kept = r#"{"shelves":["Hegel to Marx","Short"],"why_here":"For Kołakowski"}"#;
@@ -1555,7 +1556,7 @@ mod tests {
         let [shelves, why_here, item] = about.yours.as_slice() else { panic!("three of them") };
         assert_eq!((&shelves.shown.value, &why_here.shown.value), (&names("Short"), &None));
         assert!(shelves.imported.is_some() && why_here.imported.is_none());
-        // The language was taken from an item, which is then the work until the reader says so.
+        // The file says which item the work is, until the reader does.
         let text = |text: &str| Some(DetailValue::Text(text.to_owned()));
         assert_eq!((&item.shown.value, &item.imported), (&text("wd:Q623153"), &None));
         let section = &about.versions[0].sections[0].authors;

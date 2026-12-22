@@ -99,6 +99,13 @@ fn set_in_work(record: &mut WorkRecord, field: DetailField, value: &DetailValue)
         (DetailField::FirstPrinted, DetailValue::Text(text)) => {
             record.first_printed = optional(text);
         }
+        (DetailField::Wikidata, DetailValue::Text(text)) => {
+            let item = text.parse().ok().filter(|id| matches!(id, NodeId::Wikidata(_)));
+            if item.is_none() && !text.is_empty() {
+                return false;
+            }
+            record.wikidata = item;
+        }
         _ => return false,
     }
     true
@@ -111,20 +118,8 @@ fn is_readers_own(field: DetailField, value: &DetailValue) -> bool {
             names.iter().all(|name| !name.trim().is_empty())
         }
         (DetailField::WhyHere, DetailValue::Text(_)) => true,
-        (DetailField::Wikidata, DetailValue::Text(text)) => {
-            text.is_empty() || wikidata_item(text).is_some()
-        }
         _ => false,
     }
-}
-
-fn wikidata_item(text: &str) -> Option<NodeId> {
-    text.parse().ok().filter(|id| matches!(id, NodeId::Wikidata(_)))
-}
-
-/// The item that a detail of the work was taken from.
-fn item_drawn_on(record: &WorkRecord) -> Option<NodeId> {
-    record.details_from.values().find_map(|from| wikidata_item(from))
 }
 
 fn set_in_version(manifest: &mut DocManifest, field: DetailField, value: &DetailValue) -> bool {
@@ -160,6 +155,7 @@ fn get_in_work(record: &WorkRecord, field: DetailField) -> Option<DetailValue> {
         DetailField::Language => text(&record.language),
         DetailField::Written => text(&record.written),
         DetailField::FirstPrinted => text(&record.first_printed),
+        DetailField::Wikidata => text(&record.wikidata.as_ref().map(NodeId::to_string)),
         _ => None,
     }
 }
@@ -342,7 +338,8 @@ impl<'a> Corrections<'a> {
         let mut corrected = record.clone();
         let key = (record.work_id.as_str(), None);
         for (&field, correction) in self.in_force.get(&key).into_iter().flatten() {
-            if set_in_work(&mut corrected, field, correction.value) {
+            // The item a work is comes from nowhere else.
+            if set_in_work(&mut corrected, field, correction.value) && field != DetailField::Wikidata {
                 corrected
                     .details_from
                     .insert(name(field), correction.source());
@@ -365,15 +362,6 @@ impl<'a> Corrections<'a> {
         }
     }
 
-    /// The Wikidata item a work is: the one the reader linked it to, or else one that a detail in
-    /// `record`, the work as corrected, was taken from.
-    pub fn wikidata(&self, record: &WorkRecord) -> Option<NodeId> {
-        match self.readers_own(&record.work_id, DetailField::Wikidata) {
-            Some(DetailValue::Text(text)) => wikidata_item(text),
-            _ => item_drawn_on(record),
-        }
-    }
-
     /// The details of a work that Wikidata gives otherwise and that the reader has not settled, by
     /// keeping them or by putting something else in their place. `record` is the work as imported.
     pub fn differs(&self, record: &WorkRecord) -> Differences {
@@ -391,21 +379,19 @@ impl<'a> Corrections<'a> {
         Some(self.in_force.get(&(work_id, None))?.get(&field)?.value)
     }
 
-    /// What the reader keeps about a work. No file has a field for it, though the item may show in
-    /// where its details came from.
+    /// What the reader keeps about a work, of which its file can only name the item.
     pub fn describe_readers_own(&self, record: &WorkRecord) -> Vec<Detail> {
         let work_id = &record.work_id;
-        let text = |text: Option<String>| text.map(DetailValue::Text);
         let shelves = Some(self.shelves(work_id)).filter(|names| !names.is_empty());
-        let item = |record| text(self.wikidata(record).map(|id| id.to_string()));
-        let is_linked = self.corrects(work_id, None, DetailField::Wikidata);
-        let drawn_on = text(item_drawn_on(record).map(|id| id.to_string()));
         let shelves = shelves.map(DetailValue::Names);
-        let why_here = text(self.why_here(work_id));
+        let why_here = self.why_here(work_id).map(DetailValue::Text);
+        let is_linked = self.corrects(work_id, None, DetailField::Wikidata);
+        let item = get_in_work(&self.work(record), DetailField::Wikidata);
+        let in_file = get_in_work(record, DetailField::Wikidata);
         [
             (DetailField::Shelves, shelves.is_some(), shelves, None),
             (DetailField::WhyHere, why_here.is_some(), why_here, None),
-            (DetailField::Wikidata, is_linked, item(&self.work(record)), drawn_on),
+            (DetailField::Wikidata, is_linked, item, in_file),
         ]
         .map(|(field, is_set, value, imported)| {
             describe(field, is_set, |is_shown| {

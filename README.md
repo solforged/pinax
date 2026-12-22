@@ -31,7 +31,7 @@ nix develop -c cargo run -p pinax -- --library .local/library --wiki ~/wiki serv
 
 `bun run test` reads, notes and corrects things in a real browser, against the real server and a copy of `fixtures/library`. On macOS the browser comes with Bun; elsewhere it needs Chrome.
 
-`pinax validate` checks a library without a network connection. Add `--wikidata` to look up every Wikidata ID as well and list entries whose name doesn't match the item. If the item is right but goes by another name, add that name to the entry's aliases.
+`pinax validate` checks a library without a network connection. Add `--wikidata` to look up every Wikidata ID as well and list entries and works whose name doesn't match the item. If the item is right but goes by another name, add that name to the entry's aliases.
 
 `pinax suggest-quotes WORK_ID` looks for quotations of a work in your library. Add `--in WORK_ID` to search a particular book. It prints both texts and saves suggestions, which you keep or dismiss in the reader's `Quotes` tab.
 

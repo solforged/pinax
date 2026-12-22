@@ -1,9 +1,11 @@
-//! Checks that each entry's Wikidata ID belongs to the thing the entry names. Whether an ID is
-//! well formed says nothing about that, and books are matched by these IDs. The caller fetches the
-//! items, so nothing here touches the network.
+//! Checks that each entry's Wikidata ID belongs to the thing the entry names, and each work's to
+//! the work. Whether an ID is well formed says nothing about that, and books are matched by these
+//! IDs. The caller fetches the items, so nothing here touches the network.
 
+use crate::details::Corrections;
 use crate::model::{LibraryState, NodeId};
 use crate::validate::ValidationReport;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What Wikidata holds under an ID.
@@ -20,12 +22,12 @@ pub enum WikidataItem {
     },
 }
 
-/// An entry keyed to Wikidata, from an overlay or a wiki page.
+/// An entry keyed to Wikidata, from an overlay or a wiki page, or a work.
 struct Entry<'a> {
     scope: String,
     id: u64,
-    label: &'a str,
-    aliases: &'a [String],
+    label: Cow<'a, str>,
+    aliases: Cow<'a, [String]>,
 }
 
 fn entries(library: &LibraryState) -> impl Iterator<Item = Entry<'_>> {
@@ -34,8 +36,8 @@ fn entries(library: &LibraryState) -> impl Iterator<Item = Entry<'_>> {
             NodeId::Wikidata(id) => Some(Entry {
                 scope: format!("overlay:{key}:node:{}", node.id),
                 id,
-                label: &node.label,
-                aliases: &node.aliases,
+                label: Cow::Borrowed(&node.label),
+                aliases: Cow::Borrowed(&node.aliases),
             }),
             _ => None,
         })
@@ -47,24 +49,39 @@ fn entries(library: &LibraryState) -> impl Iterator<Item = Entry<'_>> {
             Some(NodeId::Wikidata(id)) => Some(Entry {
                 scope: format!("wiki:{}", page.rel_path),
                 id,
-                label: &page.title,
-                aliases: &page.aliases,
+                label: Cow::Borrowed(&page.title),
+                aliases: Cow::Borrowed(&page.aliases),
             }),
             _ => None,
         });
-    nodes.chain(pages)
+    let corrections = Corrections::new(&library.events);
+    let works = library.works.details().filter_map(move |(record, _)| {
+        let record = corrections.work(record);
+        match record.wikidata {
+            Some(NodeId::Wikidata(id)) => Some(Entry {
+                scope: format!("work:{}", record.work_id),
+                id,
+                label: Cow::Owned(record.title),
+                aliases: Cow::Owned(record.original_title.into_iter().collect()),
+            }),
+            _ => None,
+        }
+    });
+    nodes.chain(pages).chain(works)
 }
 
-/// Every Wikidata ID that an entry in the library is keyed to.
+/// Every Wikidata ID that an entry or a work in the library is keyed to.
 pub fn wikidata_ids(library: &LibraryState) -> BTreeSet<u64> {
     entries(library).map(|entry| entry.id).collect()
 }
 
-/// Reduces a name to its letters and digits, without case or anything in parentheses, so that
-/// "Sennaya Square (Hay Market)" is the name "Sennaya Square".
+/// Reduces a name to its letters and digits, without case, a "The" before it or anything in
+/// parentheses, so that "Sennaya Square (Hay Market)" is the name "Sennaya Square".
 fn name_key(raw: &str) -> String {
+    let has_article = raw.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("the "));
     let mut depth = 0usize;
-    raw.chars()
+    raw[if has_article { 4 } else { 0 }..]
+        .chars()
         .filter(|&c| {
             match c {
                 '(' => depth += 1,
@@ -105,7 +122,7 @@ pub fn check_wikidata_names(
         }
 
         let theirs: BTreeSet<String> = names.iter().map(|name| name_key(name)).collect();
-        let is_shared = std::iter::once(entry.label)
+        let is_shared = std::iter::once(entry.label.as_ref())
             .chain(entry.aliases.iter().map(String::as_str))
             .any(|name| theirs.contains(&name_key(name)));
         if is_shared {

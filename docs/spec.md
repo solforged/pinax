@@ -58,6 +58,7 @@ A **work** is what its versions share: the *Iliad*. A **version** is one text of
 | `language` | `string?` | No | BCP-47 tag of the original (e.g. `grc`) |
 | `written` | `string?` | No | When it was written, as shown to the reader. Works are put in order by the first date in it: `1851–1852`, `c. AD 100`, and `5th century BC` all have one |
 | `first_printed` | `string?` | No | When it was first printed, in any version, as shown to the reader. A letter or a draft may have waited for decades |
+| `wikidata` | `NodeId?` | No | The Wikidata item it is (e.g. `wd:Q8275`), and never an entry of another kind. A codex entry with this `NodeId` is about the work (§3.6) |
 | `levels` | `string[]` | No | Names of the address levels, outermost first (e.g. `["Book", "Line"]`); see §3.4 |
 | `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
 | `details_from` | `map` | No | Where a field came from, by field name (e.g. `{"written": "wd:Q8275"}`); a field not listed came with the text |
@@ -160,7 +161,7 @@ The files hold details as imported. A reader's corrections are `set_details` eve
 
 A correction may also be to who wrote one section of a version. Its event names the `section_id`, and its `changes` has only `authors`. An empty list says that the section is by the authors of the work, whatever the file has.
 
-The same event holds what the reader keeps about a work and no file says: `shelves`, a list of names, and `why_here`, a text. A shelf has no record of its own, and exists for as long as a work is on it. Renaming one is therefore an event for each work on it. A third is `wikidata`, the item the work is, as `wd:Q8275`. Without it, a work is the item that any of its details was taken from, and an empty text says that it is none. `WorkSummary` gives all three, and `AboutWork` lists them apart from the details, as `yours`. A codex entry with that item as its `NodeId` is about the work: `WorkSummary` names it as `entry` once the reader has met it, and `EntryView` lists the works it is as `in_library`.
+The same event holds what the reader keeps about a work and no file says: `shelves`, a list of names, and `why_here`, a text. A shelf has no record of its own, and exists for as long as a work is on it. Renaming one is therefore an event for each work on it. `WorkSummary` gives both, and `AboutWork` lists them apart from the details, as `yours`, with the `wikidata` item. The reader links a work to an item by a correction like any other, where an empty text says that it is none. A codex entry with that item as its `NodeId` is about the work: `WorkSummary` names it as `entry` once the reader has met it, and `EntryView` lists the works it is as `in_library`.
 
 What a reader takes from Wikidata is a correction too, so the files keep what came with the text. Its event names the item in `from` (`wd:Q8275`), and `details_from` shows that in place of `reader`. A lookup changes nothing by itself: it finds the items that each work may be, sets what they say beside the details the work has, and leaves the choice to the reader. Works looked up together share their requests, and a lookup waits when Wikidata has been asked too often.
 
@@ -235,7 +236,7 @@ Node IDs use a tagged string grammar parsed at the boundary:
 - `work:<work_id>/<slug>` — Fictional characters, places, or motifs scoped to one work (e.g. `work:brothers-karamazov/alexei-karamazov`).
 - `local:<slug>` — Library-local concepts or reference nodes without a Wikidata QID.
 
-Validation is offline and only checks that a QID is well formed. `pinax validate --wikidata` also looks each one up: an item that does not exist is an error, while one that Wikidata has merged into another, or that shares no name with the entry's label and aliases, is a warning. Names are compared by their letters and digits, ignoring case and anything in parentheses. An entry whose ID leads to a namesake still passes.
+Validation is offline and only checks that a QID is well formed. `pinax validate --wikidata` also looks each one up, those of works too: an item that does not exist is an error, while one that Wikidata has merged into another, or that shares no name with the entry's label and aliases, is a warning. Names are compared by their letters and digits, ignoring case, a "The" at the start, and anything in parentheses. An entry whose ID leads to a namesake still passes.
 
 ### 5.3 `nodes.jsonl` (`Node`)
 

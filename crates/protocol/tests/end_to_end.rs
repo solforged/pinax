@@ -55,12 +55,14 @@ fn wikidata_names_expose_ids_that_belong_to_something_else() {
         let items = wikidata_ids(&library)
             .into_iter()
             .map(|id| {
-                let names = library
-                    .overlays
-                    .values()
-                    .flat_map(|overlay| &overlay.nodes)
-                    .filter(|node| node.id == NodeId::Wikidata(id))
-                    .map(|node| format!("{} (as Wikidata has it)", node.label.to_uppercase()))
+                let is_it = |item: &NodeId| *item == NodeId::Wikidata(id);
+                let nodes = library.overlays.values().flat_map(|overlay| &overlay.nodes);
+                let nodes = nodes.filter(|node| is_it(&node.id)).map(|node| &node.label);
+                let works = library.works.details().map(|(record, _)| record);
+                let works = works.filter(|record| record.wikidata.as_ref().is_some_and(is_it));
+                let names = nodes
+                    .chain(works.map(|record| &record.title))
+                    .map(|name| format!("The {} (as Wikidata has it)", name.to_uppercase()))
                     .collect();
                 let mut item = WikidataItem::Found {
                     id,
@@ -76,7 +78,7 @@ fn wikidata_names_expose_ids_that_belong_to_something_else() {
         report.issues
     };
 
-    // Case and a note in parentheses do not make it another name.
+    // Case, an article and a note in parentheses do not make it another name.
     assert_eq!(check(&|_, _| {}), []);
 
     // Belinsky once carried the ID of a town in Saxony.
@@ -95,6 +97,15 @@ fn wikidata_names_expose_ids_that_belong_to_something_else() {
         assert!(issue.scope.ends_with("node:wd:Q192885"), "{}", issue.scope);
         assert!(issue.message.contains("\"Falkenstein\" (town in Saxony)"));
     }
+
+    // A work can be keyed to the wrong item as well.
+    let issues = check(&|id, item| {
+        if let (623153, WikidataItem::Found { names, .. }) = (id, item) {
+            *names = vec!["Ludwig Feuerbach".into()];
+        }
+    });
+    let scopes: Vec<&str> = issues.iter().map(|issue| issue.scope.as_str()).collect();
+    assert_eq!(scopes, ["work:marx-theses-on-feuerbach"]);
 
     let issues = check(&|id, item| match item {
         WikidataItem::Found { id: current, .. } if id == 192885 => *current = 7,
