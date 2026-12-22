@@ -1749,8 +1749,8 @@ body {
   max-width: 630px;
 }
 
-.entry > .lifework {
-  max-width: 1060px;
+.entry > .life {
+  max-width: 1400px;
 }
 
 .entry-name {
@@ -2034,6 +2034,148 @@ body {
 
 :is(.wrote, .chart) :is(small, span) a {
   font: inherit;
+}
+
+/* What someone wrote, and beside it, or under it when there is no room, the people around them. */
+.life {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 2.6rem;
+}
+
+.life > * {
+  flex: 99 1 min(600px, 100%);
+  min-width: 0;
+  max-width: 630px;
+}
+
+.life > .lifework {
+  max-width: 1060px;
+}
+
+.life > .around {
+  display: flex;
+  flex: 1 1 280px;
+  flex-wrap: wrap;
+  gap: 0 2.6rem;
+}
+
+.around > section {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.people li:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 0.8rem;
+  align-items: baseline;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.people span {
+  color: var(--ink-muted);
+}
+
+.people small {
+  grid-column: 1 / -1;
+}
+
+.around p {
+  margin: 0.6rem 0 0;
+}
+
+:is(.to-check, .words-limit) {
+  color: var(--ink-muted);
+}
+
+:is(.around p, .to-check) a {
+  color: var(--lapis);
+}
+
+/* Someone in the words of others, down the years. */
+.writers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 1rem 0 0;
+}
+
+.writers a {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--paper-elev);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.writers [aria-current] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper-elev);
+}
+
+.entry > :is(.thread, .writers) {
+  max-width: 900px;
+}
+
+.thread {
+  margin: 1.2rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.words {
+  display: grid;
+  grid-template-columns: 6.6rem 8.5rem minmax(0, 1fr);
+  gap: 0 1rem;
+  padding: 0.6rem 0 0.7rem;
+  border-top: 1px solid var(--rule);
+}
+
+.words.is-alone {
+  grid-template-columns: 6.6rem minmax(0, 1fr);
+}
+
+.words > :not(div) {
+  padding-top: 0.45rem;
+  font-family: var(--serif);
+  font-size: 1.06rem;
+  line-height: 1.45;
+}
+
+.words > a {
+  color: var(--lapis);
+}
+
+.words div > .link-btn {
+  margin-right: 0.9rem;
+}
+
+.words .further-on {
+  margin-top: 0.4rem;
+}
+
+.words-limit {
+  margin: 0.8rem 0 0;
+}
+
+.words-limit .link-btn {
+  margin: 0 0 0 0.4rem;
+}
+
+.entry-about + .entry-name {
+  margin-top: 0.5rem;
+}
+
+.silence {
+  padding: 0.45rem 0;
+  background: var(--paper-deep);
+  color: var(--ink-muted);
+  text-align: center;
 }
 
 /* An author's works against the years: when each was written, and when it came out. */
@@ -4216,6 +4358,26 @@ b.rail-card-title {
   }
   .chart .axis {
     top: var(--topbar);
+  }
+  .people a,
+  .writers a {
+    min-height: 44px;
+    align-content: center;
+  }
+  .people li:not([hidden]) {
+    padding: 0;
+  }
+  .people small {
+    padding-bottom: 0.5rem;
+  }
+  .words {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .words.is-alone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .words > div {
+    grid-column: 1 / -1;
   }
   .entry {
     max-width: 66ch;

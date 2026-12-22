@@ -1,5 +1,5 @@
 import { escapeHtml } from "./markdown";
-import type { Contributor, DocView, VersionLink } from "./types";
+import type { Contributor, DocView, LibraryOverview, VersionLink } from "./types";
 
 /** What a version is described by, in a manifest or in a list of versions. */
 interface VersionInfo {
@@ -212,6 +212,16 @@ const storageKey = (workId: string): string => `pinax.versions.${workId}`;
 /** The versions the reader last chose for a work on this device; empty for its base version. */
 export function savedVersions(workId: string): string[] {
   return localStorage.getItem(storageKey(workId))?.split("+") ?? [];
+}
+
+/** The versions to quote works in, best first, each given as `work/version`: those the reader last
+ * chose, then those in the language of the interface. */
+export function versionsToQuote({ docs }: LibraryOverview): string[] {
+  return docs.flatMap(({ work_id, versions }) => {
+    const readable = versions.filter(({ language }) => isSameLanguage(language, READER_LANGUAGE));
+    const ids = [...savedVersions(work_id), ...readable.map(({ edition_id }) => edition_id)];
+    return [...new Set(ids)].map((id) => `${work_id}/${id}`);
+  });
 }
 
 export function saveVersions(workId: string, versions: string[]): void {

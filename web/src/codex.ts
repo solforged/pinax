@@ -22,8 +22,10 @@ import {
   wirePerspectives,
 } from "./perspectives";
 import { wireProtocolLinks } from "./rail";
+import { renderLife, renderWordsPage, wireWords } from "./relations";
 import type { TooltipStack } from "./tooltips";
 import type {
+  Around,
   Author,
   Connection,
   EdgeKind,
@@ -34,6 +36,7 @@ import type {
   NameAnswer,
   NameMatch,
   RemovedEntry,
+  Words,
 } from "./types";
 import { fold } from "./versions";
 
@@ -123,7 +126,7 @@ function renderQuestion(library: LibraryOverview, match: NameMatch, index: numbe
 
 function renderEntry(library: LibraryOverview, entry: EntryView): string {
   const { card, works, connections, names_to_check, perspectives, perspectives_ahead } = entry;
-  const { in_library, wrote } = entry;
+  const { in_library, wrote, around } = entry;
   if (card.spoiler_gated) {
     return `<p class="page-note">You haven’t reached this entry yet. It opens once you’ve read far enough.</p>`;
   }
@@ -150,6 +153,14 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     .map((work) => `<a href="${hrefOf(work)}">${escapeHtml(work.title)}</a>`);
   const isThem = (name: string): boolean =>
     library.authors.some((author) => author.name === name && author.entry === card.node_id);
+  const life = renderLife(
+    library,
+    renderWrote(library, wrote, isThem, card.time_span ?? null),
+    { name: card.label, entry: card.node_id },
+    around,
+    // Until someone writes about them, the questions among the books below are enough.
+    around.written_about_by.length > 0 ? names_to_check.length : 0,
+  );
   const ties = connections.map(
     (tie) =>
       `<li><a href="${hrefOfEntry(tie.node_id)}">${escapeHtml(tie.label)}</a> <small>${describeTie(tie)}</small></li>`,
@@ -162,7 +173,7 @@ function renderEntry(library: LibraryOverview, entry: EntryView): string {
     <div class="entry-text"><p>${renderProtocolMarkdown(card.summary)}</p>${body ? `<div class="entry-body">${renderMarkdownBlocks(body)}</div>` : ""}</div>
     ${standing ? `<p class="entry-about">${standing}</p>` : ""}
     ${renderSheetProblems(library.sheet_problems.filter((p) => p.subject === card.node_id))}
-    ${renderWrote(library, wrote, isThem, card.time_span ?? null)}
+    ${life}
     ${perspectives.length > 0 ? `<section data-perspectives>${renderPerspectives(library, entry)}</section>` : ""}
     ${renderHeld(entry)}
     ${perspectives_ahead > 0 ? `<p class="further-on">${perspectives_ahead} ${perspectives_ahead === 1 ? "perspective" : "perspectives"} further on</p>` : ""}
@@ -185,10 +196,35 @@ export interface CodexCallbacks {
   onPutBack: (entry: RemovedEntry) => void;
   onOpenPassage: (link: PassageLink) => void;
   onAnswerName: (match: NameMatch, answer: NameAnswer) => void;
+  /** Asks for the words on an entry again, as far as the reader now wants them. */
+  onQuoteInFull: () => void;
 }
 
-/** An entry, if there is one by that id, or an author who has none. */
-export type OpenInCodex = { nodeId: string; entry: EntryView | null } | { author: Author };
+/** An entry, if there is one by that id, what is written about it, by everyone or by one `writer`,
+ * or an author who has no entry. */
+export type OpenInCodex =
+  | { kind: "entry"; nodeId: string; entry: EntryView | null }
+  | { kind: "words"; nodeId: string; words: Words | null; writer: string | null }
+  | { kind: "author"; author: Author; around: Around };
+
+function renderOpen(library: LibraryOverview, list: EntryList, open: OpenInCodex | null): string {
+  const note = (words: string): string => `<p class="page-note">${words}</p>`;
+  const missing = note("There is no such entry in your codex.");
+  switch (open?.kind) {
+    case undefined:
+      return note(
+        list.entries.length > 0
+          ? "Choose an entry to see where it comes up in your books."
+          : "No entries yet. They come with the notes made for a book.",
+      );
+    case "author":
+      return renderAuthorPage(library, open.author, open.around);
+    case "words":
+      return open.words ? renderWordsPage(library, open.words, open.writer) : missing;
+    case "entry":
+      return open.entry ? renderEntry(library, open.entry) : missing;
+  }
+}
 
 /** Draws the list, and beside it what is open. */
 export function renderCodex(
@@ -199,7 +235,8 @@ export function renderCodex(
   cb: CodexCallbacks,
 ): void {
   const { entries, not_met } = list;
-  const { nodeId, entry } = open && "nodeId" in open ? open : { nodeId: null, entry: null };
+  const nodeId = open && open.kind !== "author" ? open.nodeId : null;
+  const entry = open?.kind === "entry" ? open.entry : null;
   const hadFocus = container.querySelector(".entry-list")?.contains(document.activeElement);
   const scrolledTo = container.querySelector(".entry-column")?.scrollTop ?? 0;
 
@@ -210,15 +247,6 @@ export function renderCodex(
   const filters =
     renderSelect("kind", "Kind", [["any", "All kinds"], ...held]) +
     renderSelect("work", "Book", [["any", "in any book"], ...works]);
-
-  const page =
-    open === null
-      ? `<p class="page-note">${entries.length > 0 ? "Choose an entry to see where it comes up in your books." : "No entries yet. They come with the notes made for a book."}</p>`
-      : "author" in open
-        ? renderAuthorPage(library, open.author)
-        : entry
-          ? renderEntry(library, entry)
-          : `<p class="page-note">There is no such entry in your codex.</p>`;
 
   container.classList.toggle("has-entry", open !== null);
   container.innerHTML = `
@@ -234,7 +262,7 @@ export function renderCodex(
     </div>
     <div class="entry-page">
       <header class="page-bar narrow-only"><a href="#codex">‹ Codex</a></header>
-      <article class="entry" tabindex="-1">${page}</article>
+      <article class="entry" tabindex="-1">${renderOpen(library, list, open)}</article>
     </div>`;
 
   const items = container.querySelector<HTMLElement>(".entry-list")!;
@@ -281,6 +309,7 @@ export function renderCodex(
   };
   wireLinks(article);
   wireShowAll(article);
+  if (open?.kind === "words" && open.words) wireWords(article, open.words, cb.onQuoteInFull);
   const perspectives = article.querySelector<HTMLElement>("[data-perspectives]");
   if (perspectives && entry) {
     wirePerspectives(perspectives, () => {
