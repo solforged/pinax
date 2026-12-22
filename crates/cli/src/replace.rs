@@ -130,6 +130,10 @@ fn keep_details(old: &DocManifest, new: &mut DocManifest) {
         new.name.clone_from(&old.name);
         keep("name");
     }
+    if new.first_printed.is_none() {
+        new.first_printed.clone_from(&old.first_printed);
+        keep("first_printed");
+    }
     if new.published.is_none() {
         new.published.clone_from(&old.published);
         keep("published");

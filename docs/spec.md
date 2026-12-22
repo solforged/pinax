@@ -57,7 +57,6 @@ A **work** is what its versions share: the *Iliad*. A **version** is one text of
 | `authors` | `string[]` | Yes | Ordered author names |
 | `language` | `string?` | No | BCP-47 tag of the original (e.g. `grc`) |
 | `written` | `string?` | No | When it was written, as shown to the reader. Works are put in order by the first date in it: `1851–1852`, `c. AD 100`, and `5th century BC` all have one |
-| `first_printed` | `string?` | No | When it was first printed, in any version, as shown to the reader. A letter or a draft may have waited for decades |
 | `wikidata` | `NodeId?` | No | The Wikidata item it is (e.g. `wd:Q8275`), and never an entry of another kind. A codex entry with this `NodeId` is about the work (§3.6) |
 | `levels` | `string[]` | No | Names of the address levels, outermost first (e.g. `["Book", "Line"]`); see §3.4 |
 | `base` | `string` | Yes | `edition_id` of the version whose block order is the work's order |
@@ -78,6 +77,7 @@ A block ordinal in a request or a reply counts blocks of the version shown. The 
 | `name` | `string?` | No | What this version is known as, when not by its translator (King James, Vulgate) |
 | `contributors` | `Contributor[]` | No | `{ name, role }`, where `role` is `translator` or `editor` |
 | `language` | `string` | Yes | BCP-47 language tag (e.g. `en`, `ru`, `grc`) |
+| `first_printed` | `string?` | No | When the text it gives was first printed, as shown to the reader. A letter or a draft may have waited for decades, and an editor's text may have come out before the author's own. For a translation, that is the text it was made from |
 | `published` | `string?` | No | When this version was published, as shown to the reader |
 | `license` | `string?` | No | Terms the text is under, when known (e.g. `CC BY-NC-SA 4.0`) |
 | `credits` | `string?` | No | Credit line its source asks for |
@@ -323,7 +323,7 @@ A gist is always someone's summary. A reader shows the words in `says` right bel
 
 Words in `says` are held against who wrote them: the `authors` of their section (§3.2), or else of the work. The holder is one of these when a label or alias of their entry is one of the names, or joins several of them, as in "Derek Sayer and Philip Corrigan". Otherwise `describe_entry` gives the names as `by_others`, a reader shows them with the words, and validation warns. With `via` there is no warning, and a reader shows that instead. Where the authors are unknown, or several entries go by one of the names, nothing is said.
 
-A reader shows for each piece of evidence where the holder cites it, or else who picked it, so that words picked for an account do not pass for the holder's own evidence. Where the work was first printed after the year of the perspective, `describe_entry` gives that year as `in_print_from`. This says only that the work was not yet in print, not that the holder could not know it: letters and drafts were passed around, and the library may lack another text that says the same.
+A reader shows for each piece of evidence where the holder cites it, or else who picked it, so that words picked for an account do not pass for the holder's own evidence. Where the version that has the words gives a `first_printed` after the year of the perspective, `describe_entry` gives that year as `in_print_from`. This says only that the text was not yet in print, not that the holder could not know it: letters and drafts were passed around, and the library may lack another text that says the same.
 
 Nothing says how far into a book a perspective gives away. So it is held back until every `reading_order` facet of its holder and subject is within the `limit` of its work (§7.1), and then all of it shows, evidence included.
 

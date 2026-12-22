@@ -22,9 +22,6 @@ pub struct WorkRecord {
     pub language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<String>,
-    /// When it was first printed, which for a letter or a draft may be long after.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_printed: Option<String>,
     /// The Wikidata item it is, which tells what is about it and what others have of it.
     #[serde(default, deserialize_with = "item", skip_serializing_if = "Option::is_none")]
     pub wikidata: Option<NodeId>,

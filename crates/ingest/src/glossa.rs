@@ -418,6 +418,7 @@ impl Draft {
                     name: version.name.clone(),
                     contributors: version.contributors.clone(),
                     language: version.language.clone(),
+                    first_printed: None,
                     published: version.published.clone(),
                     license: version.license.clone(),
                     credits: version.credits.clone(),

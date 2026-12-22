@@ -1,4 +1,4 @@
-use crate::authors::{Author, is_met, list_authors};
+use crate::authors::{Author, date_order, is_met, list_authors};
 use crate::details::{Corrections, Differences};
 use crate::links::{InlineLink, ParsedLink, extract_links};
 use crate::matches::{NameMatch, names_to_check};
@@ -977,6 +977,7 @@ pub struct WorkSummary {
     /// Language the work was written in, if known.
     pub language: Option<String>,
     pub written: Option<String>,
+    /// When the first of its versions to be printed was.
     pub first_printed: Option<String>,
     pub details_from: BTreeMap<String, String>,
     /// Shelves the reader has put it on.
@@ -1207,10 +1208,15 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         .details()
         .map(|(record, manifests)| {
             let work_id = record.work_id.as_str();
-            let base = &manifests[0];
+            let mut manifests: Vec<DocManifest> =
+                manifests.iter().map(|manifest| corrections.version(manifest)).collect();
+            let block_count = manifests[0].block_count;
+            let outline = std::mem::take(&mut manifests[0].outline);
+            let printed = manifests.iter().filter_map(|manifest| manifest.first_printed.as_deref());
+            let first_printed = printed.min_by_key(|date| date_order(Some(date))).map(str::to_owned);
             let versions = manifests
-                .iter()
-                .map(|manifest| VersionSummary::new(Some(record), corrections.version(manifest)))
+                .into_iter()
+                .map(|manifest| VersionSummary::new(Some(record), manifest))
                 .collect();
             let differs = corrections.differs(record);
             let record = corrections.work(record);
@@ -1227,11 +1233,11 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 authors: record.authors,
                 language: record.language,
                 written: record.written,
-                first_printed: record.first_printed,
+                first_printed,
                 details_from: record.details_from,
                 versions,
-                block_count: base.block_count,
-                outline: corrections.version(base).outline,
+                block_count,
+                outline,
                 read_to: begun
                     .contains(work_id)
                     .then(|| resolve_reading_position(library, work_id, None, None))

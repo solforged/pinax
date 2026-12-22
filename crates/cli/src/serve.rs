@@ -1495,6 +1495,10 @@ mod tests {
 
         let german = r#""original-1845""#;
         let editor = r#"{"contributors":[{"name":"F. Engels","role":"editor"}],"published":""}"#;
+        assert_eq!(work["first_printed"], "Stuttgart, 1888");
+        assert_eq!(post(german, r#"{"first_printed":"Paris, 1886"}"#).1["first_printed"], "Paris, 1886");
+        assert_eq!(post(german, r#"{"first_printed":null}"#).1["first_printed"], "Stuttgart, 1888");
+        assert_eq!(post("null", r#"{"first_printed":"1888"}"#).0, 400);
         let (_, work) = post(german, editor);
         assert_eq!(work["versions"][1]["contributors"][0]["name"], "F. Engels");
         assert_eq!(work["versions"][1]["published"], serde_json::Value::Null);

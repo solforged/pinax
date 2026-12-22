@@ -173,8 +173,10 @@ starts_from::
     let cited: Vec<_> = marx.evidence.iter().map(|e| e.cited.as_deref()).collect();
     let place = "[Thesis I](passage:marx-theses-on-feuerbach#1), and his notes (p. 3)";
     assert_eq!(cited, [None, None, Some(place)]);
-    // The theses were printed in 1888, after Marx's perspective and before Luxemburg's.
-    assert!(marx.evidence.iter().all(|e| e.passage.in_print_from == Some(1888)));
+    // Marx's own words were printed in 1924, and Engels's version of them in 1888: after Marx's
+    // perspective, and before Luxemburg's.
+    let printed: Vec<_> = marx.evidence.iter().map(|e| e.passage.in_print_from).collect();
+    assert_eq!(printed, [Some(1888), Some(1924), Some(1888)]);
 
     // A holder whose link gives an id is added when the codex does not have them.
     let rosa = entry(&library, "wd:Q7231");

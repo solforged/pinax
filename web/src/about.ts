@@ -66,6 +66,7 @@ const versionRows: [DetailField, string, DetailKind, Contributor["role"]?][] = [
   ["contributors", "Translator", "names", "translator"],
   ["contributors", "Editor", "names", "editor"],
   ["language", "Language", "language"],
+  ["first_printed", "Text first printed", "text"],
   ["published", "Published", "text"],
   ["license", "License", "text"],
   ["credits", "Credits", "text"],

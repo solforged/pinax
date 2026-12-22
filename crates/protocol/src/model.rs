@@ -291,6 +291,10 @@ pub struct DocManifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contributors: Vec<Contributor>,
     pub language: String,
+    /// When the text it gives was first printed, which for a letter or a draft may be long after it
+    /// was written. For a translation, that is the text it was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_printed: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

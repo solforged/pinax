@@ -597,6 +597,7 @@ mod tests {
                 name: None,
                 contributors: vec![],
                 language: "en".into(),
+                first_printed: None,
                 published: None,
                 license: None,
                 credits: None,

@@ -53,7 +53,7 @@ pub(crate) fn others_who_wrote(
 }
 
 /// Puts works in the order they were written, those without a date last.
-fn date_order(written: Option<&str>) -> (bool, Option<HistoricalDate>) {
+pub(crate) fn date_order(written: Option<&str>) -> (bool, Option<HistoricalDate>) {
     let date = written.and_then(HistoricalDate::first_in);
     (date.is_none(), date)
 }
