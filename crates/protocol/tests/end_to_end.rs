@@ -819,6 +819,7 @@ fn quotations_show_what_each_reader_keeps_and_what_it_skips() {
             work_id: "speech".into(),
             address: address.into(),
             in_part: exact == "Fo",
+            matches: None,
             provenance: Provenance::Grounded,
         }
     };

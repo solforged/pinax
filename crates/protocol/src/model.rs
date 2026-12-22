@@ -670,6 +670,9 @@ pub struct Quotation {
     /// Whether they leave out some of what the address says.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_part: bool,
+    /// The words of the quoted work that a suggestion was found by, to check it against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matches: Option<String>,
     pub provenance: Provenance,
 }
 

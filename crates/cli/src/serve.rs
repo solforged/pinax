@@ -1170,6 +1170,7 @@ mod tests {
             work_id: "marx-theses-on-feuerbach".into(),
             address: theses.base().places.points()[0].address.clone(),
             in_part: false,
+            matches: None,
             provenance: pinax_protocol::Provenance::Generated,
         };
         let post = |lib: &mut LibraryState, answer: &str| {
