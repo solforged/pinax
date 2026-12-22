@@ -8,9 +8,9 @@ use pinax_ingest::{
     ingest_epub_file, read_recipe, write_ingested,
 };
 use pinax_protocol::{
-    Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard, MnemeCardKind, NodeId,
-    check_wikidata_names, reanchor_overlay, resolve_hover, resolve_node, resolve_passage,
-    resolve_rail, validate_library, wikidata_ids,
+    Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard,
+    MnemeCardKind, NodeId, PlaceRow, check_wikidata_names, reanchor_overlay, resolve_hover,
+    resolve_node, resolve_passage, resolve_rail, validate_library, wikidata_ids,
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -77,10 +77,19 @@ enum Commands {
         /// When this version was published.
         #[arg(long)]
         published: Option<String>,
-        /// Line this version up with the others by comparing it with this one, which must be in
-        /// the same language and know its places (e.g. murray-1924).
+        /// Line this version up with the others by comparing it with this one, which must know its
+        /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
         #[arg(long, value_name = "EDITION_ID")]
         align_via: Option<String>,
+    },
+    /// Line up a version already in the library with the others, so they can be read side by side.
+    Align {
+        work_id: String,
+        /// Version to line up (e.g. nauka-1989).
+        edition_id: String,
+        /// Version to compare it with, as for `ingest --align-via`.
+        #[arg(long, value_name = "EDITION_ID")]
+        via: String,
     },
     /// Import the versions of a work from texts built by Glossa.
     IngestGlossa {
@@ -252,6 +261,33 @@ fn print_report(report: &ImportReport) {
     }
 }
 
+/// Works out the places of a version in the library, and says how much of it lined up.
+fn align_version(
+    store: &LibraryStore,
+    work_id: &str,
+    edition_id: &str,
+    via: &str,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let work = store.load_work(work_id)?;
+    let version = work
+        .version(Some(edition_id))
+        .ok_or_else(|| format!("'{work_id}' has no version '{edition_id}'"))?;
+    if edition_id == work.record.base {
+        return Err(format!("'{edition_id}' is what the others are lined up with").into());
+    }
+    let mut doc = version.doc.clone();
+    let (info, places) = align(&work, via, &doc)?;
+    doc.manifest.places = Some(info);
+    store.write_version(&work.record, &doc, &places)?;
+
+    let is_missing = |row: &&PlaceRow| matches!(row, PlaceRow::Missing { .. });
+    let missing = places.iter().filter(is_missing).count();
+    Ok(format!(
+        "lined up '{edition_id}' with '{via}': {} passages match, {missing} are only in '{via}'",
+        places.len() - missing
+    ))
+}
+
 fn ingest_glossa(
     store: &LibraryStore,
     recipe: &Path,
@@ -350,6 +386,24 @@ fn main() -> ExitCode {
         };
     }
 
+    if let Commands::Align {
+        work_id,
+        edition_id,
+        via,
+    } = &cli.command
+    {
+        return match align_version(&store, work_id, edition_id, via) {
+            Ok(summary) => {
+                println!("{summary}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("pinax align: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     if let Commands::IngestGlossa { recipe, glossa } = &cli.command {
         return match ingest_glossa(&store, recipe, glossa) {
             Ok(()) => ExitCode::SUCCESS,
@@ -393,9 +447,10 @@ fn main() -> ExitCode {
     };
 
     match cli.command {
-        Commands::Ingest { .. } | Commands::IngestGlossa { .. } | Commands::Serve { .. } => {
-            unreachable!()
-        }
+        Commands::Ingest { .. }
+        | Commands::Align { .. }
+        | Commands::IngestGlossa { .. }
+        | Commands::Serve { .. } => unreachable!(),
         Commands::Validate { json, wikidata } => {
             let mut report = validate_library(&library);
             let mut names_checked = None;

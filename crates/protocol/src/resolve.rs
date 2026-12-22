@@ -1049,7 +1049,8 @@ pub struct InlineMarkView {
 pub struct TextView {
     pub manifest: DocManifest,
     pub blocks: Vec<Block>,
-    /// The first address in each block that has one, for a work with numbering.
+    /// The first address in each block that has one. In a work without numbering it is a block of
+    /// the base version, which finds a passage but means nothing to a reader.
     pub addresses: BTreeMap<String, String>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
@@ -1177,6 +1178,10 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
         .map(|(record, manifests)| {
             let work_id = record.work_id.as_str();
             let base = &manifests[0];
+            let versions = manifests
+                .iter()
+                .map(|manifest| VersionSummary::new(record, corrections.version(manifest)))
+                .collect();
             let record = corrections.work(record);
             WorkSummary {
                 work_id: record.work_id,
@@ -1186,10 +1191,7 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
                 language: record.language,
                 written: record.written,
                 details_from: record.details_from,
-                versions: manifests
-                    .iter()
-                    .map(|manifest| VersionSummary::new(corrections.version(manifest)))
-                    .collect(),
+                versions,
                 block_count: base.block_count,
                 outline: base.outline.clone(),
                 read_to: begun
@@ -1228,7 +1230,9 @@ pub fn resolve_library_overview(library: &LibraryState) -> LibraryOverview {
 }
 
 impl VersionSummary {
-    fn new(manifest: DocManifest) -> Self {
+    fn new(record: &WorkRecord, manifest: DocManifest) -> Self {
+        // The paragraphs of the base version are the addresses of a work without numbering.
+        let gives_addresses = record.levels.is_empty() && record.base == manifest.edition_id;
         Self {
             edition_id: manifest.edition_id,
             title: manifest.title,
@@ -1239,7 +1243,9 @@ impl VersionSummary {
             license: manifest.license,
             credits: manifest.credits,
             details_from: manifest.details_from,
-            places: manifest.places,
+            places: manifest
+                .places
+                .or_else(|| gives_addresses.then_some(PlacesInfo::Native)),
         }
     }
 }
@@ -1425,7 +1431,10 @@ pub fn open_work(
         versions: work
             .versions()
             .map(|version| VersionLink {
-                summary: VersionSummary::new(corrections.version(&version.doc.manifest)),
+                summary: VersionSummary::new(
+                    &work.record,
+                    corrections.version(&version.doc.manifest),
+                ),
                 is_lined_up: !version.places.is_empty(),
                 section_id: section_beside(version),
             })
@@ -1488,13 +1497,11 @@ fn text_view(
     let doc = &version.doc;
     let blocks = doc.blocks[range.start as usize..range.end as usize].to_vec();
     let mut addresses: BTreeMap<String, String> = BTreeMap::new();
-    if !work.record.levels.is_empty() {
-        for place in version.places.points_in(&range) {
-            let block = &doc.blocks[place.at.0 as usize];
-            addresses
-                .entry(block.id.clone())
-                .or_insert_with(|| place.address.clone());
-        }
+    for place in version.places.points_in(&range) {
+        let block = &doc.blocks[place.at.0 as usize];
+        addresses
+            .entry(block.id.clone())
+            .or_insert_with(|| place.address.clone());
     }
     let visible = |anchor: &DualKeyAnchor| {
         doc.holds(anchor)

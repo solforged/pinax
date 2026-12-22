@@ -1,4 +1,5 @@
 pub mod align;
+mod paragraphs;
 pub mod epub;
 pub mod glossa;
 

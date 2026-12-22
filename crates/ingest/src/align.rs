@@ -1,12 +1,15 @@
-//! Finds where a work's addresses fall in a translation that does not carry them, by comparing it
-//! with another in the same language that does.
+//! Finds where a work's addresses fall in a version that does not carry them, by comparing it with
+//! one that does.
 //!
-//! Both texts are cut into short passages, which are matched in order by the words they share,
+//! Where the work has no numbering, its addresses are the paragraphs of the base version, and the
+//! two may be in any languages; see `paragraphs`. Otherwise they must be in the same one. Both
+//! texts are cut into short passages, which are matched in order by the words they share,
 //! rare ones counting most. No list of names is needed. Butler's *Iliad*, lined up this way by
 //! way of Murray's, lands within three Greek lines of Butler's own numbering 98 times in 100.
 
 use crate::glossa::keep_increasing;
-use pinax_protocol::{Block, BlockKind, CanonicalDoc, PlaceRow, Places, PlacesInfo, Work};
+use crate::paragraphs::match_paragraphs;
+use pinax_protocol::{Block, BlockKind, CanonicalDoc, PlaceRow, Places, PlacesInfo, Version, Work};
 use std::collections::{BTreeMap, HashMap};
 use thiserror::Error;
 
@@ -24,8 +27,8 @@ const MIN_WORDS: usize = 8;
 pub enum AlignError {
     #[error("version '{0}' has no places to line up by")]
     NoPlaces(String),
-    #[error("the work has no numbering, and lining versions up without one is not supported yet")]
-    NoLevels,
+    #[error("the work is numbered by one level only, which is not supported yet")]
+    OneLevel,
     #[error("no heading found for {level} {missing}")]
     NoDivision { level: String, missing: String },
 }
@@ -36,13 +39,21 @@ pub fn align(
     via: &str,
     target: &CanonicalDoc,
 ) -> Result<(PlacesInfo, Vec<PlaceRow>), AlignError> {
-    let [level, _, ..] = work.record.levels.as_slice() else {
-        return Err(AlignError::NoLevels);
-    };
     let known = work
         .version(Some(via))
         .filter(|v| !v.places.is_empty())
         .ok_or_else(|| AlignError::NoPlaces(via.to_owned()))?;
+    let level = match work.record.levels.as_slice() {
+        [level, _, ..] => level,
+        [_] => return Err(AlignError::OneLevel),
+        [] => {
+            let info = PlacesInfo::Aligned {
+                via: via.to_owned(),
+                within: 0,
+            };
+            return Ok((info, place_paragraphs(known, target)));
+        }
+    };
     let known_parts = numbered_passages(&known.doc.blocks, &known.places);
     let ends = last_steps(&work.base().places);
     let divisions = divisions(target, level);
@@ -76,6 +87,32 @@ pub fn align(
         within: WITHIN,
     };
     Ok((info, rows))
+}
+
+/// Gives the first of each group of matching paragraphs the address its counterpart has. The rest
+/// of a group has no place, so it runs together with the first.
+fn place_paragraphs(known: &Version, target: &CanonicalDoc) -> Vec<PlaceRow> {
+    let address = |ord: usize| {
+        let ord = ord as u32;
+        let place = known.places.points_in(&(ord..ord + 1)).first()?;
+        Some(place.address.clone())
+    };
+    match_paragraphs(&known.doc.blocks, &target.blocks)
+        .into_iter()
+        .filter(|found| !found.known.is_empty())
+        .filter_map(|found| {
+            let first = address(found.known.start)?;
+            Some(match target.blocks[found.own].first() {
+                Some(block) => PlaceRow::Block {
+                    block: block.id.clone(),
+                    at: vec![(0, first)],
+                },
+                None => PlaceRow::Missing {
+                    missing: (first, address(found.known.end - 1)?),
+                },
+            })
+        })
+        .collect()
 }
 
 /// Text between places, by division: the step each stretch starts at, and its words.

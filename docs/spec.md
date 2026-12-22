@@ -124,6 +124,8 @@ Where a version numbers its text differently from the work, its places hold the 
 - `{ "source": "native" }`: the numbering came with the text.
 - `{ "source": "aligned", "via": "<edition_id>", "within": 3 }`: Pinax worked them out, by comparing this version with `via` or from sparser marks printed in it (Murray's *Iliad* numbers every fifth line). Nearly all are right to within `within` steps of the last level.
 
+In a work without numbering, Pinax matches paragraphs, in any two languages, with `within` 0. Where one paragraph matches several of the base version, its place is the first of them, and the others run together with it. Where several match one, only the first has a place. A stretch cut at different points in the two is one place.
+
 Where a place may be off, a reader shows a longer passage: it widens the passage by `within` on each side and marks it as approximate. It never asks the user to line versions up. A better alignment replaces `places.jsonl` alone; texts, anchors, and events are untouched.
 
 ### 3.5 Reading versions together

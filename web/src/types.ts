@@ -215,7 +215,7 @@ export interface InlineMarkView {
 export interface TextView {
   manifest: DocManifest;
   blocks: Block[];
-  /** The first address in each block that has one, for a work with numbering. */
+  /** The first address in each block that has one; only to be shown for a work with levels. */
   addresses: Record<string, string>;
   spans_by_block: Record<string, BlockSpanView[]>;
   inline_marks_by_block: Record<string, InlineMarkView[]>;
