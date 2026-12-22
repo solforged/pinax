@@ -5,12 +5,12 @@ use crate::serve::ApiResponse;
 use chrono::Utc;
 use pinax_ingest::{
     EpubIngestOptions, IngestError, IngestResult, LeftOutReason, align, ingest_epub,
-    sanitize_slug, write_ingested,
+    sanitize_slug, shared_text, write_ingested,
 };
 use pinax_protocol::{
-    Contributor, ContributorRole, DetailChanges, DetailField, DetailValue, KnownName,
-    LibraryState, LibraryStore, PlacesInfo, SCHEMA_VERSION, UserEvent, Work, fold_text,
-    known_names,
+    CanonicalDoc, Contributor, ContributorRole, DetailChanges, DetailField, DetailValue,
+    KnownName, LibraryState, LibraryStore, PlaceRow, PlacesInfo, SCHEMA_VERSION, UserEvent, Work,
+    fold_text, known_names,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +34,8 @@ pub struct BookCheck {
     names: Vec<KnownName>,
     /// Versions made from this very file before.
     already_in: Vec<VersionId>,
+    /// How much of the text is the same as that of the version it is to replace, from 0 to 1.
+    same_text: Option<f64>,
 }
 
 #[derive(Serialize)]
@@ -92,7 +94,7 @@ pub struct AddedBook {
     apart_because: Option<String>,
 }
 
-fn unreadable(err: &IngestError) -> ApiResponse {
+pub fn unreadable(err: &IngestError) -> ApiResponse {
     let why = match err {
         IngestError::Zip(_) => "this file isn’t an EPUB".to_owned(),
         _ => format!("this EPUB can’t be read ({err})"),
@@ -100,7 +102,13 @@ fn unreadable(err: &IngestError) -> ApiResponse {
     ApiResponse::error(400, why)
 }
 
-pub fn check_book(library: &LibraryState, file: &[u8]) -> Result<BookCheck, ApiResponse> {
+/// Reads a file without adding it. `replaces` is the version whose text it would take the place
+/// of, if any.
+pub fn check_book(
+    library: &LibraryState,
+    file: &[u8],
+    replaces: Option<(&str, &str)>,
+) -> Result<BookCheck, ApiResponse> {
     let opts = EpubIngestOptions {
         work_id: "check".to_owned(),
         edition_id: "check".to_owned(),
@@ -155,7 +163,18 @@ pub fn check_book(library: &LibraryState, file: &[u8]) -> Result<BookCheck, ApiR
             edition_id: version.edition_id.clone(),
         })
         .collect();
+    let same_text = match replaces {
+        None => None,
+        Some((work_id, edition_id)) => {
+            let work = library.works.get(work_id);
+            let old = work
+                .and_then(|work| work.version(Some(edition_id)))
+                .ok_or_else(|| ApiResponse::error(404, "no such work or version"))?;
+            Some(shared_text(&old.doc, &doc))
+        }
+    };
     Ok(BookCheck {
+        same_text,
         title: work.title,
         authors: work.authors,
         translators: translators(&doc.manifest.contributors),
@@ -202,7 +221,14 @@ pub fn add_book(
     let apart_because = match &req.work {
         WorkChoice::New { .. } => None,
         WorkChoice::Existing { .. } => match library.works.get(&work_id) {
-            Some(work) => line_up(work, &mut book, &req.language).err(),
+            Some(work) => match line_up(work, &book.doc, &req.language) {
+                Ok((info, places)) => {
+                    book.doc.manifest.places = Some(info);
+                    book.places = places;
+                    None
+                }
+                Err(why) => Some(why),
+            },
             None => return Err(ApiResponse::error(500, "the work can’t be read")),
         },
     };
@@ -245,8 +271,12 @@ pub fn add_book(
     })
 }
 
-/// Works out where the new text matches the others, or says why it cannot be told.
-fn line_up(work: &Work, book: &mut IngestResult, language: &str) -> Result<(), String> {
+/// Works out where a new text matches the others, or says why it cannot be told.
+pub fn line_up(
+    work: &Work,
+    doc: &CanonicalDoc,
+    language: &str,
+) -> Result<(PlacesInfo, Vec<PlaceRow>), String> {
     let is_numbered = !work.record.levels.is_empty();
     let via = work
         .versions()
@@ -259,20 +289,22 @@ fn line_up(work: &Work, book: &mut IngestResult, language: &str) -> Result<(), S
                 manifest.edition_id == work.record.base
             }
         })
-        // One that was itself lined up says how far off it may be.
-        .min_by_key(|version| match version.doc.manifest.places {
-            Some(PlacesInfo::Aligned { within, .. }) => within,
-            Some(PlacesInfo::Native) | None => 0,
+        // One that was itself lined up says how far off it may be. Of two as good, the text that
+        // this one replaces is the closer.
+        .min_by_key(|version| {
+            let within = match version.doc.manifest.places {
+                Some(PlacesInfo::Aligned { within, .. }) => within,
+                Some(PlacesInfo::Native) | None => 0,
+            };
+            (within, version.doc.manifest.edition_id != doc.manifest.edition_id)
         })
         .ok_or("you have no numbered version in the same language to compare it with")?;
-    let via = via.doc.manifest.edition_id.clone();
-    let (info, places) = align(work, &via, &book.doc).map_err(|err| err.to_string())?;
+    let (info, places) =
+        align(work, &via.doc.manifest.edition_id, doc).map_err(|err| err.to_string())?;
     if places.is_empty() {
         return Err("none of it matches the versions you have".to_owned());
     }
-    book.doc.manifest.places = Some(info);
-    book.places = places;
-    Ok(())
+    Ok((info, places))
 }
 
 impl AddBookReq {
@@ -428,7 +460,7 @@ fn free_id(words: &str, otherwise: &str, is_taken: impl Fn(&str) -> bool) -> Str
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::fs;
     use std::io::{Cursor, Write};
@@ -436,7 +468,7 @@ mod tests {
     use zip::write::SimpleFileOptions;
 
     /// An EPUB of the chapters given, each a title and its paragraphs as XHTML.
-    fn epub(title: &str, translator: &str, chapters: &[(&str, &str)]) -> Vec<u8> {
+    pub fn epub(title: &str, translator: &str, chapters: &[(&str, &str)]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         let mut add = |name: &str, text: &str| {
             zip.start_file(name, SimpleFileOptions::default()).unwrap();
@@ -489,7 +521,7 @@ mod tests {
 
         let chapters = [("One", "<p>First words here.</p>"), ("Two", "<p>Then some more.</p>")];
         let file = epub("The Voyage: A Tale", "Ann Smith", &chapters);
-        let check = check_book(&library, &file).ok().unwrap();
+        let check = check_book(&library, &file, None).ok().unwrap();
         assert_eq!((check.title.as_str(), check.translators.len()), ("The Voyage: A Tale", 1));
         let sections: Vec<_> = check.sections.iter().map(|s| (s.id.as_str(), s.words)).collect();
         assert_eq!(sections, [("ch1", 4), ("ch2", 4)]);
@@ -510,7 +542,7 @@ mod tests {
         assert_eq!((shown.title.as_str(), shown.language.as_deref()), ("The Voyage", Some("grc")));
         assert_eq!(shown.authors, ["Homer"]);
         assert_eq!(details.version(&versions[0]).published.as_deref(), Some("London, 1898"));
-        assert_eq!(check_book(&library, &file).ok().unwrap().already_in.len(), 1);
+        assert_eq!(check_book(&library, &file, None).ok().unwrap().already_in.len(), 1);
 
         // A second version is lined up, and leaves out what the reader does not want.
         let other = epub("Voyage", "Bo Jones", &chapters);
@@ -534,7 +566,7 @@ mod tests {
         assert_eq!(add(&mut library, &file, request(unnamed, none.clone())), Err(400));
         assert_eq!(add(&mut library, &file, request(gone, none.clone())), Err(404));
         assert_eq!(add(&mut library, b"not a book", request(voyage, none)), Err(400));
-        assert!(check_book(&library, b"not a book").is_err());
+        assert!(check_book(&library, b"not a book", None).is_err());
         let _ = fs::remove_dir_all(&temp);
     }
 
@@ -547,7 +579,7 @@ mod tests {
         // A comment that HTML ends here and XML does not, so nothing after it can be read.
         let chapters = [("One", "<p>Kept.</p>"), ("Two", "<p>Kept.</p><!--><p>Lost for good.</p>")];
         let file = epub("Broken", "Ann Smith", &chapters);
-        let check = check_book(&library, &file).ok().unwrap();
+        let check = check_book(&library, &file, None).ok().unwrap();
         assert!(check.is_incomplete);
         assert_eq!(check.lost[0].file, "ch2.xhtml");
 

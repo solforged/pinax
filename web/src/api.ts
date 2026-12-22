@@ -21,8 +21,10 @@ import type {
   RailView,
   ReadingPosition,
   RemovedBook,
+  ReplacedText,
   ResolvedCard,
   SearchResults,
+  VersionId,
   WikidataItem,
   WorkLinks,
 } from "./types";
@@ -264,9 +266,21 @@ export const api = {
     });
   },
 
-  /** Reads an EPUB without adding it. */
-  checkBook(file: File): Promise<BookCheck> {
-    return fetchJson("/api/v1/books/check", { method: "POST", body: file });
+  /** Reads an EPUB without adding it, and compares it with the version it is to replace, if any. */
+  checkBook(file: File, replaces: VersionId | null): Promise<BookCheck> {
+    const params = new URLSearchParams(
+      replaces ? { replaces: `${replaces.work_id}/${replaces.edition_id}` } : {},
+    );
+    return fetchJson(`/api/v1/books/check?${params.toString()}`, { method: "POST", body: file });
+  },
+
+  /** Gives a version the text of another file. */
+  replaceText(
+    file: File,
+    book: VersionId & { leave_out: string[]; accept_lost: boolean },
+  ): Promise<ReplacedText> {
+    const params = new URLSearchParams({ book: JSON.stringify(book) });
+    return fetchJson(`/api/v1/books/replace?${params.toString()}`, { method: "POST", body: file });
   },
 
   addBook(file: File, book: BookToAdd): Promise<AddedBook> {

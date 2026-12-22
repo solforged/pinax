@@ -1,5 +1,5 @@
 import { type DetailEdit, renderAbout } from "./about";
-import { openAddBook } from "./add-book";
+import { openAddBook, openReplaceFile } from "./add-book";
 import { api } from "./api";
 import { describeReadTo, renderCatalogue, renderRuler, selectWork } from "./catalogue";
 import { renderCodex } from "./codex";
@@ -21,6 +21,7 @@ import {
   renderVersionMenu,
   saveVersions,
   savedVersions,
+  versionName,
   versionsOnScreen,
 } from "./versions";
 import type {
@@ -36,9 +37,11 @@ import type {
   NoteView,
   QuoteAnswer,
   RailView,
+  ReplacedText,
   ResolvedCard,
   SearchResults,
   SuggestedQuote,
+  VersionId,
 } from "./types";
 
 interface AppState {
@@ -1006,7 +1009,8 @@ async function showLibrary(library: LibraryOverview): Promise<void> {
         const row = libraryEl.querySelector<HTMLElement>(".is-selected .row-select");
         row?.focus({ preventScroll: true });
         row?.scrollIntoView({ block: "nearest" });
-        showNotice(`Put back ${book.is_whole ? "" : "a version of "}${book.title}`);
+        const part = book.is_replaced ? "the earlier text of " : "a version of ";
+        showNotice(`Put back ${book.is_whole ? "" : part}${book.title}`);
       },
     });
   });
@@ -1036,9 +1040,34 @@ async function showAbout(library: LibraryOverview, workId: string): Promise<void
         openLookup(about, titleOf(library, workId), (edits, undo) => {
           void saveDetails(workId, edits, undo);
         }),
+      onReplace: (editionId) => {
+        const version = { work_id: workId, edition_id: editionId };
+        openReplaceFile(library, version, (done) => void showReplaced(version, done));
+      },
       onRemove: (editionId) => void removeBook(workId, editionId),
     });
   });
+}
+
+/** Says what came of replacing the text of a version. */
+async function showReplaced({ work_id }: VersionId, done: ReplacedText): Promise<void> {
+  if (state.doc?.manifest.work_id === work_id) state.docIsStale = true;
+  if (root.dataset.view === "about") await route();
+  const work = (await api.getLibrary()).docs.find((doc) => doc.work_id === work_id)!;
+  const { lost_notes, lost_links, apart } = done;
+  const lost = [
+    lost_notes > 0 ? `${lost_notes} ${lost_notes === 1 ? "note" : "notes"}` : "",
+    lost_links > 0 ? `${lost_links} codex ${lost_links === 1 ? "link" : "links"}` : "",
+  ].filter(Boolean);
+  const names = work.versions.filter((v) => apart.includes(v.edition_id)).map(versionName);
+  const messages = [
+    "Replaced the file",
+    lost.length > 0
+      ? `${lost.join(" and ")} ${lost_notes + lost_links === 1 ? "is" : "are"} on words it doesn’t have`
+      : "",
+    names.length > 0 ? `${names.join(" and ")} can’t be read beside the others now` : "",
+  ];
+  showNotice(messages.filter(Boolean).join(". "), () => void putBack(work_id, done.removed));
 }
 
 async function saveDetails(

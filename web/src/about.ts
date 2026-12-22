@@ -206,7 +206,9 @@ function describePlaces(
 ): string {
   if (version.places === null) return "Can’t be read beside the others";
   if (version.places.source === "aligned") {
-    return `Lined up by comparing it with ${nameOf(version.places.via)}`;
+    const { via } = version.places;
+    const other = via === version.edition_id ? "the text it had before" : nameOf(via);
+    return `Lined up by comparing it with ${other}`;
   }
   return about.needed_by.length > 0
     ? "The others are lined up with this one"
@@ -221,7 +223,8 @@ function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): str
   const fact = (label: string, value: string): string =>
     `<div class="fact"><dt>${label}</dt><dd class="fact-value">${escapeHtml(value)}</dd></div>`;
   const chapters = about.chapters > 1 ? ` in ${numbers.format(about.chapters)} chapters` : "";
-  let removal = `<button type="button" class="link-btn" data-remove="${escapeHtml(about.edition_id)}">Remove this version</button>`;
+  const id = escapeHtml(about.edition_id);
+  let removal = `<button type="button" class="link-btn" data-remove="${id}">Remove this version</button>`;
   if (isOnly) removal = "";
   else if (about.needed_by.length > 0) {
     const others = new Intl.ListFormat("en").format(about.needed_by.map(nameOf));
@@ -236,6 +239,7 @@ function renderVersion(work: WorkSummary, about: AboutVersion, rows: Row[]): str
         ${fact("Length", `${numbers.format(about.words)} words${chapters}`)}
         ${isOnly ? "" : fact("Side by side", describePlaces(version, about, nameOf))}
       </dl>
+      <button type="button" class="link-btn" data-replace="${id}">Replace the file</button>
       ${removal}
     </section>`;
 }
@@ -245,6 +249,8 @@ export interface AboutCallbacks {
   onSave: (edits: DetailEdit[], undo: DetailEdit[]) => Promise<void>;
   onAddVersion: () => void;
   onLookUp: () => void;
+  /** Gives a version the text of another file. */
+  onReplace: (editionId: string) => void;
   /** Removes a version, or the whole work. */
   onRemove: (editionId: string | null) => void;
 }
@@ -352,6 +358,9 @@ export function renderAbout(
   });
   container.querySelector("[data-look-up]")!.addEventListener("click", cb.onLookUp);
   container.querySelector("[data-add-version]")!.addEventListener("click", cb.onAddVersion);
+  for (const btn of container.querySelectorAll<HTMLElement>("[data-replace]")) {
+    btn.addEventListener("click", () => cb.onReplace(btn.dataset.replace!));
+  }
   for (const btn of container.querySelectorAll<HTMLElement>("[data-remove]")) {
     btn.addEventListener("click", () => cb.onRemove(btn.dataset.remove || null));
   }

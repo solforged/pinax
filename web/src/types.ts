@@ -505,9 +505,16 @@ export interface RemovedBook {
   authors: string[];
   /** Whether the whole work was removed, or only one version of it. */
   is_whole: boolean;
+  /** Whether the version has another text now, which this one would replace in turn. */
+  is_replaced: boolean;
   versions: VersionSummary[];
   /** Why it cannot go back as the library is now; `no_version` names one it is lined up with. */
   obstacle: "in_library" | "no_work" | { no_version: string } | null;
+}
+
+export interface VersionId {
+  work_id: string;
+  edition_id: string;
 }
 
 /** What an EPUB holds, before anything of it is added. */
@@ -525,7 +532,9 @@ export interface BookCheck {
   is_incomplete: boolean;
   names: { label: string; mentions: number }[];
   /** Versions made from this very file before. */
-  already_in: { work_id: string; edition_id: string }[];
+  already_in: VersionId[];
+  /** How much of the text the version it is to replace has too, from 0 to 1. */
+  same_text: number | null;
 }
 
 /** What the reader says of a book to add. */
@@ -541,11 +550,20 @@ export interface BookToAdd {
   accept_lost: boolean;
 }
 
-export interface AddedBook {
-  work_id: string;
-  edition_id: string;
+export interface AddedBook extends VersionId {
   /** Why it cannot be read beside the work's other versions, if it cannot. */
   apart_because: string | null;
+}
+
+/** What came of giving a version the text of another file. */
+export interface ReplacedText {
+  /** What `putBack` needs to undo it. */
+  removed: string;
+  /** Versions that can no longer be read beside the others. */
+  apart: string[];
+  /** How many of the reader's notes, and links of the codex, are on words it does not have. */
+  lost_notes: number;
+  lost_links: number;
 }
 
 /** A highlight or a question, with the words of the book it is about. */

@@ -339,9 +339,10 @@ function renderRemoved(removed: RemovedBook[] | null): string {
     // A version whose work is gone as well only knows its own title.
     const work = removed.find((b) => b.is_whole && b.work_id === book.work_id);
     const title = obstacle === "no_work" && work ? work.title : book.title;
+    const only = book.is_replaced ? "An earlier text of" : "Only";
     const what = book.is_whole
       ? [authors.join(", "), versions.length > 1 ? `${versions.length} versions` : ""]
-      : versions.flatMap((version) => [`Only ${versionName(version)}`, versionDetails(version)]);
+      : versions.flatMap((version) => [`${only} ${versionName(version)}`, versionDetails(version)]);
     let back = `<button type="button" class="link-btn" data-put-back="${escapeHtml(id)}" aria-label="Put back ${escapeHtml(title)}">Put back</button>`;
     if (obstacle === "in_library") back = "In your library again";
     else if (obstacle === "no_work") back = "Can go back after the work";
@@ -349,7 +350,7 @@ function renderRemoved(removed: RemovedBook[] | null): string {
     return `
       <li>
         <span><b>${escapeHtml(title)}</b> ${escapeHtml(what.filter(Boolean).join(", "))}</span>
-        <span>Removed ${dates.format(new Date(book.removed_at))}</span>
+        <span>${book.is_replaced ? "Replaced" : "Removed"} ${dates.format(new Date(book.removed_at))}</span>
         <span>${back}</span>
       </li>`;
   });

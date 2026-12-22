@@ -151,9 +151,11 @@ What a reader takes from Wikidata is a correction too, so the files keep what ca
 
 ### 3.7 Adding, replacing and removing a version
 
-Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. Replacing a version is an explicit act: remove it, then ingest again. Stored anchors are re-fitted when the library is next loaded (§4). The first version ingested becomes the `base`.
+Adding a version never touches the others. An ingestor may rewrite `docs/<work_id>/<edition_id>/` from the same source artifact, but must refuse to overwrite it with a different `source_sha256`. The first version ingested becomes the `base`.
 
-Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. A version goes back only while its work and the version it was lined up with are in the library. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
+Replacing the text of a version is an explicit act. The version keeps its `edition_id`, and the text it had moves to `removed/<removal_id>/`, as if it had been removed. Wherever the new text has the words of an old block or section, it takes that one's id, and any other block or section gets an id the old text never used. So reading marks, spoiler gates and the places of other versions still hold, and stored anchors are re-fitted by their quotes when the library is next loaded (§4). The codex itself is not rewritten, which lets the old text be put back exactly. Places are worked out anew by comparing the new text with another version, or with the text it replaces. Where the work is unnumbered and the replaced version is its `base`, the others are lined up with it again.
+
+Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. A version goes back only while its work and the version it was lined up with are in the library. If it has another text by then, that one is set aside in turn. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
 
 An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
 
