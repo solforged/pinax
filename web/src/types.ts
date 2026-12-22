@@ -294,6 +294,8 @@ export interface QuotedView {
 export interface Quotation {
   work_id: string;
   address: string;
+  /** The words of the quoted work it was found by. */
+  matches?: string;
 }
 
 export interface SuggestedQuote {

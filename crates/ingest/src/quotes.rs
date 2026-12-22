@@ -8,9 +8,7 @@
 //! What this finds is a suggestion. Two texts also share words when both quote a third, or name
 //! the same book.
 
-use pinax_protocol::{
-    Block, BlockKind, DualKeyAnchor, Place, Provenance, Quotation, Version, Work,
-};
+use pinax_protocol::{Block, BlockKind, Place, Provenance, Quotation, Version, Work};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
@@ -43,19 +41,13 @@ const MIN_SCORE_UNMARKED: f32 = 4.5;
 /// Words of an address that are missing when it is quoted in part.
 const LEFT_OUT: usize = 5;
 
-pub struct FoundQuote {
-    pub quotation: Quotation,
-    /// The words of the quoted work it was found by.
-    pub quoted: DualKeyAnchor,
-}
-
 /// Finds what `quoting` quotes from the versions of `work` in its own language.
-pub fn find_quotes(work: &Work, quoting: &Version) -> Vec<FoundQuote> {
+pub fn find_quotes(work: &Work, quoting: &Version) -> Vec<Quotation> {
     if work.record.work_id == quoting.doc.work_id() {
         return Vec::new();
     }
     let language = &quoting.doc.manifest.language;
-    let mut scored: Vec<(f32, FoundQuote)> = Vec::new();
+    let mut scored: Vec<(f32, Quotation)> = Vec::new();
     for quoted in work.versions() {
         let has_places = quoted.places.is_exact() && !quoted.places.is_empty();
         if has_places && quoted.doc.manifest.language == *language {
@@ -68,10 +60,10 @@ pub fn find_quotes(work: &Work, quoting: &Version) -> Vec<FoundQuote> {
     }
     scored.sort_by(|(a, _), (b, _)| b.total_cmp(a));
 
-    let mut found: Vec<FoundQuote> = Vec::new();
+    let mut found: Vec<Quotation> = Vec::new();
     for (_, quote) in scored {
-        let is_taken = |old: &FoundQuote| {
-            let (old, new) = (&old.quotation.anchor, &quote.quotation.anchor);
+        let is_taken = |old: &Quotation| {
+            let (old, new) = (&old.anchor, &quote.anchor);
             old.block_id == new.block_id && old.start < new.end && new.start < old.end
         };
         if !found.iter().any(is_taken) {
@@ -79,7 +71,7 @@ pub fn find_quotes(work: &Work, quoting: &Version) -> Vec<FoundQuote> {
         }
     }
     found.sort_by_key(|quote| {
-        let anchor = &quote.quotation.anchor;
+        let anchor = &quote.anchor;
         (quoting.block(&anchor.block_id).map(|b| b.ord), anchor.start)
     });
     found
@@ -301,7 +293,7 @@ impl<'a> Texts<'a> {
     }
 
     /// Cuts a run into the quotations it is made of, one for each address and paragraph.
-    fn quotations(&self, run: &Run, work_id: &str) -> Vec<FoundQuote> {
+    fn quotations(&self, run: &Run, work_id: &str) -> Vec<Quotation> {
         let of = |&(quoting, quoted): &(usize, usize)| {
             (
                 self.quoting_words[quoting].block,
@@ -338,27 +330,26 @@ impl<'a> Texts<'a> {
             );
             let block = &self.quoting.doc.blocks[first.block as usize];
             let end = last.end + full_stop(&block.text[last.end..]);
-            let quotation = Quotation {
+            quotes.push(Quotation {
                 anchor: self.quoting.doc.anchor_at(block, first.start, end),
                 work_id: work_id.to_owned(),
                 address: place.address.clone(),
                 in_part: has_ellipsis(&block.text[first.start..end])
                     || self.leaves_out(piece, &words, place),
+                matches: Some(self.matched_words(piece)),
                 provenance: Provenance::Generated,
-            };
-
-            let first = &self.quoted_words[piece[0].1];
-            let block = &self.quoted.doc.blocks[first.block as usize];
-            let in_block = |pair: &&(usize, usize)| self.quoted_words[pair.1].block == first.block;
-            let last = piece
-                .iter()
-                .rev()
-                .find(in_block)
-                .map_or(first, |p| &self.quoted_words[p.1]);
-            let quoted = self.quoted.doc.anchor_at(block, first.start, last.end);
-            quotes.push(FoundQuote { quotation, quoted });
+            });
         }
         quotes
+    }
+
+    /// The quoted text from the first word of a piece to the last, in the paragraph it starts in.
+    fn matched_words(&self, piece: &[(usize, usize)]) -> String {
+        let first = &self.quoted_words[piece[0].1];
+        let matched = piece.iter().map(|pair| &self.quoted_words[pair.1]);
+        let end = matched.take_while(|word| word.block == first.block).map(|word| word.end).last();
+        let text = &self.quoted.doc.blocks[first.block as usize].text;
+        text[first.start..end.unwrap_or(first.end)].to_owned()
     }
 
     fn place_of(&self, quoted: usize) -> Option<&Place> {

@@ -14,9 +14,9 @@ const HIDDEN_KEY = "pinax.quotes-hidden";
 /** Characters of the quotations on either side of a gap that are shown around it. */
 const AROUND_GAP = 90;
 
-/** Characters of a suggestion and of what it may quote that are shown in the list. */
+/** Characters shown of a suggestion and of the words it was found by, and of a chosen row. */
 const SUGGESTION = 420;
-const MAY_QUOTE = 140;
+const CHOSEN = 140;
 
 /** Who quotes the open text, or may, unless the reader has put that away. */
 export function quotesShown(doc: DocView): QuotedView | null {
@@ -170,14 +170,14 @@ function describeOutside(doc: DocView, quoted: QuotedView, reader: number, row: 
 function textOfRow(doc: DocView, quoted: QuotedView, row: number): string {
   const { piece } = quoted.rows[row]!;
   const block = doc.blocks.find((b) => b.id === piece.block_id)!;
-  return clipEnd(block.text.slice(piece.start_utf16, piece.end_utf16), MAY_QUOTE);
+  return clipEnd(block.text.slice(piece.start_utf16, piece.end_utf16), CHOSEN);
 }
 
 /** A suggestion, with buttons that answer it. `index` is its place in `to_check`. */
 function renderSuggestion(
   doc: DocView,
   quoted: QuotedView,
-  { row, by }: SuggestedQuote,
+  { quotation, row, by }: SuggestedQuote,
   index: number,
   isChosen: boolean,
 ): string {
@@ -195,7 +195,7 @@ function renderSuggestion(
       </div>
       <p class="rail-aside"><cite>${escapeHtml(by.title)}</cite>${year && `, ${year}`}</p>
       <blockquote class="rail-excerpt">${escapeHtml(clipEnd(quote.text, SUGGESTION))}</blockquote>
-      ${isChosen ? "" : `<p class="rail-aside">The text has: “${escapeHtml(textOfRow(doc, quoted, row))}”</p>`}
+      ${quotation.matches ? `<p class="rail-aside">Compare: “${escapeHtml(clipEnd(quotation.matches, SUGGESTION))}”</p>` : ""}
       <div class="name-answers" role="group" aria-label="${escapeHtml(`Does ${name} quote ${what}?`)}">
         <button type="button" class="ctrl-btn" data-check-quote="${index}" data-answer="kept">Keep</button>
         <button type="button" class="ctrl-btn" data-check-quote="${index}" data-answer="dismissed">Dismiss</button>

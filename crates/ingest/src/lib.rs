@@ -11,5 +11,5 @@ pub use epub::{
     ingest_epub, ingest_epub_file, sanitize_slug, write_ingested, write_overlay,
 };
 pub use glossa::{GlossaError, GlossaVersion, Recipe, import_glossa, read_recipe};
-pub use quotes::{FoundQuote, find_quotes};
+pub use quotes::find_quotes;
 pub use replace::{keep_ids, shared_text};
