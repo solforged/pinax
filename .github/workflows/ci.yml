@@ -48,3 +48,46 @@ jobs:
       # In the Chrome that the runner comes with, against the real server.
       - run: nix develop -c bash -c 'cd web && bun run test'
       - run: nix develop -c bash -c 'cd web && bun run build'
+
+  # The apps take ten minutes, and GitHub can be short of macOS machines, so a commit in a pull request
+  # builds them once and not again for the push.
+  desktop:
+    name: Desktop app (${{ matrix.name }})
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-24.04
+            # An AppImage is made with programs that are downloaded during the build.
+            bundles: deb,rpm
+          - name: macOS
+            os: macos-15
+            bundles: app,dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop .#desktop -c bash -c 'cd web && bun install --frozen-lockfile'
+      # First, since it also builds `web/dist`, without which the app does not compile.
+      - run: nix develop .#desktop -c bash -c 'cd app && cargo tauri build --bundles ${{ matrix.bundles }} -- --locked'
+      - run: nix develop .#desktop -c bash -c 'cd app && cargo test --locked'
+      - run: nix develop .#desktop -c bash -c 'cd app && cargo clippy --locked --all-targets -- -D warnings'
+
+  android:
+    name: Android app
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop .#android -c bash -c 'cd web && bun install --frozen-lockfile'
+      # Without a key the APK is left unsigned, which is enough to know that it builds.
+      - run: nix develop .#android -c bash -c 'cd app && cargo tauri android build --apk --target aarch64 -- --locked'

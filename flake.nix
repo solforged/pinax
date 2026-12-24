@@ -135,6 +135,8 @@
               NDK_HOME = "${sdkRoot}/ndk-bundle";
               JAVA_HOME = pkgs.jdk17.home;
             };
+            # The older name of ANDROID_HOME. Gradle stops if it points to another SDK.
+            shellHook = "unset ANDROID_SDK_ROOT";
           };
       });
     };
