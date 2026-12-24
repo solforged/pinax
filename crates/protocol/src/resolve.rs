@@ -1057,6 +1057,9 @@ pub struct TextView {
     /// The first address in each block that has one. In a work without numbering it is a block of
     /// the base version, which finds a passage but means nothing to a reader.
     pub addresses: BTreeMap<String, String>,
+    /// By the same blocks, the last of the addresses that run together with that one because Pinax
+    /// could not tell where they start. Only in a numbered work, and a version it lined up exactly.
+    pub runs_to: BTreeMap<String, String>,
     pub spans_by_block: BTreeMap<String, Vec<BlockSpanView>>,
     pub inline_marks_by_block: BTreeMap<String, Vec<InlineMarkView>>,
     pub highlights_by_block: BTreeMap<String, Vec<HighlightState>>,
@@ -1532,6 +1535,18 @@ fn text_view(
             .entry(block.id.clone())
             .or_insert_with(|| place.address.clone());
     }
+    let mut runs_to: BTreeMap<String, String> = BTreeMap::new();
+    if let Some(PlacesInfo::Aligned { via, .. }) = &doc.manifest.places
+        && version.places.is_exact()
+        && !work.record.levels.is_empty()
+        && let Some(via) = work.version(Some(via))
+    {
+        for place in version.places.points_in(&range) {
+            if let Some(last) = version.places.runs_to(place, &via.places) {
+                runs_to.insert(doc.blocks[place.at.0 as usize].id.clone(), last.to_owned());
+            }
+        }
+    }
     let visible = |anchor: &DualKeyAnchor| {
         doc.holds(anchor)
             .then(|| version.block(&anchor.block_id))
@@ -1630,6 +1645,7 @@ fn text_view(
         manifest,
         blocks,
         addresses,
+        runs_to,
         spans_by_block,
         inline_marks_by_block,
         highlights_by_block,

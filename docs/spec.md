@@ -140,7 +140,7 @@ The text of an address runs from the place with the greatest address not after i
 
 Where a version numbers its text differently from the work, its places hold the work's address and the block's `cite` holds the number it prints. The Vulgate's Mark 8.39 is a place for `9.1`, and its chapter 9 runs one verse behind from there.
 
-Many books print one series of numbers through the whole text, as Nietzsche's do before each aphorism. `pinax ingest --numbered Section` makes them the addresses of a new work with that one level, and each later version is placed by the numbers it prints, whatever its language. It must print at least nine in ten of those the work goes by, so that a numbered list is not taken for them. A section put in later keeps its letter, in lowercase: `65a`. Lists inside a section and years at the start of a paragraph are passed over, and numbers missing from the text are reported. A number on a line of its own is stored as a heading, and its place is the text below.
+Many books print one series of numbers through the whole text, as Nietzsche's do before each aphorism. `pinax ingest --numbered Section` makes them the addresses of a new work with that one level, and each later version is placed by the numbers it prints, whatever its language. It must print at least nine in ten of those the work goes by, so that a numbered list is not taken for them. One that does not is matched by its text, as below. A section put in later keeps its letter, in lowercase: `65a`. Lists inside a section and years at the start of a paragraph are passed over, and numbers missing from the text are reported. A number on a line of its own is stored as a heading, and its place is the text below.
 
 A section without a number belongs to the address before it, unless it has one of its own. `--section-address vorrede=Preface` gives it one, which has to be the same in every version. It may be a word, and does not start with a digit.
 
@@ -151,13 +151,17 @@ A section without a number belongs to the address before it, unless it has one o
 
 In a work without numbering, Pinax matches paragraphs, in any two languages, with `within` 0. Where one paragraph matches several of the base version, its place is the first of them, and the others run together with it. Where several match one, only the first has a place. A stretch cut at different points in the two is one place.
 
+In a work numbered by one level, a version that does not print the numbers is matched by paragraph too, in any two languages, with `within` 0. A section gets a place only where it starts a paragraph, and where the likeliest matching of the two texts is at least twelve times as likely as any that starts it elsewhere. One whose paragraphs are all without a counterpart is `missing`, if that is as sure. Any other has no place, and so runs together with the one before it, as joined verses do: it is never shown at a guess. When that is the first section, the text before the next one has no address. A version in which fewer than half of the sections get a place is not lined up, and the text that the work goes by has to print its numbers.
+
+The reader says where that happens. `runs_to` in a text of `open_work` gives, for each block whose address runs together with later ones for this reason, the last of them, and the block is labeled `36–37` in place of `36`.
+
 Where a place may be off, a reader shows a longer passage: it widens the passage by `within` on each side and marks it as approximate. It never asks the user to line versions up. A better alignment replaces `places.jsonl` alone; texts, anchors, and events are untouched.
 
 ### 3.5 Reading versions together
 
 `open_work(work_id, { edition_id, beside, section_id })` shows a section of one version, the leading one. With `beside`, it also returns the matching text of other versions and the `rows` that line them up. Each cell lists pieces, `{ block_id, start_utf16, end_utf16 }`: whole blocks, or whole lines of a verse block in a version whose places are exact. A row ends where every version starts a block or a line at the same address, to within the `within` of each. Inside that margin the start of a block wins over a line within one. Where one version does not break, the row runs on until all of them do. A version with a `missing` range there has an empty cell. Headings without an address go with the text after them.
 
-The view also lists every version, each with its `section_id` for the text the open section starts with, so that changing versions keeps the reader's place. A version without places can be read alone but not beside another.
+The view also lists every version, each with its `section_id` for the text the open section starts with, so that changing versions keeps the reader's place. At the edge of the open section, a version that does not break there shows the whole text of the address it is in. A version without places can be read alone but not beside another.
 
 A version read alone also returns `quoted` when other works in the library quote the open section (§5.7): the quoting works in the order they were written, and the text in `rows`. A block that any of them quotes or skips is cut where its addresses begin, and other blocks stay whole. Each row says what each work does there: `quoted` (whole or `in_part`), `skipped`, or `outside` its excerpts. Where the places of a version may be off, `quoted` is absent.
 

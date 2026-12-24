@@ -334,6 +334,8 @@ export interface TextView {
   blocks: Block[];
   /** The first address in each block that has one; only to be shown for a work with levels. */
   addresses: Record<string, string>;
+  /** By block, the last address that runs together with its own, as its start is unsure. */
+  runs_to: Record<string, string>;
   spans_by_block: Record<string, BlockSpanView[]>;
   inline_marks_by_block: Record<string, InlineMarkView[]>;
   highlights_by_block: Record<string, HighlightState[]>;

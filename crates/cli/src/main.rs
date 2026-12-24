@@ -113,7 +113,8 @@ enum Commands {
         #[arg(long, value_name = "SECTION=NAME", value_parser = parse_section_name)]
         section_address: Vec<(String, String)>,
         /// Line this version up with the others by comparing it with this one, which must know its
-        /// places (e.g. murray-1924) and, where the work is numbered, be in the same language.
+        /// places (e.g. murray-1924) and, where the work is numbered by more than one level, be in
+        /// the same language.
         #[arg(long, value_name = "EDITION_ID")]
         align_via: Option<String>,
     },
@@ -353,7 +354,9 @@ fn number_sections(
             Ok(Some(says))
         }
         Err(err) if level.is_some() || !named.is_empty() => Err(err.to_string()),
-        Err(err) => Ok(Some(format!("  can only be read by itself: {err}"))),
+        Err(err) => Ok(Some(format!(
+            "  can only be read by itself: {err}. To line it up by its text, add --align-via"
+        ))),
     }
 }
 
@@ -376,12 +379,24 @@ fn align_version(
     doc.manifest.places = Some(info);
     store.write_version(&work.record, &doc, &places)?;
 
+    Ok(describe_alignment(&work, edition_id, via, &places))
+}
+
+/// Says how much of a version lined up.
+fn describe_alignment(work: &Work, edition_id: &str, via: &str, places: &[PlaceRow]) -> String {
     let is_missing = |row: &&PlaceRow| matches!(row, PlaceRow::Missing { .. });
     let missing = places.iter().filter(is_missing).count();
-    Ok(format!(
+    let mut says = format!(
         "lined up '{edition_id}' with '{via}': {} passages match, {missing} are only in '{via}'",
         places.len() - missing
-    ))
+    );
+    if work.record.levels.len() == 1
+        && let Some(known) = work.version(Some(via))
+    {
+        let unsure = known.places.points().len() - places.len();
+        says.push_str(&format!(", {unsure} run on from the one before, as their start is unsure"));
+    }
+    says
 }
 
 fn ingest_glossa(
@@ -499,7 +514,16 @@ fn main() -> ExitCode {
         if let Some(via) = align_via {
             let placed = known
                 .ok_or_else(|| format!("there is no '{work_id}' in the library yet"))
-                .and_then(|work| align(&work, &via, &res.doc).map_err(|err| err.to_string()));
+                .and_then(|work| {
+                    let (info, places) =
+                        align(&work, &via, &res.doc).map_err(|err| err.to_string())?;
+                    // Only here can some be left without a place that were looked for.
+                    if work.record.levels.len() == 1 {
+                        let says = describe_alignment(&work, &opts.edition_id, &via, &places);
+                        numbers_found = Some(format!("  {says}"));
+                    }
+                    Ok((info, places))
+                });
             match placed {
                 Ok((info, places)) => {
                     res.doc.manifest.places = Some(info);

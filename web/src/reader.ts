@@ -259,6 +259,15 @@ export function addressIn(doc: DocView, blockId: string): string | undefined {
   return address && isRough ? `~${address}` : address;
 }
 
+/** An address, or the first and last of several that run together because Pinax could not tell where
+ * the later ones start in `text`. */
+function renderAddress(address: string, text: TextView | undefined, blockId: string): string {
+  const last = text?.runs_to[blockId];
+  if (!text || !last) return escapeHtml(address);
+  const why = `Pinax is not sure where ${address} ends and ${last} starts in ${versionName(text.manifest)}`;
+  return `<span title="${escapeHtml(why)}">${escapeHtml(`${address}–${last}`)}</span>`;
+}
+
 function highlightCount(count: number, where: string): string {
   return count > 0 ? `<span class="margin-hl" title="Highlights ${where}">⸖ ${count}</span>` : "";
 }
@@ -272,10 +281,13 @@ function renderMarginNotes(text: DocView, block: Block): string {
 }
 
 function renderMargin(text: DocView, block: Block): string {
-  const place = block.cite ?? addressIn(text, block.id);
+  const address = addressIn(text, block.id);
+  const place = block.cite
+    ? escapeHtml(block.cite)
+    : address && renderAddress(address, text, block.id);
   return `
     <div class="block-margin">
-      ${place ? `<span class="margin-cite">${escapeHtml(place)}</span>` : ""}
+      ${place ? `<span class="margin-cite">${place}</span>` : ""}
       ${renderMarginNotes(text, block)}
     </div>`;
 }
@@ -343,8 +355,20 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
       .filter(({ piece }) => piece.start_utf16 === 0)
       .reduce((n, { piece, text }) => n + (text.matching_highlights[piece.block_id]?.length ?? 0), 0);
 
+  // The version in which a row's address runs together with later ones, and the block that has it.
+  const runIn = (row: (typeof beside.rows)[number]): [TextView?, string?] => {
+    for (const [i, cell] of row.cells.entries()) {
+      const text = texts[i]!;
+      const run = cell.find(({ block_id }) => text.addresses[block_id] === row.address && text.runs_to[block_id]);
+      if (run) return [text, run.block_id];
+    }
+    return [];
+  };
+
   const rows = beside.rows
     .map((row) => {
+      const [text, blockId = ""] = runIn(row);
+      const place = (doc.work.levels && row.address) || "";
       const cells = row.cells
         .map((cell, i) => {
           const pieces = cell.map(({ block_id, start_utf16, end_utf16 }) =>
@@ -360,7 +384,7 @@ function renderBeside(doc: DocView, beside: NonNullable<DocView["beside"]>): str
       return `
         <section class="beside-row">
           <div class="row-place">
-            <button type="button" class="row-address" aria-expanded="false">${escapeHtml((doc.work.levels && row.address) || "")}<span class="row-more"> Compare</span></button>
+            <button type="button" class="row-address" aria-expanded="false">${renderAddress(place, text, blockId)}<span class="row-more"> Compare</span></button>
             ${highlightCount(highlightsIn(row), "saved in another version")}
           </div>
           ${cells}

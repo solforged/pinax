@@ -359,6 +359,17 @@ impl Places {
             .is_ok()
     }
 
+    /// The last of the addresses that the text here runs together with the one at `place`, when
+    /// `known` has places of their own for them.
+    pub fn runs_to<'a>(&self, place: &Place, known: &'a Places) -> Option<&'a str> {
+        let at = known.points.iter().position(|p| p.key == place.key)?;
+        known.points[at + 1..]
+            .iter()
+            .take_while(|p| p.key > place.key && !self.has(&p.key) && !self.is_missing(&p.key))
+            .last()
+            .map(|p| p.address.as_str())
+    }
+
     /// The first and last places in blocks `first..=last`, or the one they carry on.
     pub fn in_blocks(&self, first: u32, last: u32) -> Option<(&Place, &Place)> {
         let from = self.points.partition_point(|p| p.at < (first, 0));
@@ -449,13 +460,14 @@ struct Break {
 
 /// One version's cuts, in address order.
 struct Breaks<'a> {
+    blocks: &'a [Block],
     places: &'a Places,
     by_key: Vec<Break>,
     end: Position,
 }
 
 impl<'a> Breaks<'a> {
-    fn new(blocks: &[Block], places: &'a Places) -> Self {
+    fn new(blocks: &'a [Block], places: &'a Places) -> Self {
         let by_key = places
             .by_key
             .iter()
@@ -479,6 +491,7 @@ impl<'a> Breaks<'a> {
             })
             .collect();
         Self {
+            blocks,
             places,
             by_key,
             end: (blocks.len() as u32, 0),
@@ -545,7 +558,7 @@ pub fn parallel_rows(versions: &[(&[Block], &Places)], section: Range<u32>) -> V
         .min_by_key(|b| b.at);
 
     // Where each version's part of the section starts and ends. A version that cannot be cut at
-    // the edge shows the whole block it falls in.
+    // the edge shows all blocks of the address it falls in.
     let edge = |version: &Breaks, key: &AddressKey, is_end: bool| {
         if version.places.is_missing(key) {
             return version.after(key);
@@ -557,8 +570,14 @@ pub fn parallel_rows(versions: &[(&[Block], &Places)], section: Range<u32>) -> V
         let i = version.places.by_key.partition_point(|&i| version.places.points[i].key <= *key);
         match i.checked_sub(1) {
             Some(i) => {
-                let ord = version.places.points[version.places.by_key[i]].at.0;
-                (ord + u32::from(is_end), 0)
+                let i = version.places.by_key[i];
+                let points = &version.places.points;
+                match points.get(i + 1).map(|next| next.at) {
+                    _ if !is_end => (points[i].at.0, 0),
+                    Some((ord, 0)) => (version.places.introduced_from(version.blocks, ord), 0),
+                    Some((ord, _)) => (ord + 1, 0),
+                    None => version.end,
+                }
             }
             None => (0, 0),
         }
@@ -869,6 +888,27 @@ mod tests {
         assert_eq!(prose_at(1), Some(3), "1.7 is inside a paragraph that is not cut there");
         assert_eq!(prose_at(2), Some(3));
         assert_eq!(prose_at(4), Some(4));
+    }
+
+    #[test]
+    fn a_section_that_starts_with_joined_text_leaves_none_of_it_out() {
+        let numbered = verses(&["1.1", "1.2", "2.1", "2.2"], &[]);
+        // Has two paragraphs for 1.2, and does not say where 2.1 starts.
+        let mut joined = verses(&["1.1", "1.2", "2.2"], &[]);
+        joined.0.insert(2, block(2, BlockKind::Paragraph, "2.1?"));
+        joined.0[3].ord = 3;
+        joined.1.points[2].at.0 = 3;
+        assert_eq!(
+            row_texts(&[&numbered, &joined], 0..2),
+            [["1.1", "1.1"], ["1.2", "1.2 2.1?"]]
+        );
+        assert_eq!(
+            row_texts(&[&numbered, &joined], 2..4),
+            [["2.1", "1.2 2.1?"], ["2.2", "2.2"]]
+        );
+        let place = &joined.1.points[1];
+        assert_eq!(joined.1.runs_to(place, &numbered.1), Some("2.1"));
+        assert_eq!(joined.1.runs_to(&joined.1.points[0], &numbered.1), None);
     }
 
     #[test]
