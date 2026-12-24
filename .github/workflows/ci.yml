@@ -49,8 +49,11 @@ jobs:
       - run: nix develop -c bash -c 'cd web && bun run test'
       - run: nix develop -c bash -c 'cd web && bun run build'
 
+  # The apps take ten minutes, and GitHub can be short of macOS machines, so a commit in a pull request
+  # builds them once and not again for the push.
   desktop:
     name: Desktop app (${{ matrix.name }})
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -77,6 +80,7 @@ jobs:
 
   android:
     name: Android app
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
