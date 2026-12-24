@@ -30,3 +30,8 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 pinax-api = { path = "crates/api" }
 pinax-protocol = { path = "crates/protocol" }
 pinax-ingest = { path = "crates/ingest" }
+
+# 0.12 can leave a page waiting forever when a browser opens several connections at once.
+# To be dropped once a release has the fix: https://github.com/tiny-http/tiny-http/pull/291
+[patch.crates-io]
+tiny_http = { git = "https://github.com/tiny-http/tiny-http", rev = "cb5b83100f7c3ba4a73b9a64d9072cdc3b41d88a" }

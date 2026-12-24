@@ -37,7 +37,11 @@
             ];
           };
 
-          cargoLock.lockFile = ./Cargo.lock;
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+            # Goes with the patch in Cargo.toml.
+            outputHashes."tiny_http-0.12.0" = "sha256-fiSf9KYqZC/DydelHn8ovAftHFuW8rsQ4UqGN/MrAzQ=";
+          };
 
           # nixpkgs builds aws-lc-sys, the TLS library behind `validate --wikidata`, against this.
           nativeBuildInputs = [ pkgs.pkg-config ];
