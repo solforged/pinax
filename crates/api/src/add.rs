@@ -8,7 +8,7 @@ use pinax_ingest::{
     place_by_numbers, sanitize_slug, shared_text, write_ingested,
 };
 use pinax_protocol::{
-    CanonicalDoc, Contributor, ContributorRole, DetailChanges, DetailField, DetailValue,
+    BlockKind, CanonicalDoc, Contributor, ContributorRole, DetailChanges, DetailField, DetailValue,
     KnownName, LibraryState, LibraryStore, PlaceRow, PlacesInfo, SCHEMA_VERSION, UserEvent, Work,
     fold_text, known_names,
 };
@@ -28,6 +28,8 @@ pub struct BookCheck {
     /// Names of the files left out on purpose, such as a title page.
     set_aside: Vec<String>,
     lost: Vec<LostText>,
+    /// Each picture that has to be left out: the page it is on, and why it cannot be kept.
+    lost_pictures: Vec<String>,
     /// So much is lost that the reader has to agree to it.
     is_incomplete: bool,
     /// Codex names the text uses.
@@ -44,6 +46,7 @@ struct SectionCheck {
     title: String,
     level: u8,
     words: usize,
+    pictures: usize,
 }
 
 /// Text of the file that cannot be read.
@@ -118,26 +121,33 @@ pub fn check_book(
     let book = ingest_epub(file, &opts, &BTreeSet::new()).map_err(|err| unreadable(&err))?;
     let IngestResult { work, doc, report, .. } = book;
 
-    let mut words: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut held: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for block in &doc.blocks {
-        *words.entry(&block.section_id).or_default() += block.text.split_whitespace().count();
+        let (words, pictures) = held.entry(&block.section_id).or_default();
+        *words += block.text.split_whitespace().count();
+        *pictures += usize::from(block.kind == BlockKind::Figure);
     }
     let sections: Vec<_> = doc
         .manifest
         .outline
         .iter()
-        .map(|section| SectionCheck {
-            id: section.id.clone(),
-            title: section.title.clone(),
-            level: section.level,
-            words: words.get(section.id.as_str()).copied().unwrap_or(0),
+        .map(|section| {
+            let (words, pictures) = held.get(section.id.as_str()).copied().unwrap_or_default();
+            SectionCheck {
+                id: section.id.clone(),
+                title: section.title.clone(),
+                level: section.level,
+                words,
+                pictures,
+            }
         })
         .collect();
 
     let mut set_aside = Vec::new();
     let mut lost = Vec::new();
+    let mut lost_pictures = Vec::new();
     for part in &report.left_out {
-        let letters = match part.reason {
+        let letters = match &part.reason {
             LeftOutReason::SetAside { .. } => {
                 let path = Path::new(&part.file);
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -146,7 +156,12 @@ pub fn check_book(
             }
             // Page numbers and the like are not worth a word.
             LeftOutReason::Trimmed { .. } => continue,
-            LeftOutReason::Lost { letters } => Some(letters),
+            LeftOutReason::LostPicture { error } => {
+                let page = part.file.rsplit('/').next().unwrap_or_default();
+                lost_pictures.push(format!("{page}: {error}"));
+                continue;
+            }
+            LeftOutReason::Lost { letters } => Some(*letters),
             LeftOutReason::Unreadable { .. } => None,
         };
         lost.push(LostText {
@@ -183,6 +198,7 @@ pub fn check_book(
         sections,
         set_aside,
         lost,
+        lost_pictures,
         is_incomplete: report.is_incomplete(),
         already_in,
     })
@@ -479,7 +495,21 @@ pub mod tests {
 
     /// An EPUB of the chapters given, each a title and its paragraphs as XHTML.
     pub fn epub(title: &str, translator: &str, chapters: &[(&str, &str)]) -> Vec<u8> {
+        illustrated(title, translator, chapters, &[])
+    }
+
+    /// The same with the pictures given, each a name and what the file holds.
+    pub fn illustrated(
+        title: &str,
+        translator: &str,
+        chapters: &[(&str, &str)],
+        pictures: &[(&str, &[u8])],
+    ) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, bytes) in pictures {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
         let mut add = |name: &str, text: &str| {
             zip.start_file(name, SimpleFileOptions::default()).unwrap();
             zip.write_all(text.as_bytes()).unwrap();

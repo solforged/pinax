@@ -235,7 +235,7 @@ struct Section<'a> {
     id: &'a str,
     first: u32,
     last: u32,
-    /// Can be read to its end. A part divider is only headings, and a mark on the book's first
+    /// Can be read to its end. A part divider is only headings, maybe with a picture, and a mark on the book's first
     /// block means nothing has been read, so a section ending there cannot be finished.
     is_chapter: bool,
 }
@@ -248,7 +248,7 @@ fn sections(doc: &CanonicalDoc) -> Vec<Section<'_>> {
             first: run[0].ord,
             last: run[run.len() - 1].ord,
             is_chapter: run[run.len() - 1].ord > 0
-                && run.iter().any(|b| b.kind != BlockKind::Heading),
+                && run.iter().any(|b| !matches!(b.kind, BlockKind::Heading | BlockKind::Figure)),
         })
         .collect()
 }

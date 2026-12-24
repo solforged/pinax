@@ -297,10 +297,23 @@ fn print_report(report: &ImportReport) {
         100.0 * report.kept as f64 / (report.kept + lost).max(1) as f64,
         report.kept
     );
+    let lost_pictures = report.lost_pictures();
+    if report.pictures + lost_pictures > 0 {
+        println!("  pictures kept: {} of {}", report.pictures, report.pictures + lost_pictures);
+    }
     for part in &report.left_out {
         match &part.reason {
-            LeftOutReason::SetAside { letters } | LeftOutReason::Trimmed { letters } => {
-                println!("  left out on purpose: {} ({letters} letters)", part.file);
+            LeftOutReason::SetAside { letters, pictures }
+            | LeftOutReason::Trimmed { letters, pictures } => {
+                let shown = match pictures {
+                    0 => String::new(),
+                    1 => ", 1 picture".to_owned(),
+                    _ => format!(", {pictures} pictures"),
+                };
+                println!("  left out on purpose: {} ({letters} letters{shown})", part.file);
+            }
+            LeftOutReason::LostPicture { error } => {
+                println!("  lost: a picture in {} ({error})", part.file);
             }
             LeftOutReason::Lost { letters } => {
                 println!("  lost: {} ({letters} letters)", part.file);

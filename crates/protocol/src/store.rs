@@ -9,6 +9,7 @@ use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
     OverlayManifest, Quotation, SCHEMA_VERSION, SpanAnchor, UnreadEvent, UserEvent,
+    is_asset_path,
 };
 use crate::places::{PlaceRow, PlacesInfo};
 use crate::reanchor::place_anchors;
@@ -67,6 +68,8 @@ pub enum StoreError {
     DifferentSource(PathBuf),
     #[error("no such work or version")]
     NoSuchBook,
+    #[error("no such picture: {0}")]
+    NoSuchAsset(String),
     #[error("other versions are lined up with this one: {}", .0.join(", "))]
     Needed(Vec<String>),
     #[error(transparent)]
@@ -100,6 +103,9 @@ pub enum Obstacle {
     #[error("it is lined up with version '{0}', which is not in the library")]
     NoVersion(String),
 }
+
+/// The folder in a version for what its figures show.
+const ASSETS: &str = "assets";
 
 /// How a removal's id begins.
 const REMOVED_AT: &str = "%Y%m%dt%H%M%S";
@@ -267,6 +273,46 @@ impl LibraryStore {
         }
         self.write_texts(record, &[(doc.clone(), places.to_vec())])?;
         Ok(dir)
+    }
+
+    /// Writes the files that the figures of a version show, by `asset_ref`, beside its text.
+    pub fn write_assets(
+        &self,
+        manifest: &DocManifest,
+        assets: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), StoreError> {
+        for (asset_ref, bytes) in assets {
+            let path = self.asset_path(&manifest.work_id, &manifest.edition_id, asset_ref)?;
+            fs::create_dir_all(path.parent().unwrap_or(&path))
+                .and_then(|()| fs::write(&path, bytes))
+                .map_err(|source| StoreError::Io { path, source })?;
+        }
+        Ok(())
+    }
+
+    /// Reads a file that a figure shows.
+    pub fn read_asset(
+        &self,
+        work_id: &str,
+        edition_id: &str,
+        asset_ref: &str,
+    ) -> Result<Vec<u8>, StoreError> {
+        let path = self.asset_path(work_id, edition_id, asset_ref)?;
+        fs::read(&path).map_err(|source| StoreError::Io { path, source })
+    }
+
+    fn asset_path(
+        &self,
+        work_id: &str,
+        edition_id: &str,
+        asset_ref: &str,
+    ) -> Result<PathBuf, StoreError> {
+        // An id may be all dots.
+        if ![work_id, edition_id, asset_ref].into_iter().all(is_asset_path) {
+            return Err(StoreError::NoSuchAsset(asset_ref.to_owned()));
+        }
+        let version = self.library_root.join("docs").join(work_id).join(edition_id);
+        Ok(version.join(ASSETS).join(asset_ref))
     }
 
     /// Writes texts of one work with their places, over any the versions had. The whole work is
@@ -477,10 +523,15 @@ impl LibraryStore {
         self.move_back(&aside, vec![work])
     }
 
-    /// Moves the footnotes of a removed version back, and drops its text, which `swap_text` has
-    /// written to the library.
+    /// Moves the pictures and footnotes of a removed version back, and drops its text, which
+    /// `swap_text` has written to the library.
     pub fn put_back_notes(&self, book: &RemovedBook) -> Result<(), StoreError> {
-        self.move_back(&self.library_root.join("removed").join(&book.id), Vec::new())
+        let aside = self.library_root.join("removed").join(&book.id);
+        let mut pictures = Vec::new();
+        for version in dirs_of(&aside.join("docs").join(&book.work_id))? {
+            pictures.extend(Some(version.join(ASSETS)).filter(|dir| dir.is_dir()));
+        }
+        self.move_back(&aside, pictures)
     }
 
     /// Returns `texts` and all footnotes from the folder of a removal, and deletes it.

@@ -595,6 +595,7 @@ fn library_with_poem() -> LibraryState {
                 cite: None,
                 page_milestone: None,
                 asset_ref: None,
+                alt: None,
             });
         };
         if preface {

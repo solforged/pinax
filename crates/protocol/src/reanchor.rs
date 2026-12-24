@@ -626,6 +626,7 @@ mod tests {
                 cite: None,
                 page_milestone: None,
                 asset_ref: None,
+                alt: None,
             },
         ]);
         let anchor = DualKeyAnchor {
@@ -666,6 +667,7 @@ mod tests {
             cite: None,
             page_milestone: None,
             asset_ref: None,
+            alt: None,
         }]);
         let anchor = DualKeyAnchor {
             doc_id: "brothers-karamazov".into(),

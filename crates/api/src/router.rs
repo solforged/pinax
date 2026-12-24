@@ -295,6 +295,19 @@ fn dispatch_api(
                 Err(err) => ApiResponse::error(404, err.to_string()),
             }
         }
+        // A picture of a version: `<work>/<edition>/<asset_ref>`.
+        ("GET", p) if p.starts_with("/api/v1/assets/") => {
+            let path = percent_decode(&p["/api/v1/assets/".len()..]);
+            let mut parts = path.splitn(3, '/');
+            let mut part = || parts.next().unwrap_or_default();
+            let (work_id, edition_id, asset_ref) = (part(), part(), part());
+            let found = picture_type(asset_ref)
+                .zip(store.read_asset(work_id, edition_id, asset_ref).ok());
+            match found {
+                Some((content_type, bytes)) => ApiResponse::bytes(200, content_type, bytes),
+                None => ApiResponse::error(404, "no such picture"),
+            }
+        }
         ("GET", "/api/v1/codex") => {
             let Some(doc) = query.get("doc") else {
                 return ApiResponse::error(400, "missing 'doc' query parameter");
@@ -998,6 +1011,19 @@ fn list_in<'a>(query: &'a BTreeMap<String, String>, name: &str) -> Vec<&'a str> 
 /// only that work's.
 fn preferred_versions(query: &BTreeMap<String, String>) -> Vec<(&str, &str)> {
     list_in(query, "prefer").into_iter().filter_map(|item| item.split_once('/')).collect()
+}
+
+/// The kinds of picture that `pinax ingest` keeps.
+fn picture_type(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1 {
+        "png" => Some("image/png"),
+        "jpg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
 }
 
 fn percent_decode(input: &str) -> String {

@@ -37,8 +37,8 @@ impl Reader {
     }
 }
 
-/// Answers what `pinax serve` answers over HTTP, and refuses with the same JSON. The body is in
-/// base64, since Android passes on only text: bytes would come as a list of numbers, which for a
+/// Answers what `pinax serve` answers over HTTP, and refuses with the same JSON. A picture comes as
+/// a `data:` address, which the page can show as it is. The body is in base64, since Android passes on only text: bytes would come as a list of numbers, which for a
 /// book takes more memory than a phone may have.
 #[tauri::command]
 async fn answer(
@@ -50,7 +50,7 @@ async fn answer(
     let refuse = |problem: String| serde_json::json!({ "error": problem });
     let body = BASE64_STANDARD.decode(body).map_err(|err| refuse(err.to_string()))?;
     let reply = reader.answer(&method, &target, &body);
-    let ApiResponse { status, body, .. } = match reply.map_err(refuse)? {
+    let ApiResponse { status, body, content_type } = match reply.map_err(refuse)? {
         Reply::Ready(answer) => answer,
         Reply::LookUp(question) => {
             let finished = tauri::async_runtime::spawn_blocking(|| question.finish()).await;
@@ -59,6 +59,10 @@ async fn answer(
     };
     if status >= 400 {
         return Err(serde_json::from_slice(&body).unwrap_or_else(|err| refuse(err.to_string())));
+    }
+    if content_type.starts_with("image/") {
+        let address = format!("data:{content_type};base64,{}", BASE64_STANDARD.encode(body));
+        return Ok(Response::new(Value::from(address).to_string()));
     }
     let json = String::from_utf8(body).map_err(|err| refuse(err.to_string()))?;
     Ok(Response::new(json))

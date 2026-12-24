@@ -416,6 +416,39 @@ test("a long library keeps the reader's place, and leads to a book far down in i
   await pinax.see(".catalogue", "Volume 399");
 });
 
+test("a book is added with its pictures, after saying which it cannot keep", async () => {
+  const file = Bun.file(join(import.meta.dir, "../../fixtures/pictures/island.epub"));
+  const bytes = Buffer.from(await file.arrayBuffer()).toString("base64");
+  await using pinax = await Pinax.open("#library");
+  await pinax.click("[data-add-book]");
+  await pinax.ask((base64) => {
+    const chosen = new DataTransfer();
+    const book = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    chosen.items.add(new File([book], "island.epub"));
+    const input = document.querySelector<HTMLInputElement>(".add-drop input")!;
+    input.files = chosen.files;
+    input.dispatchEvent(new Event("change"));
+  }, bytes);
+  await pinax.see(".add-sections", "Landfall 29 words, 1 picture");
+  await pinax.see(".add-warning", "1 picture can’t be kept");
+  await pinax.see(".add-warning", "one.xhtml: book/images/scan.tif is not a kind of picture");
+  await pinax.click(".add-book [type=submit]");
+  await pinax.see("#app", "Added The Island");
+
+  await pinax.go("#read/island");
+  await pinax.see("#reader-col", "Then we sailed home.");
+  const shown = (): Promise<[alt: string, width: number, before: string][]> =>
+    pinax.ask(() =>
+      [...document.querySelectorAll<HTMLImageElement>("#reader-col img")].map((img) => [
+        img.alt,
+        img.naturalWidth,
+        (img.closest(".doc-block")!.nextElementSibling as HTMLElement).innerText.trim(),
+      ]),
+    );
+  await pinax.until("the map has loaded", async () => (await shown())[0]?.[1] === 60);
+  expect(await shown()).toEqual([["An oval island in the sea", 60, "The island, as we drew it."]]);
+});
+
 test("every page fits the window it is in", async () => {
   const pages: [hash: string, selector: string, words: string][] = [
     ["#library", ".catalogue", "Theses on Feuerbach"],

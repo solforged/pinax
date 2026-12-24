@@ -2,7 +2,8 @@ use crate::authors::others_who_wrote;
 use crate::details::Corrections;
 use crate::links::{InlineLink, extract_links};
 use crate::model::{
-    CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef, is_valid_id,
+    BlockKind, CanonicalDoc, HorizonFacet, LibraryState, NodeId, SCHEMA_VERSION, SourceRef,
+    is_asset_path, is_valid_id,
 };
 use crate::names::Names;
 use crate::reanchor::safe_slice;
@@ -83,6 +84,16 @@ fn validate_doc(doc: &CanonicalDoc, report: &mut ValidationReport) {
         }
         if !seen_blocks.insert(block.id.as_str()) {
             report.error(&scope, format!("duplicate block id '{}'", block.id));
+        }
+        match &block.asset_ref {
+            Some(path) if !is_asset_path(path) => report.error(
+                &scope,
+                format!("asset_ref '{path}' of block '{}' is not a path under assets/", block.id),
+            ),
+            None if block.kind == BlockKind::Figure => {
+                report.error(&scope, format!("figure '{}' has no asset_ref", block.id));
+            }
+            _ => {}
         }
         for mark in &block.inline_marks {
             if safe_slice(&block.text, mark.start, mark.end).is_none() {

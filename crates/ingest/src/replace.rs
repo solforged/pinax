@@ -130,9 +130,35 @@ fn name_sections(
     names
 }
 
-/// Finds, for each block of `new`, the old block it has the text of. One that was split since is
-/// found by each of its parts.
+/// Finds, for each block of `new`, the old block it has the text of, or the picture. One that was
+/// split since is found by each of its parts.
 fn match_blocks(old: &[Block], new: &[Block]) -> Vec<Option<usize>> {
+    // Apart from each other, so that a text imported without its pictures keeps every id with them.
+    let split = |blocks: &[Block]| -> (Vec<usize>, Vec<usize>) {
+        (0..blocks.len()).partition(|&at| blocks[at].kind != BlockKind::Figure)
+    };
+    let ((old_texts, old_pictures), (new_texts, new_pictures)) = (split(old), split(new));
+    let pick = |blocks: &[Block], ats: &[usize]| -> Vec<Block> {
+        ats.iter().map(|&at| blocks[at].clone()).collect()
+    };
+    let mut matched = vec![None; new.len()];
+    let texts = match_texts(&pick(old, &old_texts), &pick(new, &new_texts));
+    for (own, at) in new_texts.into_iter().zip(texts) {
+        matched[own] = at.map(|at| old_texts[at]);
+    }
+    let mut left = old_pictures.into_iter();
+    for own in new_pictures {
+        // Of one that is shown again and again, each goes by its turn.
+        let mut rest = left.clone();
+        if let Some(at) = rest.find(|&at| old[at].asset_ref == new[own].asset_ref) {
+            matched[own] = Some(at);
+            left = rest;
+        }
+    }
+    matched
+}
+
+fn match_texts(old: &[Block], new: &[Block]) -> Vec<Option<usize>> {
     // In the same text, a line that comes twice is no puzzle.
     if old.iter().map(|block| &block.text).eq(new.iter().map(|block| &block.text)) {
         return (0..new.len()).map(Some).collect();
@@ -275,7 +301,7 @@ mod tests {
         }))
         .unwrap();
         let report = ImportReport::default();
-        let mut book = IngestResult { work, doc: new, places: vec![], notes_overlay: None, report };
+        let mut book = IngestResult { work, doc: new, assets: BTreeMap::new(), places: vec![], notes_overlay: None, report };
         keep_ids(old, &mut book);
         book.doc
     }
@@ -342,6 +368,31 @@ mod tests {
         let old = doc(&[("one", "one.p1", refrain), ("one", "one.p2", refrain), ("two", "two.p1", refrain)]);
         let new = doc(&[("i", "i.p1", refrain), ("i", "i.p2", refrain), ("ii", "ii.p1", refrain)]);
         assert_eq!(ids(&renamed(&old, new)), ids(&old));
+    }
+
+    #[test]
+    fn a_text_that_gains_its_pictures_keeps_every_id() {
+        let refrain = "And so say all of us, and so say all of us.";
+        let words = [("one", "one.p1", refrain), ("one", "one.p2", "* * *"), ("one", "one.p3", refrain)];
+        let old = doc(&words);
+        let with_pictures = |names: [&str; 2]| {
+            let [a, b, c] = words;
+            let mut new = doc(&[("one", "one.f1", ""), a, b, ("one", "one.f2", ""), c]);
+            for (at, name) in [0, 3].into_iter().zip(names) {
+                new.blocks[at].kind = BlockKind::Figure;
+                new.blocks[at].asset_ref = Some(name.to_owned());
+            }
+            new
+        };
+        let new = renamed(&old, with_pictures(["map.png", "seal.png"]));
+        let own: Vec<_> = ids(&new).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(own, ["one.n001", "one.p1", "one.p2", "one.n002", "one.p3"]);
+        assert_eq!(shared_text(&old, &new), 1.0);
+
+        // Next time each picture keeps its own, and a new one gets another.
+        let next = renamed(&new, with_pictures(["crest.png", "seal.png"]));
+        let own: Vec<_> = ids(&next).into_iter().map(|(_, id)| id).collect();
+        assert_eq!(own, ["one.n003", "one.p1", "one.p2", "one.n002", "one.p3"]);
     }
 
     #[test]
