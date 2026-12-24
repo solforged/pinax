@@ -75,8 +75,9 @@ export class Pinax implements AsyncDisposable {
     return this.ask((to) => void (location.hash = to), hash);
   }
 
+  /** Goes back in the page, since with Chrome Bun's `goBack` does so but never returns. */
   back(): Promise<void> {
-    return this.view.goBack();
+    return this.ask(() => history.back());
   }
 
   reload(): Promise<void> {
@@ -110,13 +111,16 @@ export class Pinax implements AsyncDisposable {
     return this.view.press(key);
   }
 
-  /** The words on screen in what a selector finds, or an empty text when nothing shows. */
+  /**
+   * The words on screen in what a selector finds, or an empty text when nothing shows. Chrome puts a
+   * space before words that only screen readers get, and WebKit does not, so none stays before a comma.
+   */
   text(selector: string): Promise<string> {
     return this.ask((wanted) => {
       const shown = [...document.querySelectorAll<HTMLElement>(wanted)].filter((el) =>
         el.checkVisibility(),
       );
-      return shown.map((el) => el.innerText.replace(/\s+/g, " ").trim()).join(" | ");
+      return shown.map((el) => el.innerText.replace(/\s+/g, " ").replaceAll(" ,", ",").trim()).join(" | ");
     }, selector);
   }
 

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# The commands are those under "Development" in README.md, with the tools that flake.lock pins.
+jobs:
+  test:
+    name: Rust tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c cargo test --locked --workspace
+
+  lint:
+    name: Clippy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  web:
+    name: Web typecheck, browser tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix develop -c bash -c 'cd web && bun install --frozen-lockfile'
+      - run: nix develop -c bash -c 'cd web && bun run typecheck'
+      # Ubuntu denies Chrome the user namespaces that its sandbox is made of, and Chrome 155 and later
+      # do not start without them.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # In the Chrome that the runner comes with, against the real server.
+      - run: nix develop -c bash -c 'cd web && bun run test'
+      - run: nix develop -c bash -c 'cd web && bun run build'
