@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { hrefOfEntry } from "./links";
 import { escapeHtml, plainText, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
+import { loadPictures, renderPicture } from "./pictures";
 import { isTabbed, renderTable } from "./tables";
 import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard } from "./types";
 
@@ -370,7 +371,7 @@ export class TooltipStack {
         const text = isTabbed(blk.text)
           ? renderTable(blk.text, (start, end) => escapeHtml(blk.text.slice(start, end)))
           : escapeHtml(blk.text);
-        return `<div class="tt-passage-block${isTarget ? " is-target" : ""}">${cite}${text}</div>`;
+        return `<div class="tt-passage-block${isTarget ? " is-target" : ""}">${cite}${blk.asset_ref ? renderPicture(passage, blk) : ""}${text}</div>`;
       })
       .join("");
 
@@ -394,6 +395,8 @@ export class TooltipStack {
         <button type="button" class="tt-action tt-jump">Open work →</button>
       </div>
     `;
+
+    loadPictures(el);
 
     const pinBtn = el.querySelector<HTMLButtonElement>(".tt-pin");
     pinBtn?.addEventListener("click", () => {

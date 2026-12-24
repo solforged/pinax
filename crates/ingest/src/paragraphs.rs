@@ -371,6 +371,7 @@ mod tests {
                     cite: None,
                     page_milestone: None,
                     asset_ref: None,
+                    alt: None,
                 }
             })
             .collect()

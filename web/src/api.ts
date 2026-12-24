@@ -110,6 +110,11 @@ export const api = {
     return fetchJson(`/api/v1/docs/${encodeURIComponent(workId)}?${params.toString()}`);
   },
 
+  /** A picture as a `data:` address, which is how the app gives it. */
+  getPicture(target: string): Promise<string> {
+    return fetchJson(target);
+  },
+
   getCodex(docId: string, horizon: HorizonParam): Promise<ResolvedCard[]> {
     const params = new URLSearchParams({ doc: docId });
     appendHorizon(params, docId, horizon);

@@ -369,15 +369,20 @@ impl Places {
 
     /// The first of the headings that introduce block `ord`: those just before it in its section
     /// that have no place. One that ends the section before, such as "Footnotes", is not of them.
+    /// A picture below a heading comes with it.
     fn introduced_from(&self, blocks: &[Block], mut ord: u32) -> u32 {
+        let mut first = ord;
         while ord > 0
-            && blocks[ord as usize - 1].kind == BlockKind::Heading
+            && matches!(blocks[ord as usize - 1].kind, BlockKind::Heading | BlockKind::Figure)
             && blocks[ord as usize - 1].section_id == blocks[ord as usize].section_id
             && !self.has_place_in(ord - 1)
         {
             ord -= 1;
+            if blocks[ord as usize].kind == BlockKind::Heading {
+                first = ord;
+            }
         }
-        ord
+        first
     }
 
     fn has_place_in(&self, ord: u32) -> bool {
@@ -647,6 +652,7 @@ mod tests {
             cite: None,
             page_milestone: None,
             asset_ref: None,
+            alt: None,
         }
     }
 

@@ -17,6 +17,11 @@ pub fn is_valid_id(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+/// Whether an `asset_ref` names a file below `assets/`, and cannot lead out of it.
+pub fn is_asset_path(path: &str) -> bool {
+    path.split('/').all(|part| !matches!(part, "" | "." | "..") && !part.contains(['\\', ':', '\0']))
+}
+
 /// Canonical cross-book node identifier parsed at the boundary so invalid IDs are unrepresentable.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum NodeId {
@@ -401,6 +406,9 @@ pub struct Block {
     pub page_milestone: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asset_ref: Option<String>,
+    /// What a figure shows, for those who cannot see it. The text of a book has captions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

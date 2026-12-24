@@ -93,23 +93,28 @@ pub fn align(
 /// Gives the first of each group of matching paragraphs the address its counterpart has. The rest
 /// of a group has no place, so it runs together with the first.
 fn place_paragraphs(known: &Version, target: &CanonicalDoc) -> Vec<PlaceRow> {
-    let address = |ord: usize| {
-        let ord = ord as u32;
+    let address = |ord: u32| {
         let place = known.places.points_in(&(ord..ord + 1)).first()?;
         Some(place.address.clone())
     };
-    match_paragraphs(&known.doc.blocks, &target.blocks)
+    // Pictures have no words to match, and stay with the text before them.
+    let texts = |blocks: &[Block]| -> Vec<Block> {
+        blocks.iter().filter(|block| block.kind != BlockKind::Figure).cloned().collect()
+    };
+    let (known_texts, own_texts) = (texts(&known.doc.blocks), texts(&target.blocks));
+    match_paragraphs(&known_texts, &own_texts)
         .into_iter()
         .filter(|found| !found.known.is_empty())
         .filter_map(|found| {
-            let first = address(found.known.start)?;
-            Some(match target.blocks[found.own].first() {
+            let known = &known_texts[found.known];
+            let first = address(known[0].ord)?;
+            Some(match own_texts[found.own].first() {
                 Some(block) => PlaceRow::Block {
                     block: block.id.clone(),
                     at: vec![(0, first)],
                 },
                 None => PlaceRow::Missing {
-                    missing: (first, address(found.known.end - 1)?),
+                    missing: (first, address(known[known.len() - 1].ord)?),
                 },
             })
         })
@@ -531,6 +536,7 @@ mod tests {
             cite: None,
             page_milestone: None,
             asset_ref: None,
+            alt: None,
         }
     }
 

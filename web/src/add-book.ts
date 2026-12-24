@@ -38,12 +38,19 @@ function likelyWork(library: LibraryOverview, title: string): string {
   return found?.work_id ?? "";
 }
 
+/** How much a section holds; one may be only a picture. */
+function describeLength({ words, pictures }: BookCheck["sections"][number]): string {
+  const parts = words > 0 || pictures === 0 ? [count(words, "word")] : [];
+  if (pictures > 0) parts.push(count(pictures, "picture"));
+  return parts.join(", ");
+}
+
 function renderSections({ sections }: BookCheck): string {
   const top = Math.min(...sections.map((section) => section.level));
   const items = sections.map(
-    ({ id, title, level, words }) => `
-      <li style="--depth: ${level - top}">
-        <label><input type="checkbox" name="section" value="${escapeHtml(id)}" data-level="${level}" checked /><span>${escapeHtml(title)}</span><small>${count(words, "word")}</small></label>
+    (section) => `
+      <li style="--depth: ${section.level - top}">
+        <label><input type="checkbox" name="section" value="${escapeHtml(section.id)}" data-level="${section.level}" checked /><span>${escapeHtml(section.title)}</span><small>${describeLength(section)}</small></label>
       </li>`,
   );
   return `<ul class="add-sections">${items.join("")}</ul>`;
@@ -67,6 +74,13 @@ function renderWarnings(library: LibraryOverview, check: BookCheck): string {
       : "";
     warnings.push(
       `<div class="add-warning"><p>Some of the text can’t be read, in ${escapeHtml(files.join(", "))}.</p>${consent}</div>`,
+    );
+  }
+  const lost = check.lost_pictures.length;
+  if (lost > 0) {
+    const items = check.lost_pictures.map((why) => `<li>${escapeHtml(why)}</li>`);
+    warnings.push(
+      `<div class="add-warning"><p>${count(lost, "picture")} can’t be kept, and will be left out:</p><ul>${items.join("")}</ul></div>`,
     );
   }
   return warnings.join("");

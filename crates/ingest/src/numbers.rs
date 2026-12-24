@@ -127,12 +127,14 @@ pub fn place_by_numbers(
     })
 }
 
-/// The first block from `start` up to `end` that is no heading, in the section that `start` is in;
+/// The first block from `start` up to `end` that is no heading or picture, in the section that `start` is in;
 /// or `start` itself when there is none.
 fn text_below(blocks: &[Block], start: usize, end: usize) -> usize {
     let section = blocks.get(start).map(|block| &block.section_id);
     let mut below = (start..end).take_while(|&ord| Some(&blocks[ord].section_id) == section);
-    below.find(|&ord| blocks[ord].kind != BlockKind::Heading).unwrap_or(start)
+    below
+        .find(|&ord| !matches!(blocks[ord].kind, BlockKind::Heading | BlockKind::Figure))
+        .unwrap_or(start)
 }
 
 /// A section's number, and the letter of one that was put in after it: 65a.

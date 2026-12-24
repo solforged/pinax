@@ -101,7 +101,11 @@ fn respond(request: Request, resp: ApiResponse) {
     // The page names the files it needs after what is in them, so it alone has to be fresh for the
     // reader to get a new version of the app. Fonts do not change.
     let url = request.url();
-    let caching = if url.starts_with("/api/v1/") {
+    let is_picture = url.starts_with("/api/v1/assets/") && resp.status == 200;
+    let caching = if is_picture && url.contains("?v=") {
+        // The reader asks for one under the hash of the file that its book came from.
+        Some("private, max-age=31536000, immutable")
+    } else if url.starts_with("/api/v1/") {
         Some("no-store")
     } else if url.starts_with("/assets/") || url.starts_with("/fonts/") {
         None
@@ -110,6 +114,15 @@ fn respond(request: Request, resp: ApiResponse) {
     };
     if let Some(caching) = caching {
         http_resp = http_resp.with_header(Header::from_bytes("Cache-Control", caching).unwrap());
+    }
+    if is_picture {
+        // An SVG opened on its own is a page, and one from a book must not run as part of this site.
+        let policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+        for (name, value) in
+            [("Content-Security-Policy", policy), ("X-Content-Type-Options", "nosniff")]
+        {
+            http_resp = http_resp.with_header(Header::from_bytes(name, value).unwrap());
+        }
     }
     let _ = request.respond(http_resp);
 }

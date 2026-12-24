@@ -322,6 +322,7 @@ impl Draft {
                         }),
                         page_milestone: None,
                         asset_ref: None,
+                        alt: None,
                     });
                     draft.at.push(at);
                 }

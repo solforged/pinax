@@ -53,10 +53,12 @@ const MAX_ABOVE_HEADING: usize = 100;
 pub struct ImportReport {
     /// Letters and digits in the blocks.
     pub kept: usize,
+    /// Pictures in the blocks. One that the book shows twice counts twice.
+    pub pictures: usize,
     pub left_out: Vec<LeftOut>,
 }
 
-/// Text of one source file that is not in the blocks.
+/// Text or a picture of one source file that is not in the blocks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeftOut {
     pub file: String,
@@ -66,11 +68,13 @@ pub struct LeftOut {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LeftOutReason {
     /// The whole file was left out on purpose: title page, contents, what the reader does not want.
-    SetAside { letters: usize },
+    SetAside { letters: usize, pictures: usize },
     /// Parts of the file were: page numbers, links back from notes.
-    Trimmed { letters: usize },
+    Trimmed { letters: usize, pictures: usize },
     /// In the file, but in no block.
     Lost { letters: usize },
+    /// The file shows a picture that cannot be kept. The book is written without it.
+    LostPicture { error: String },
     /// The whole file could not be read.
     Unreadable { error: String },
 }
@@ -86,10 +90,15 @@ impl ImportReport {
             .sum()
     }
 
-    /// Forgets what could not be read, once the reader has agreed to do without it.
+    pub fn lost_pictures(&self) -> usize {
+        let is_picture = |part: &&LeftOut| matches!(part.reason, LeftOutReason::LostPicture { .. });
+        self.left_out.iter().filter(is_picture).count()
+    }
+
+    /// Forgets the text that could not be read, once the reader has agreed to do without it.
     pub fn accept_losses(&mut self) {
         self.left_out.retain(|part| {
-            matches!(part.reason, LeftOutReason::SetAside { .. } | LeftOutReason::Trimmed { .. })
+            !matches!(part.reason, LeftOutReason::Lost { .. } | LeftOutReason::Unreadable { .. })
         });
     }
 
@@ -108,7 +117,9 @@ fn list_lost(report: &ImportReport) -> String {
         .left_out
         .iter()
         .filter_map(|part| match &part.reason {
-            LeftOutReason::SetAside { .. } | LeftOutReason::Trimmed { .. } => None,
+            LeftOutReason::SetAside { .. }
+            | LeftOutReason::Trimmed { .. }
+            | LeftOutReason::LostPicture { .. } => None,
             LeftOutReason::Lost { letters } => {
                 Some(format!("\n  {}: {letters} letters", part.file))
             }
@@ -134,6 +145,8 @@ pub struct IngestResult {
     /// The work's record, for a work the library does not have yet.
     pub work: WorkRecord,
     pub doc: CanonicalDoc,
+    /// The files that its figures show, by `asset_ref`.
+    pub assets: BTreeMap<String, Vec<u8>>,
     /// Where the work's addresses fall, once worked out.
     pub places: Vec<PlaceRow>,
     pub notes_overlay: Option<OverlayBundle>,
@@ -414,8 +427,9 @@ fn read_epub<R: Read + Seek>(
     // From the EPUB 3 nav or the EPUB 2 NCX.
     let toc_entries = load_toc(&mut archive, &opf);
     let mut pages: Vec<Page> = Vec::new();
-    // Letters in each file, wherever they went.
-    let mut letters_in: BTreeMap<&str, usize> = BTreeMap::new();
+    // What each file shows, wherever it went.
+    let mut shown_in: BTreeMap<&str, Shown> = BTreeMap::new();
+    let mut pictures = Pictures::default();
     let mut report = ImportReport::default();
 
     for idref in &opf.spine {
@@ -428,15 +442,33 @@ fn read_epub<R: Read + Seek>(
             });
             continue;
         };
-        if item.media_type.starts_with("image/") {
-            continue;
-        }
         let mut leave_out = |reason| {
             report.left_out.push(LeftOut {
                 file: item.zip_path.clone(),
                 reason,
             });
         };
+        // Front matter named as such.
+        let is_boilerplate = || {
+            let stem = file_stem_slug(&item.zip_path);
+            !opts.include_boilerplate && BOILERPLATE_STEMS.contains(&stem.as_str())
+        };
+        // A picture can be a page of its own.
+        if item.media_type.starts_with("image/") {
+            let shown = Shown { letters: 0, pictures: 1 };
+            if is_boilerplate() {
+                leave_out(shown.set_aside());
+                continue;
+            }
+            match pictures.keep(&mut archive, "", &item.zip_path) {
+                Ok(asset) => {
+                    shown_in.insert(&item.zip_path, shown);
+                    pages.push(Page { file: &item.zip_path, parsed: ParsedXhtml::of_picture(asset) });
+                }
+                Err(error) => leave_out(LeftOutReason::LostPicture { error }),
+            }
+            continue;
+        }
         let xhtml = match read_zip_string(&mut archive, &item.zip_path) {
             Ok(xhtml) => xhtml,
             Err(err) => {
@@ -446,36 +478,39 @@ fn read_epub<R: Read + Seek>(
                 continue;
             }
         };
-        let source_letters = visible_letters(&xhtml);
-        // The navigation document and front matter named as such.
-        let is_boilerplate = || {
-            let stem = file_stem_slug(&item.zip_path);
-            !opts.include_boilerplate && BOILERPLATE_STEMS.contains(&stem.as_str())
-        };
+        let shown = visible_in(&xhtml);
         if item.is_nav || is_boilerplate() {
-            if source_letters > 0 {
-                leave_out(LeftOutReason::SetAside {
-                    letters: source_letters,
-                });
+            if shown != Shown::default() {
+                leave_out(shown.set_aside());
             }
             continue;
         }
 
-        let parsed = parse_xhtml_document(&xhtml, opts.include_boilerplate);
-        let skipped = parsed.skipped_letters;
-        if skipped > 0 {
+        let dir = parent_dir(&item.zip_path);
+        let mut keep_picture = |href: &str| pictures.keep(&mut archive, &dir, href);
+        let parsed = parse_xhtml_document(&xhtml, opts.include_boilerplate, &mut keep_picture);
+        let skipped = parsed.skipped;
+        if skipped != Shown::default() {
             leave_out(if parsed.blocks.is_empty() {
-                LeftOutReason::SetAside { letters: skipped }
+                skipped.set_aside()
             } else {
-                LeftOutReason::Trimmed { letters: skipped }
+                let Shown { letters, pictures } = skipped;
+                LeftOutReason::Trimmed { letters, pictures }
             });
         }
-        let lost = source_letters.saturating_sub(kept_letters(&parsed.blocks) + skipped);
+        let lost = shown.letters.saturating_sub(kept_letters(&parsed.blocks) + skipped.letters);
         if lost > 0 {
             leave_out(LeftOutReason::Lost { letters: lost });
         }
+        for error in &parsed.lost_pictures {
+            leave_out(LeftOutReason::LostPicture { error: error.clone() });
+        }
+        for _ in parsed.pictures_met + skipped.pictures..shown.pictures {
+            let error = "it comes after a fault in the file".to_owned();
+            leave_out(LeftOutReason::LostPicture { error });
+        }
         if !parsed.blocks.is_empty() {
-            letters_in.insert(&item.zip_path, source_letters);
+            shown_in.insert(&item.zip_path, shown);
             pages.push(Page { file: &item.zip_path, parsed });
         }
     }
@@ -503,21 +538,23 @@ fn read_epub<R: Read + Seek>(
     }
     let (sections, dropped): (Vec<_>, Vec<_>) =
         ids.into_iter().zip(sections).partition(|(id, _)| !unwanted.contains(id));
-    let mut dropped_in: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut dropped_in: BTreeMap<&str, Shown> = BTreeMap::new();
     for piece in dropped.iter().flat_map(|(_, section)| &section.pieces) {
-        *dropped_in.entry(piece.file).or_default() += kept_letters(&piece.blocks);
+        let all = dropped_in.entry(piece.file).or_default();
+        all.letters += kept_letters(&piece.blocks);
+        all.pictures += kept_pictures(&piece.blocks);
     }
     let pieces = sections.iter().flat_map(|(_, section)| &section.pieces);
     let kept_files: HashSet<&str> = pieces.map(|piece| piece.file).collect();
-    for (file, mut letters) in dropped_in {
+    for (file, mut shown) in dropped_in {
         // Nothing is missed from a file that is left out whole.
         if !kept_files.contains(file) {
             report.left_out.retain(|part| part.file != file);
-            letters = letters_in[file];
+            shown = shown_in[file];
         }
         report.left_out.push(LeftOut {
             file: file.to_owned(),
-            reason: LeftOutReason::SetAside { letters },
+            reason: shown.set_aside(),
         });
     }
     let (ids, sections): (Vec<String>, Vec<Section>) = sections.into_iter().unzip();
@@ -552,6 +589,7 @@ fn read_epub<R: Read + Seek>(
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
         for Piece { file, blocks: raw_blocks, note_refs: raw_refs } in section.pieces {
             report.kept += kept_letters(&raw_blocks);
+            report.pictures += kept_pictures(&raw_blocks);
             let first = blocks.len();
             for raw_block in raw_blocks {
                 let count = counts.entry(raw_block.prefix).or_default();
@@ -583,7 +621,8 @@ fn read_epub<R: Read + Seek>(
                     inline_marks: raw_block.inline_marks,
                     cite: raw_block.cite,
                     page_milestone: raw_block.page_milestone,
-                    asset_ref: None,
+                    asset_ref: raw_block.asset_ref,
+                    alt: raw_block.alt,
                 });
                 ord += 1;
             }
@@ -659,16 +698,23 @@ fn read_epub<R: Read + Seek>(
         &footnotes_by_html_id,
     );
 
+    // Those of the sections that were dropped are not wanted either.
+    let mut assets = pictures.files;
+    let shown: HashSet<&str> = blocks.iter().filter_map(|b| b.asset_ref.as_deref()).collect();
+    assets.retain(|name, _| shown.contains(name.as_str()));
+
     Ok(IngestResult {
         work,
         doc: CanonicalDoc { manifest, blocks },
+        assets,
         places: Vec::new(),
         notes_overlay,
         report,
     })
 }
 
-/// Writes an ingested document (and optional deterministic endnotes overlay) into the library.
+/// Writes an ingested document, its pictures, and optional deterministic endnotes overlay into the
+/// library.
 pub fn write_ingested(
     store: &LibraryStore,
     result: &IngestResult,
@@ -677,6 +723,7 @@ pub fn write_ingested(
         return Err(IngestError::Incomplete(result.report.clone()));
     }
     let doc_dir = store.write_version(&result.work, &result.doc, &result.places)?;
+    store.write_assets(&result.doc.manifest, &result.assets)?;
     if let Some(ref ov) = result.notes_overlay {
         write_overlay(store.library_root(), ov)?;
     }
@@ -1394,6 +1441,25 @@ struct RawBlock {
     cite: Option<String>,
     page_milestone: Option<String>,
     source_html_id: Option<String>,
+    asset_ref: Option<String>,
+    alt: Option<String>,
+}
+
+impl RawBlock {
+    /// Pictures have their own numbering, so keeping them never renumbers the text around them.
+    fn picture(asset_ref: String, alt: Option<String>) -> Self {
+        Self {
+            prefix: "f",
+            kind: BlockKind::Figure,
+            text: String::new(),
+            inline_marks: Vec::new(),
+            cite: None,
+            page_milestone: None,
+            source_html_id: None,
+            asset_ref: Some(asset_ref),
+            alt,
+        }
+    }
 }
 
 struct RawNoteRef {
@@ -1424,12 +1490,136 @@ struct ParsedXhtml {
     note_refs: Vec<RawNoteRef>,
     /// Index of the block that each element with an ID starts in, or right before.
     starts: HashMap<String, usize>,
-    /// Letters in parts left out on purpose.
-    skipped_letters: usize,
+    /// What is in parts left out on purpose.
+    skipped: Shown,
+    /// Pictures come across outside those parts, kept or lost.
+    pictures_met: usize,
+    /// Why each picture that is lost could not be kept.
+    lost_pictures: Vec<String>,
+}
+
+impl ParsedXhtml {
+    /// A page that is nothing but a picture.
+    fn of_picture(asset_ref: String) -> Self {
+        Self {
+            head_title: None,
+            blocks: vec![RawBlock::picture(asset_ref, None)],
+            note_refs: Vec::new(),
+            starts: HashMap::new(),
+            skipped: Shown::default(),
+            pictures_met: 1,
+            lost_pictures: Vec::new(),
+        }
+    }
+}
+
+/// How much a reader would see of some part of a book.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Shown {
+    letters: usize,
+    pictures: usize,
+}
+
+impl Shown {
+    fn set_aside(self) -> LeftOutReason {
+        let Self { letters, pictures } = self;
+        LeftOutReason::SetAside { letters, pictures }
+    }
 }
 
 fn kept_letters(blocks: &[RawBlock]) -> usize {
     blocks.iter().map(|block| letters(&block.text)).sum()
+}
+
+fn kept_pictures(blocks: &[RawBlock]) -> usize {
+    blocks.iter().filter(|block| block.kind == BlockKind::Figure).count()
+}
+
+/// The pictures of a book that are shown somewhere in it.
+#[derive(Default)]
+struct Pictures {
+    /// What each file holds, by the name it gets in `assets/`.
+    files: BTreeMap<String, Vec<u8>>,
+    /// That name, by the path in the EPUB.
+    names: HashMap<String, String>,
+}
+
+impl Pictures {
+    /// Reads the picture that a file in `dir` refers to, and gives its name in `assets/`; or says
+    /// why it cannot be kept.
+    fn keep<R: Read + Seek>(
+        &mut self,
+        archive: &mut ZipArchive<R>,
+        dir: &str,
+        href: &str,
+    ) -> Result<String, String> {
+        let href = href.trim();
+        if href.is_empty() {
+            return Err("it names no file".to_owned());
+        }
+        if href.get(..5).is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:")) {
+            return Err("it is written into the page, not a file of the book".to_owned());
+        }
+        if href.contains("://") || href.starts_with("//") {
+            return Err(format!("{href} is on the web, not in the book"));
+        }
+        let path = join_zip_path(dir, href.split(['#', '?']).next().unwrap_or(href));
+        // Links spell a space as `%20`, and the names of files mostly do not.
+        let decoded = percent_decode(&path);
+        let found = [path, decoded].into_iter().find(|path| archive.index_for_name(path).is_some());
+        let path = found.ok_or_else(|| format!("{href} is not in the book"))?;
+        if let Some(name) = self.names.get(&path) {
+            return Ok(name.clone());
+        }
+
+        let mut bytes = Vec::new();
+        archive
+            .by_name(&path)
+            .map_err(|err| err.to_string())
+            .and_then(|mut file| file.read_to_end(&mut bytes).map_err(|err| err.to_string()))
+            .map_err(|err| format!("{path} cannot be read ({err})"))?;
+        let extension = picture_extension(&bytes)
+            .ok_or_else(|| format!("{path} is not a kind of picture that a browser shows"))?;
+        let stem = Some(file_stem_slug(&path)).filter(|stem| !stem.is_empty());
+        let stem = stem.unwrap_or_else(|| "picture".to_owned());
+        let name = std::iter::once(format!("{stem}.{extension}"))
+            .chain((2..).map(|n| format!("{stem}-{n}.{extension}")))
+            .find(|name| !self.files.contains_key(name))
+            .expect("there is always another number");
+        self.files.insert(name.clone(), bytes);
+        self.names.insert(path, name.clone());
+        Ok(name)
+    }
+}
+
+/// Tells the kind of a picture by what is in it, since books get names and types wrong. None for
+/// one that browsers do not show, such as a TIFF, or that is encrypted.
+fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
+    let is_at = |at: usize, mark: &[u8]| bytes.get(at..).is_some_and(|rest| rest.starts_with(mark));
+    if is_at(0, b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if is_at(0, b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if is_at(0, b"GIF87a") || is_at(0, b"GIF89a") {
+        Some("gif")
+    } else if is_at(0, b"RIFF") && is_at(8, b"WEBP") {
+        Some("webp")
+    } else if is_at(4, b"ftypavif") {
+        Some("avif")
+    } else {
+        // Before its root there may be a declaration, comments, and a document type.
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
+        loop {
+            match reader.read_event().ok()? {
+                Event::Start(e) | Event::Empty(e) => {
+                    return (tag_name(e.name().as_ref()) == "svg").then_some("svg");
+                }
+                Event::Eof => return None,
+                _ => {}
+            }
+        }
+    }
 }
 
 /// Text being gathered into one block.
@@ -1448,6 +1638,8 @@ struct ActiveBlock {
     cite: Option<String>,
     page_milestone: Option<String>,
     pending_space: bool,
+    /// Pictures between its words, which come after it.
+    pictures: Vec<RawBlock>,
 }
 
 impl ActiveBlock {
@@ -1512,11 +1704,17 @@ fn letters(text: &str) -> usize {
     text.chars().filter(|c| c.is_alphanumeric()).count()
 }
 
-/// Letters an XHTML file shows outside its `head`. Counted apart from the block parser, so text
-/// the parser fails to place still shows up as lost.
-fn visible_letters(xhtml: &str) -> usize {
+/// Whether an element shows a picture from another file; `image` does so inside an `svg`.
+fn is_picture(tag: &str) -> bool {
+    matches!(tag, "img" | "image")
+}
+
+/// What an XHTML file shows outside its `head`. Counted apart from the block parser, so text and
+/// pictures that the parser fails to place still show up as lost.
+fn visible_in(xhtml: &str) -> Shown {
     let mut rest = xhtml;
     let mut count = 0;
+    let mut pictures = 0;
     while let Some(open) = rest.find('<') {
         count += letters(&unescape_html_entities(&rest[..open]));
         rest = &rest[open..];
@@ -1538,13 +1736,31 @@ fn visible_letters(xhtml: &str) -> usize {
         if let Some(raw) = rest[..end].strip_prefix("<![CDATA[") {
             count += letters(raw);
         }
+        let is_name = |c: char| c.is_alphanumeric() || c == ':';
+        let name = rest[1..].split(|c| !is_name(c)).next().unwrap_or_default();
+        pictures += usize::from(is_picture(&tag_name(name.as_bytes())));
         rest = &rest[end..];
     }
-    count + letters(&unescape_html_entities(rest))
+    Shown { letters: count + letters(&unescape_html_entities(rest)), pictures }
+}
+
+/// Keeps the picture at an address, and gives its name in `assets/` or says why it cannot.
+type KeepPicture<'a> = dyn FnMut(&str) -> Result<String, String> + 'a;
+
+/// An open element that draws a picture itself, unless one inside it does.
+struct Drawing {
+    /// The picture's own file; none for one drawn in the page.
+    href: Option<String>,
+    /// Pictures met before it.
+    met: usize,
 }
 
 /// Blocks gathered so far from one XHTML file, and where the parser stands in it.
-struct PageParser {
+struct PageParser<'a> {
+    keep_picture: &'a mut KeepPicture<'a>,
+    drawings: Vec<Drawing>,
+    pictures_met: usize,
+    lost_pictures: Vec<String>,
     in_hgroup: bool,
     blockquote_depth: usize,
     verse_depth: usize,
@@ -1564,7 +1780,7 @@ fn is_lines(text: &str) -> bool {
     text.contains('\n') && text.lines().all(|l| l.chars().count() <= LONGEST_LINE)
 }
 
-impl PageParser {
+impl PageParser<'_> {
     /// Starts a block at element `tag`, or at bare text when `tag` is empty.
     fn open(&mut self, tag: &str, etype: &str, html_id: Option<String>) {
         // Subtitles are paragraphs inside an `hgroup`.
@@ -1601,7 +1817,61 @@ impl PageParser {
             source_html_id,
             page_milestone: self.current_page.take(),
             pending_space: false,
+            pictures: Vec::new(),
         });
+    }
+
+    /// Places a picture. Text is never cut for one: it goes before a block that has no words yet,
+    /// and otherwise after it.
+    fn picture(&mut self, href: &str, alt: Option<String>) {
+        let asset = match (self.keep_picture)(href) {
+            Ok(asset) => asset,
+            Err(error) => return self.lost_pictures.push(error),
+        };
+        let alt = alt.map(|alt| collapse_ws(&alt)).filter(|alt| !alt.is_empty());
+        let picture = RawBlock::picture(asset, alt);
+        match &mut self.active {
+            Some(blk) if !blk.text.is_empty() => blk.pictures.push(picture),
+            _ => self.blocks.push(picture),
+        }
+    }
+
+    /// Takes the picture that an element shows, if it does.
+    fn picture_tag(&mut self, tag: &str, e: &BytesStart<'_>) {
+        if is_picture(tag) {
+            self.pictures_met += 1;
+            let href = attr_value(e, b"src").or_else(|| attr_value_local(e, b"href"));
+            self.picture(&href.unwrap_or_default(), attr_value(e, b"alt"));
+        }
+    }
+
+    /// Notes an element that may turn out to be a picture once it closes.
+    fn open_drawing(&mut self, tag: &str, e: &BytesStart<'_>) {
+        let is_image = || attr_value(e, b"type").is_some_and(|t| t.starts_with("image/"));
+        let href = match tag {
+            "svg" => None,
+            "object" if is_image() => Some(attr_value(e, b"data").unwrap_or_default()),
+            _ => return,
+        };
+        self.drawings.push(Drawing { href, met: self.pictures_met });
+    }
+
+    fn close_drawing(&mut self, tag: &str) {
+        let is_open = |drawing: &Drawing| drawing.href.is_none() == (tag == "svg");
+        if !matches!(tag, "svg" | "object") || !self.drawings.last().is_some_and(is_open) {
+            return;
+        }
+        let Some(Drawing { href, met }) = self.drawings.pop() else { return };
+        if self.pictures_met > met {
+            return; // The picture inside stands for it.
+        }
+        match href {
+            Some(href) => self.picture(&href, None),
+            None if self.drawings.is_empty() => {
+                self.lost_pictures.push("it is drawn in the page, not a file of the book".to_owned());
+            }
+            None => {}
+        }
     }
 
     fn text(&mut self, text: &str) {
@@ -1687,7 +1957,10 @@ impl PageParser {
             cite: done.cite,
             page_milestone: done.page_milestone,
             source_html_id: done.source_html_id,
+            asset_ref: None,
+            alt: None,
         });
+        self.blocks.append(&mut done.pictures);
     }
 
     fn start_tag(&mut self, tag: &str, e: &BytesStart<'_>) {
@@ -1742,6 +2015,8 @@ impl PageParser {
         if tag == "br" {
             self.line_break();
         }
+        self.picture_tag(tag, e);
+        self.open_drawing(tag, e);
         // Inline marks and note links inside the open block.
         if let Some(blk) = &mut self.active {
             if let Some(mk) = inline_mark_for_tag(tag, &etype, blk.kind) {
@@ -1757,6 +2032,7 @@ impl PageParser {
     }
 
     fn end_tag(&mut self, tag: &str) {
+        self.close_drawing(tag);
         if let Some(blk) = &mut self.active {
             if tag == "table" && blk.nested_tables > 0 {
                 blk.nested_tables -= 1;
@@ -1795,7 +2071,11 @@ impl PageParser {
     }
 }
 
-fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
+fn parse_xhtml_document<'a>(
+    xhtml: &str,
+    include_boilerplate: bool,
+    keep_picture: &'a mut KeepPicture<'a>,
+) -> ParsedXhtml {
     let mut reader = Reader::from_str(xhtml);
     reader.config_mut().check_end_names = false;
     reader.config_mut().allow_unmatched_ends = true;
@@ -1806,8 +2086,12 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
     let mut in_body = false;
     // Open elements inside a part that is left out on purpose.
     let mut skip_depth = 0usize;
-    let mut skipped_letters = 0usize;
+    let mut skipped = Shown::default();
     let mut page = PageParser {
+        keep_picture,
+        drawings: Vec::new(),
+        pictures_met: 0,
+        lost_pictures: Vec::new(),
         in_hgroup: false,
         blockquote_depth: 0,
         verse_depth: 0,
@@ -1838,6 +2122,7 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
                     }
                 } else if skip_depth > 0 {
                     skip_depth += usize::from(!is_void(&tag));
+                    skipped.pictures += usize::from(is_picture(&tag));
                 } else if in_body {
                     let etype = attr_value_local(&e, b"type").unwrap_or_default();
                     let is_type = |name: &str| etype.split_whitespace().any(|t| t == name);
@@ -1864,7 +2149,10 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
                     }
                 }
             }
-            Event::Empty(e) if in_body && skip_depth == 0 => {
+            Event::Empty(e) if in_body && skip_depth > 0 => {
+                skipped.pictures += usize::from(is_picture(&tag_name(e.name().as_ref())));
+            }
+            Event::Empty(e) if in_body => {
                 let tag = tag_name(e.name().as_ref());
                 if attr_value_local(&e, b"type")
                     .is_some_and(|t| t.split_whitespace().any(|t| t == "pagebreak"))
@@ -1882,13 +2170,16 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
                 if let Some(id) = attr_value(&e, b"id") {
                     page.starts.entry(id).or_insert(page.blocks.len());
                 }
+                page.picture_tag(&tag, &e);
+                page.open_drawing(&tag, &e);
+                page.close_drawing(&tag);
             }
             Event::Text(t) => {
                 let text = decode_xml_text(&t);
                 if in_title {
                     head_title.push_str(&text);
                 } else if skip_depth > 0 {
-                    skipped_letters += letters(&text);
+                    skipped.letters += letters(&text);
                 } else if in_body {
                     page.text(&text);
                 }
@@ -1923,7 +2214,9 @@ fn parse_xhtml_document(xhtml: &str, include_boilerplate: bool) -> ParsedXhtml {
         blocks: page.blocks,
         note_refs: page.note_refs,
         starts: page.starts,
-        skipped_letters,
+        skipped,
+        pictures_met: page.pictures_met,
+        lost_pictures: page.lost_pictures,
     }
 }
 
@@ -2083,6 +2376,27 @@ fn join_zip_path(base_dir: &str, href: &str) -> String {
         }
     }
     parts.join("/")
+}
+
+/// Reads `%20` and the like. What does not come out as text stays as it was.
+fn percent_decode(input: &str) -> String {
+    let mut out = Vec::with_capacity(input.len());
+    let mut rest = input.as_bytes();
+    while let [first, after @ ..] = rest {
+        let code = after.get(..2).filter(|_| *first == b'%');
+        let code = code.and_then(|hex| std::str::from_utf8(hex).ok());
+        match code.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                out.push(byte);
+                rest = &after[2..];
+            }
+            None => {
+                out.push(*first);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
 }
 
 fn resolve_href_with_fragment(base_dir: &str, current_zip_path: &str, href: &str) -> String {
@@ -2331,10 +2645,14 @@ mod tests {
         );
     }
 
+    fn no_pictures(_: &str) -> Result<String, String> {
+        panic!("the page has a picture")
+    }
+
     /// Texts of the blocks in one page's body, with a mark for those outside a paragraph tag.
     fn texts(body: &str) -> Vec<(bool, String)> {
         let xhtml = format!("<html><head><title>T</title></head><body>{body}</body></html>");
-        parse_xhtml_document(&xhtml, false)
+        parse_xhtml_document(&xhtml, false, &mut no_pictures)
             .blocks
             .into_iter()
             .map(|b| (b.prefix == "b", b.text))
@@ -2365,7 +2683,7 @@ mod tests {
              <p>Trailing break.<br/></p><p>{long}<br/>{long}</p><p>Prose.</p>"
         );
         let xhtml = format!("<html><head><title>T</title></head><body>{body}</body></html>");
-        let kinds: Vec<_> = parse_xhtml_document(&xhtml, false)
+        let kinds: Vec<_> = parse_xhtml_document(&xhtml, false, &mut no_pictures)
             .blocks
             .into_iter()
             .map(|b| (b.prefix, b.kind))
@@ -2486,7 +2804,7 @@ mod tests {
         assert!(first_words(&result).contains(&("chapter-3.h001", "Three")));
         let set_aside = LeftOut {
             file: "b.html".into(),
-            reason: LeftOutReason::SetAside { letters: "TwoPartoftwoSecond".len() },
+            reason: LeftOutReason::SetAside { letters: "TwoPartoftwoSecond".len(), pictures: 0 },
         };
         assert_eq!(result.report.left_out, [set_aside]);
         let wrong = ingest(book(&files, &contents), &[], &["chapter-9"]).unwrap_err();
@@ -2590,7 +2908,7 @@ mod tests {
         };
         let title_page = LeftOut {
             file: "titlepage.xhtml".into(),
-            reason: LeftOutReason::SetAside { letters: 5 },
+            reason: LeftOutReason::SetAside { letters: 5, pictures: 0 },
         };
 
         let whole = book("<html><body><p>Second.</p></body></html>");
@@ -2606,10 +2924,133 @@ mod tests {
         assert!(!library.exists());
     }
 
+    /// A book with the pictures and the rest of the files given besides its pages.
+    fn illustrated(pages: &[(&str, &str)], files: &[(&str, &[u8])]) -> IngestResult {
+        let mut zip = zip::ZipWriter::new_append(book(pages, &[])).unwrap();
+        for (name, bytes) in files {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        ingest(zip.finish().unwrap(), &[], &[]).unwrap()
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and so on";
+
+    #[test]
+    fn pictures_are_kept_without_cutting_or_renumbering_the_text() {
+        let page = r#"<p>One.</p>
+            <p><img src="art/the%20map.png" alt=" The
+                map "/></p>
+            <p>Two <img src="art/seal.jpg"> goes on.</p>
+            <div class="plate"><svg><image xlink:href="art/plate.svg"/></svg></div>
+            <object type="image/png" data="art/the map.png">No picture</object>
+            <figure><img src="./more/map.png?x#y"/><figcaption>Another.</figcaption></figure>
+            <p>Three.</p>"#;
+        let plate = br#"<?xml version="1.0"?><!-- drawn --><svg xmlns="x"><path/></svg>"#;
+        let files: [(&str, &[u8]); 4] = [
+            ("art/the map.png", PNG),
+            ("art/seal.jpg", b"\xff\xd8\xff\xe0"),
+            ("art/plate.svg", plate),
+            ("more/map.png", b"GIF89a"), // Its name is wrong.
+        ];
+        let result = illustrated(&[("one.html", page)], &files);
+        let blocks: Vec<_> = result
+            .doc
+            .blocks
+            .iter()
+            .map(|b| (b.id.as_str(), b.asset_ref.as_deref().unwrap_or(&b.text)))
+            .collect();
+        assert_eq!(
+            blocks,
+            [
+                ("one.p001", "One."),
+                ("one.f001", "the-map.png"),
+                ("one.p002", "Two goes on."),
+                ("one.f002", "seal.jpg"),
+                ("one.f003", "plate.svg"),
+                ("one.b001", "No picture"),
+                ("one.f004", "the-map.png"),
+                ("one.f005", "map.gif"),
+                ("one.b002", "Another."),
+                ("one.p003", "Three."),
+            ]
+        );
+        assert_eq!(result.doc.blocks[1].alt.as_deref(), Some("The map"));
+        assert_eq!(result.doc.blocks[1].kind, BlockKind::Figure);
+        assert_eq!(result.assets.len(), 4, "a picture shown twice is stored once");
+        assert_eq!(result.assets["the-map.png"], PNG);
+        assert_eq!((result.report.pictures, result.report.left_out), (5, vec![]));
+    }
+
+    #[test]
+    fn files_of_the_same_name_get_names_of_their_own() {
+        let page = r#"<img src="a/1.png"/><img src="b/1.png"/><img src="карта.png"/>"#;
+        let files = [("a/1.png", PNG), ("b/1.png", PNG), ("карта.png", PNG)];
+        let result = illustrated(&[("one.html", page)], &files);
+        let names: Vec<_> = result.assets.keys().map(String::as_str).collect();
+        assert_eq!(names, ["1-2.png", "1.png", "picture.png"]);
+    }
+
+    #[test]
+    fn the_report_names_every_picture_left_out() {
+        let cover = r#"<img src="a.png"/>"#;
+        let page = r#"<p>Text.</p><img src="gone.png"/><img src="scan.tif"/><img src="https://x.org/a.png"/>
+            <img src="DATA:image/png;base64,AAAA"/><svg><path/></svg><nav><img src="a.png"/></nav>
+            <!-- <img src="a.png"/> --><img/>"#;
+        let broken = r#"<p>Text.</p><!--><p><img src="a.png"/></p>"#;
+        let files: [(&str, &[u8]); 2] = [("a.png", PNG), ("scan.tif", b"II*\0")];
+        let pages = [("cover.html", cover), ("one.html", page), ("two.html", broken)];
+        let result = illustrated(&pages, &files);
+        assert_eq!((result.report.pictures, result.report.lost_pictures()), (0, 7));
+        assert!(result.assets.is_empty());
+        let left_out: Vec<String> = result
+            .report
+            .left_out
+            .iter()
+            .map(|part| match &part.reason {
+                LeftOutReason::LostPicture { error } => format!("{}: {error}", part.file),
+                reason => format!("{}: {reason:?}", part.file),
+            })
+            .collect();
+        assert_eq!(
+            left_out,
+            [
+                "cover.html: SetAside { letters: 0, pictures: 1 }",
+                "one.html: Trimmed { letters: 0, pictures: 1 }",
+                "one.html: gone.png is not in the book",
+                "one.html: scan.tif is not a kind of picture that a browser shows",
+                "one.html: https://x.org/a.png is on the web, not in the book",
+                "one.html: it is written into the page, not a file of the book",
+                "one.html: it is drawn in the page, not a file of the book",
+                "one.html: it names no file",
+                "two.html: it comes after a fault in the file",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picture_can_be_a_page_and_goes_with_its_section() {
+        let pages = [("map.html", r#"<img src="a.png"/>"#), ("one.html", r#"<p>Text.</p><img src="b.png"/>"#)];
+        let files = [("a.png", PNG), ("b.png", PNG)];
+        let whole = illustrated(&pages, &files);
+        let ids: Vec<_> = whole.doc.manifest.outline.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, ["map", "one"]);
+
+        let mut zip = zip::ZipWriter::new_append(book(&pages, &[])).unwrap();
+        for (name, bytes) in files {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let without = ingest(zip.finish().unwrap(), &[], &["map"]).unwrap();
+        assert_eq!(without.assets.keys().collect::<Vec<_>>(), ["b.png"]);
+        let reason = LeftOutReason::SetAside { letters: 0, pictures: 1 };
+        assert_eq!(without.report.left_out, [LeftOut { file: "map.html".into(), reason }]);
+    }
+
     #[test]
     fn marks_notes_and_pages_survive_in_unwrapped_text() {
         let page = r##"<html xmlns:epub="x"><body><span epub:type="pagebreak" title="7"/><div><i>Was</i> there<a epub:type="noteref" href="n.xhtml#n1">1</a></div></body></html>"##;
-        let parsed = parse_xhtml_document(page, false);
+        let parsed = parse_xhtml_document(page, false, &mut no_pictures);
         let block = &parsed.blocks[0];
         assert_eq!((block.text.as_str(), block.page_milestone.as_deref()), ("Was there1", Some("7")));
         assert_eq!(&block.text[block.inline_marks[0].start..block.inline_marks[0].end], "Was");

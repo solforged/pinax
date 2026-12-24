@@ -23,7 +23,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
         doc.json          # DocManifest (schema: 1)
         blocks.jsonl      # Ordered Block records
         places.jsonl      # Optional PlaceRow records: where work addresses fall in the text
-        assets/           # Optional figures or PDF page facsimiles
+        assets/           # Optional pictures of figures, or PDF page facsimiles
   overlays/
     <overlay_id>/
       overlay.json      # OverlayManifest (schema: 1)
@@ -102,7 +102,10 @@ Each line is one immutable semantic block in strictly increasing `ord` order (`0
 | `inline_marks` | `InlineMark[]` | No | Inline formatting spans (`italic`, `bold`, `small_caps`, `code`, `superscript`) using UTF-8 byte offsets `[start, end)` |
 | `cite` | `string?` | No | Optional canonical citation anchor (e.g. `Il. 1.1`, `Thesis I`) |
 | `page_milestone` | `string?` | No | Optional print page marker preserved from source |
-| `asset_ref` | `string?` | No | Relative path under `assets/` for `figure` or PDF page facsimile |
+| `asset_ref` | `string?` | No | Relative path under `assets/` for `figure` or PDF page facsimile. A `figure` always has one |
+| `alt` | `string?` | No | What a `figure` shows, in the words its source gives for those who cannot see it. It is no part of the text |
+
+A **figure** is a block of its own, and its `text` is empty: a caption is the paragraph beside it. An ingestor never cuts text for a picture. One that stands between the words of a paragraph comes after it, and one before its first word comes before it. Figures are numbered apart from the text (`chapter-3.f001`), so that a book imported again with its pictures keeps the ids it had. A section with only headings and figures is no chapter (§7.1).
 
 All string offsets (`start`, `end`) across Pinax v1 are half-open UTF-8 byte ranges `[start, end)` aligned on valid UTF-8 character boundaries.
 
@@ -183,7 +186,11 @@ Replacing the text of a version is an explicit act. The version keeps its `editi
 
 Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. A version goes back only while its work and the version it was lined up with are in the library. If it has another text by then, that one is set aside in turn. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
 
+The `assets/` of a version go wherever its text does.
+
 An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
+
+It accounts for pictures too, those left out on purpose and those it cannot keep, with the reason for each. A lost picture does not stop a book from being written. `pinax ingest` keeps the kinds that browsers show (PNG, JPEG, GIF, WebP, AVIF and SVG), told by what is in the file. It cannot keep one that is drawn in the page itself, is on the web, or is missing from the book. It does not see pictures that only a style sheet names.
 
 ## 4. Dual-key standoff anchors
 
@@ -440,7 +447,7 @@ Positions come from `block_id` in the loaded document; `ord` records where it wa
 `resolve_reading_position(work_id, edition_id, open_section)` gives the mark as a block of that version, when it was last moved, whether the open chapter is ahead of the reader, and `limit`, the reading cursor for §5.4. `limit` counts blocks of the base version. A client passes it back as it is; it never works one out from what is on screen.
 - With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
 - Otherwise `limit` is the mark, so skipping ahead reveals nothing.
-- Front matter before the first chapter always counts as read. A section holding only headings is a part divider, not a chapter.
+- Front matter before the first chapter always counts as read. A section holding only headings, or headings and figures, is a part divider, not a chapter.
 
 ### 7.2 Names in more than one book
 
@@ -494,6 +501,7 @@ Each of these takes an optional `edition_id`, the version being read; without on
   - Whatever was anchored in another version appears at the matching passage (§4).
 - `resolve_passage(work_id, locator, window)` → `PassageView` returning the target block plus `window` surrounding blocks before and after.
 - `open_work(work_id, …)` → `DocView`: a section to read, alone or beside other versions (§3.5).
+- `read_asset(work_id, edition_id, asset_ref)` → the bytes of a picture. A book is not to be trusted with the reader's page, so an SVG is only ever shown as an image and never opened as a document of the same site.
 
 Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
 
@@ -548,4 +556,5 @@ A work fails validation if any of the following hold:
 8. `base` names a version that is not there, or a `work_id` or `edition_id` differs from its directory name.
 9. `block_count` differs from the number of blocks.
 10. `places.jsonl` names a missing block, has an offset out of bounds, off a character boundary, or not increasing, has an address without one value per level or the same address twice, or exists without `places` in `doc.json`.
-11. A work without `levels` has a place whose address is not a block id of the base version, or an aligned version's `via` is not a version of the work.
+11. A `figure` has no `asset_ref`, or an `asset_ref` is not a path under `assets/`.
+12. A work without `levels` has a place whose address is not a block id of the base version, or an aligned version's `via` is not a version of the work.

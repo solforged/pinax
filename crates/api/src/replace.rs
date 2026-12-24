@@ -65,12 +65,15 @@ pub fn replace_text(
         .filter(|manifest| is_set_apart(work, manifest))
         .map(|manifest| manifest.edition_id.clone())
         .collect();
-    let bring_notes = || match &book.notes_overlay {
-        None => Ok(()),
-        Some(notes) => match write_overlay(store.library_root(), notes) {
-            Ok(_) => Ok(()),
-            Err(err) => Err(StoreError::Unreadable(err.to_string())),
-        },
+    let bring_notes = || {
+        store.write_assets(&texts[0].0.manifest, &book.assets)?;
+        match &book.notes_overlay {
+            None => Ok(()),
+            Some(notes) => match write_overlay(store.library_root(), notes) {
+                Ok(_) => Ok(()),
+                Err(err) => Err(StoreError::Unreadable(err.to_string())),
+            },
+        }
     };
     let removed = store
         .swap_text(library, &work.record, &texts, Utc::now(), bring_notes)
@@ -191,8 +194,9 @@ fn is_set_apart(work: &Work, manifest: &DocManifest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::add::tests::epub;
-    use crate::add::{AddBookReq, add_book};
+    use crate::add::tests::{epub, illustrated};
+    use crate::add::{AddBookReq, add_book, check_book};
+    use crate::router::answer_api;
     use pinax_protocol::{SCHEMA_VERSION, UserEvent};
     use serde_json::json;
     use std::collections::BTreeMap;
@@ -214,6 +218,101 @@ mod tests {
             }
         }
         found
+    }
+
+    #[test]
+    fn pictures_come_with_their_text_wherever_it_goes() {
+        let temp = std::env::temp_dir().join(format!("pinax-pictures-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let mut library = store.load_placed().unwrap();
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n one";
+        const OTHER: &[u8] = b"\x89PNG\r\n\x1a\n two";
+        let map = r#"<p><img src="map.png" alt="A map"/></p>"#;
+        let one = format!("{FIRST}{map}{SECOND}");
+        let two = format!("{THIRD}<img src=\"gone.png\"/>");
+        let chapters = [("One", one.as_str()), ("Two", two.as_str())];
+        let file = illustrated("Voyage", "Ann Smith", &chapters, &[("map.png", PNG)]);
+
+        let check = check_book(&library, &file, None).ok().unwrap();
+        let check = serde_json::to_value(check).unwrap();
+        assert_eq!(check["lost_pictures"], json!(["ch2.xhtml: gone.png is not in the book"]));
+        assert_eq!(check["is_incomplete"], false);
+        assert_eq!(check["sections"][0]["pictures"], 1);
+
+        let mut add = |file: &[u8], work: serde_json::Value, translator: &str| {
+            let req: AddBookReq = serde_json::from_value(json!({
+                "work": work, "language": "en", "translators": [translator], "published": "",
+                "leave_out": [], "accept_lost": false,
+            }))
+            .unwrap();
+            assert!(add_book(&mut library, &store, "test-host", file, req).is_ok());
+        };
+        let new_work = json!({
+            "kind": "new", "title": "Voyage", "authors": ["Homer"], "language": "", "written": "",
+        });
+        add(&file, new_work, "Ann Smith");
+        // A version without the picture still lines up, paragraph by paragraph.
+        let plain = [("One", &*format!("{FIRST}{SECOND}")), ("Two", THIRD)]
+            .map(|(title, text)| (title, text.to_owned()));
+        let plain: Vec<_> = plain.iter().map(|(title, text)| (*title, text.as_str())).collect();
+        let existing = json!({ "kind": "existing", "work_id": "voyage" });
+        add(&epub("Voyage", "Bo Jones", &plain), existing, "Bo Jones");
+
+        let get = |library: &mut LibraryState, path: &str| {
+            let resp = answer_api(library, &store, "test-host", "GET", path, b"");
+            (resp.status, resp.content_type, resp.body)
+        };
+        let picture = "/api/v1/assets/voyage/smith/map.png?v=1";
+        assert_eq!(get(&mut library, picture), (200, "image/png", PNG.to_vec()));
+        for path in [
+            "voyage/smith/gone.png",
+            "voyage/smith/doc.json",
+            "voyage/smith/../map.png",
+            "voyage/smith/%2e%2e/assets/map.png",
+            "../docs/voyage/smith/map.png",
+            "voyage/smith",
+            "",
+        ] {
+            assert_eq!(get(&mut library, &format!("/api/v1/assets/{path}")).0, 404, "{path}");
+        }
+
+        let (_, _, body) = get(&mut library, "/api/v1/docs/voyage?edition=smith&beside=jones");
+        let view: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let figure = &view["blocks"][2];
+        assert_eq!((&figure["kind"], &figure["alt"]), (&json!("figure"), &json!("A map")));
+        let cells = |row: &serde_json::Value| -> Vec<Vec<String>> {
+            let ids = |cell: &serde_json::Value| {
+                let pieces = cell.as_array().unwrap().iter();
+                pieces.map(|piece| piece["block_id"].as_str().unwrap().to_owned()).collect()
+            };
+            row["cells"].as_array().unwrap().iter().map(ids).collect()
+        };
+        let rows: Vec<_> = view["beside"]["rows"].as_array().unwrap().iter().map(cells).collect();
+        assert_eq!(
+            rows[1..3],
+            [
+                [vec!["chapter-1.p001", "chapter-1.f001"], vec!["chapter-1.p001"]],
+                [vec!["chapter-1.p002"], vec!["chapter-1.p002"]],
+            ]
+        );
+
+        // The picture goes with a text that is replaced, and comes back with it.
+        let before = files(&temp.join("docs"));
+        let replacement = illustrated("Voyage", "Ann Smith", &chapters, &[("map.png", OTHER)]);
+        let req = ReplaceReq {
+            work_id: "voyage".into(),
+            edition_id: "smith".into(),
+            leave_out: BTreeSet::new(),
+            accept_lost: false,
+        };
+        let replaced = replace_text(&mut library, &store, &replacement, &req).ok().unwrap();
+        assert_eq!(get(&mut library, picture).2, OTHER);
+        put_back(&library, &store, &replaced.removed.unwrap()).unwrap();
+        library = store.load_placed().unwrap();
+        assert_eq!(files(&temp.join("docs")), before);
+        assert_eq!(get(&mut library, picture).2, PNG);
+        let _ = fs::remove_dir_all(&temp);
     }
 
     #[test]

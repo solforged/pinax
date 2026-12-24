@@ -1,5 +1,6 @@
 import { type PassageLink, wirePassageLinks } from "./links";
 import { escapeHtml } from "./markdown";
+import { loadPictures, renderPicture } from "./pictures";
 import { describeUse, isAboutRow, linkToQuote, quoteColumns, shortName } from "./quotes";
 import { isTabbed, renderTable } from "./tables";
 import type { TooltipStack } from "./tooltips";
@@ -204,7 +205,9 @@ function renderVersionHeads(doc: DocView, texts: TextView[]): string {
 
 /** The work's title where it begins, and the chapter's unless its text has a heading of its own. */
 function renderHeader(doc: DocView): string {
-  const chapter = doc.blocks[0]?.kind === "heading" ? null : doc.active_section_title;
+  // An ornament may stand above the heading.
+  const first = doc.blocks.find((block) => block.kind !== "figure");
+  const chapter = first?.kind === "heading" ? null : doc.active_section_title;
   if (doc.prev_section) {
     return chapter
       ? `<header class="book-header"><h1 class="chapter-title">${escapeHtml(chapter)}</h1></header>`
@@ -232,7 +235,10 @@ function renderPiece(text: TextView, piece: Piece, isLeading: boolean, margin = 
   const inner = isTable
     ? renderTable(block.text, render, piece.start, piece.end)
     : render(piece.start, piece.end);
-  const tag = isTable
+  const picture = block.asset_ref
+    ? renderPicture(text.manifest, block, text.manifest.source_sha256)
+    : "";
+  const tag = isTable || picture
     ? "div"
     : block.kind === "heading"
       ? "h2"
@@ -245,6 +251,7 @@ function renderPiece(text: TextView, piece: Piece, isLeading: boolean, margin = 
   return `
     <div class="doc-block kind-${block.kind}" data-edition="${escapeHtml(text.manifest.edition_id)}" data-block-id="${escapeHtml(block.id)}" data-start="${piece.start}"${place}>
       ${margin}
+      ${picture}
       <${tag} class="block-text">${inner}</${tag}>
     </div>`;
 }
@@ -421,6 +428,7 @@ export function renderDocument(
     </div>
     ${renderPager(doc)}
   `;
+  loadPictures(container);
   const stopLayout = doc.beside
     ? layOutBeside(container.querySelector<HTMLElement>(".page")!, texts.length)
     : undefined;

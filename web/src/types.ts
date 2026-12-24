@@ -275,7 +275,10 @@ export interface Block {
   inline_marks?: InlineMark[];
   cite?: string | null;
   page_milestone?: string | null;
+  /** The file a figure shows. */
   asset_ref?: string | null;
+  /** What a figure shows, for those who cannot see it. */
+  alt?: string | null;
 }
 
 export interface DocManifest {
@@ -761,11 +764,13 @@ export interface BookCheck {
   authors: string[];
   language: string;
   translators: string[];
-  sections: { id: string; title: string; level: number; words: number }[];
+  sections: { id: string; title: string; level: number; words: number; pictures: number }[];
   /** Files left out on purpose, such as a title page. */
   set_aside: string[];
   /** Text that cannot be read; `letters` is null for a whole file. */
   lost: { file: string; letters: number | null }[];
+  /** Each picture that has to be left out: the page it is on, and why it cannot be kept. */
+  lost_pictures: string[];
   /** So much is lost that the reader has to agree to it. */
   is_incomplete: boolean;
   names: { label: string; mentions: number }[];
