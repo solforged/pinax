@@ -45,6 +45,17 @@ const TICK_PX = 56;
 /** How long a life is drawn whose end is not given, unless it would go on past today. */
 const OPEN_LIFE = 80;
 
+/** The longest name that the column beside the years has room for. */
+const LONGEST_NAME = 20;
+
+/** Shortens given names to initials where the surname would otherwise be cut off. */
+function fitName(name: string): string {
+  if (name.length <= LONGEST_NAME) return name;
+  const words = name.split(" ");
+  const last = words.pop()!;
+  return [...words.map((word) => word.replace(/^(\p{Lu})\p{L}+$/u, "$1.")), last].join(" ");
+}
+
 function middle({ from, to }: Years): number {
   return (from + to) / 2;
 }
@@ -200,7 +211,7 @@ function renderRow(
   const dates = person.lifetime?.display ?? sayWritten(works.map(({ work }) => work));
   return `
     <li class="${state}">
-      <a href="${escapeHtml(isChosen ? hrefOfLives() : hrefOfLives(person))}"${isChosen ? ' aria-current="true"' : ""} title="${escapeHtml(`${person.name}, ${dates}`)}">${escapeHtml(person.short_name)}<span class="visually-hidden">, ${escapeHtml(dates)}</span></a>
+      <a href="${escapeHtml(isChosen ? hrefOfLives() : hrefOfLives(person))}"${isChosen ? ' aria-current="true"' : ""} title="${escapeHtml(`${person.name}, ${dates}`)}">${escapeHtml(fitName(person.short_name))}<span class="visually-hidden">, ${escapeHtml(dates)}</span></a>
       <div class="track" aria-hidden="true">${bar}${rings.join("")}${dots.join("")}</div>
     </li>`;
 }

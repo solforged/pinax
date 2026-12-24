@@ -240,6 +240,33 @@ test("selected words become a note, which can be deleted and brought back", asyn
   await pinax.see(".note-list", "Begin here");
 });
 
+test("words chosen by touch can be noted, without a mouse", async () => {
+  await using pinax = await Pinax.open(`#read/${THESES}`);
+  await pinax.see(".book-title", "Theses on Feuerbach");
+  await pinax.ask(() => {
+    const text = document.querySelector("#reader-col .block-text")!;
+    text.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    getSelection()!.selectAllChildren(text);
+  });
+  await pinax.see("#selection-bar", "The chief defect");
+});
+
+test("a book opens again where the reader was in it", async () => {
+  await using pinax = await Pinax.open(`#read/${THESES}`);
+  // Short enough that the text has to scroll.
+  await pinax.resize(360, 400);
+  await pinax.see(".book-title", "Theses on Feuerbach");
+  const topOfLast = (): Promise<number | undefined> =>
+    pinax.ask(() => [...document.querySelectorAll(".doc-block")].at(-1)?.getBoundingClientRect().top);
+  await pinax.ask(() => window.scrollTo(0, 500));
+  const before = (await topOfLast())!;
+  await pinax.reload();
+  await pinax.until("the text is where it was", async () => {
+    const after = await topOfLast();
+    return after !== undefined && Math.abs(after - before) < 3;
+  });
+});
+
 test("a draft is approved, put into the reader's words, and taken back", async () => {
   await using pinax = await Pinax.open("#library");
   await pinax.click("[data-page=review]");

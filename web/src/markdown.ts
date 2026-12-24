@@ -21,8 +21,12 @@ export function renderProtocolMarkdown(md: string): string {
     return `\0${links.length - 1}\0`;
   });
   return formatInlineEmphasis(escapeHtml(text)).replace(
-    /\0(\d+)\0/g,
-    (_, i: string) => links[Number(i)]!,
+    /\0(\d+)\0([.,;:!?)’”]*)/g,
+    (_, i: string, after: string) => {
+      const link = links[Number(i)]!;
+      // Browsers may break a line after a button, which would leave a full stop on the next one.
+      return after ? `<span class="keep">${link}${after}</span>` : link;
+    },
   );
 }
 
