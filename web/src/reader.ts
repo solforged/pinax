@@ -47,6 +47,9 @@ interface Piece {
 /** How long a chapter's last block stays on screen before the chapter counts as finished. */
 const END_ON_SCREEN_MS = 3000;
 
+/** How long selected words stay the same before a finger counts as done with choosing them. */
+const SELECTED_BY_TOUCH_MS = 500;
+
 /** Columns narrower than this are hard to read, so the versions go below each other instead. */
 const MIN_COLUMN_PX = 160;
 const ADDRESS_COLUMN_PX = 56;
@@ -379,12 +382,15 @@ function layOutBeside(page: HTMLElement, columns: number): () => void {
       btn.setAttribute("aria-expanded", String(isOpen));
     });
   }
-  const resized = new ResizeObserver(([entry]) => {
-    const fits = entry!.contentRect.width >= ADDRESS_COLUMN_PX + columns * MIN_COLUMN_PX;
+  const layOut = (width: number): void => {
+    const fits = width >= ADDRESS_COLUMN_PX + columns * MIN_COLUMN_PX;
     if (page.dataset.layout === (fits ? "columns" : "stacked")) return;
     page.dataset.layout = fits ? "columns" : "stacked";
     for (const btn of buttons) btn.disabled = fits;
-  });
+  };
+  // At once, since the page is scrolled to the reader's place before an observer is told anything.
+  layOut(page.clientWidth);
+  const resized = new ResizeObserver(([entry]) => layOut(entry!.contentRect.width));
   resized.observe(page);
   return () => resized.disconnect();
 }
@@ -466,7 +472,7 @@ export function renderDocument(
     });
   });
 
-  const onMouseUp = (): void => {
+  const annotateSelection = (): void => {
     const sel = window.getSelection();
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
@@ -505,7 +511,20 @@ export function renderDocument(
       exact,
     });
   };
-  container.addEventListener("mouseup", onMouseUp);
+  container.addEventListener("mouseup", annotateSelection);
+
+  // Holding a finger on a word selects it, and so does dragging the ends, without a `mouseup`.
+  let isTouching = false;
+  let selectionTimer: number | undefined;
+  const onPointerDown = (ev: PointerEvent): void => {
+    isTouching = ev.pointerType !== "mouse";
+  };
+  const onSelectionChange = (): void => {
+    window.clearTimeout(selectionTimer);
+    if (isTouching) selectionTimer = window.setTimeout(annotateSelection, SELECTED_BY_TOUCH_MS);
+  };
+  container.addEventListener("pointerdown", onPointerDown);
+  document.addEventListener("selectionchange", onSelectionChange);
 
   // One element per piece, in reading order; a block cut into pieces has several.
   const leading = [...container.querySelectorAll<HTMLElement>(".doc-block[data-ord]")];
@@ -549,6 +568,9 @@ export function renderDocument(
     window.clearTimeout(endTimer);
     stopLayout?.();
     observer.disconnect();
-    container.removeEventListener("mouseup", onMouseUp);
+    container.removeEventListener("mouseup", annotateSelection);
+    container.removeEventListener("pointerdown", onPointerDown);
+    document.removeEventListener("selectionchange", onSelectionChange);
+    window.clearTimeout(selectionTimer);
   };
 }

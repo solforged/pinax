@@ -3196,6 +3196,7 @@ label.version-choice:has(:disabled) {
   background: rgba(217, 169, 64, 0.28);
   color: inherit;
   border-radius: 2px;
+  margin: 0 -1px;
   padding: 0 1px;
 }
 
@@ -3670,6 +3671,7 @@ div:has(> .text-table) {
 .anchor-span {
   cursor: pointer;
   border-radius: 2px;
+  margin: 0 -1px;
   padding: 0 1px;
   text-decoration: underline;
   text-decoration-thickness: 1.5px;
@@ -3867,7 +3869,7 @@ div:has(> .text-table) {
 
 .timeline-list {
   list-style: none;
-  margin: 0;
+  margin: 0 0 0 4px; /* The panel cuts off what is left of it, as half of each dot would be. */
   padding: 0 0 0 0.9rem;
   border-left: 2px solid var(--rule);
   display: flex;
@@ -4350,10 +4352,19 @@ b.rail-card-title {
   font: inherit;
   background: none;
   border: none;
+  margin: 0 -1px;
   padding: 0 1px;
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.keep {
+  white-space: nowrap;
+}
+
+.keep > .proto-link {
+  white-space: normal;
 }
 
 .proto-node {
@@ -4441,6 +4452,15 @@ b.rail-card-title {
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
+}
+
+.tt-form-row .tt-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.tt-form-row .tt-actions {
+  flex: none;
 }
 
 .tt-feedback {
@@ -4825,6 +4845,9 @@ b.rail-card-title {
     width: 8px;
     margin-inline: 0;
   }
+  .version-heads > .version-actions {
+    position: static;
+  }
   .version-heads:not(.has-choice) {
     padding-block: 0.7rem;
   }
@@ -4861,8 +4884,21 @@ b.rail-card-title {
   .toc-col:not(.is-marking) .toc-item .toc-set {
     display: none;
   }
-  .rail-tab {
+  .rail-tab,
+  .tooltip-card :is(.tt-btn, .tt-action),
+  .selection-bar :is(.tt-btn, .tt-action) {
     min-height: 40px;
+  }
+  .tooltip-card :is(.tt-btn, .tt-action),
+  .selection-bar :is(.tt-btn, .tt-action) {
+    min-width: 40px;
+    align-content: center;
+    padding-inline: 0.6rem;
+    font-size: 0.76rem;
+    white-space: nowrap;
+  }
+  .tooltip-card .tt-actions {
+    flex-wrap: wrap;
   }
   .toc-sticky {
     position: static;

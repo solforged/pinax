@@ -90,10 +90,10 @@ export function renderRailPanel(
 
   const tabsHtml = `
     <div class="rail-tabs" role="tablist">
-      <button type="button" role="tab" class="rail-tab${state.activeTab === "context" ? " is-active" : ""}" data-tab="context">Context</button>
-      ${state.quotes ? `<button type="button" role="tab" class="rail-tab${state.activeTab === "quotes" ? " is-active" : ""}" data-tab="quotes">Quotes</button>` : ""}
-      <button type="button" role="tab" class="rail-tab${state.activeTab === "codex" ? " is-active" : ""}" data-tab="codex">Codex <span class="rail-count">${revealedCodex.length}</span></button>
-      <button type="button" role="tab" class="rail-tab${state.activeTab === "search" ? " is-active" : ""}" data-tab="search">Search</button>
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "context" ? " is-active" : ""}" aria-selected="${state.activeTab === "context"}" data-tab="context">Context</button>
+      ${state.quotes ? `<button type="button" role="tab" class="rail-tab${state.activeTab === "quotes" ? " is-active" : ""}" aria-selected="${state.activeTab === "quotes"}" data-tab="quotes">Quotes</button>` : ""}
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "codex" ? " is-active" : ""}" aria-selected="${state.activeTab === "codex"}" data-tab="codex">Codex <span class="rail-count">${revealedCodex.length}</span></button>
+      <button type="button" role="tab" class="rail-tab${state.activeTab === "search" ? " is-active" : ""}" aria-selected="${state.activeTab === "search"}" data-tab="search">Search</button>
     </div>
   `;
 

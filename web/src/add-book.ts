@@ -15,6 +15,9 @@ const collator = new Intl.Collator("en");
 const numbers = new Intl.NumberFormat("en");
 const percent = new Intl.NumberFormat("en", { style: "percent" });
 
+/** Nothing can be dropped on a phone. */
+const CHOOSE_FILE = `<span class="wide-only">Drop an EPUB here, or <u>choose a file</u></span><u class="narrow-only">Choose an EPUB</u>`;
+
 function count(n: number, one: string): string {
   return `${numbers.format(n)} ${one}${n === 1 ? "" : "s"}`;
 }
@@ -241,7 +244,7 @@ function openFile(library: LibraryOverview, task: FileTask): void {
     </header>
     <p class="add-problem" role="alert" hidden></p>
     <div class="add-body">
-      <label class="add-drop"><input type="file" class="visually-hidden" accept=".epub,application/epub+zip" /><span>Drop an EPUB here, or <u>choose a file</u></span></label>
+      <label class="add-drop"><input type="file" class="visually-hidden" accept=".epub,application/epub+zip" /><span>${CHOOSE_FILE}</span></label>
     </div>`;
   const find = <T extends HTMLElement>(selector: string): T => dialog.querySelector<T>(selector)!;
   const body = find(".add-body");
@@ -263,7 +266,7 @@ function openFile(library: LibraryOverview, task: FileTask): void {
       check = await api.checkBook(file, task.replaces);
     } catch (err) {
       drop.classList.remove("is-busy");
-      find(".add-drop span").innerHTML = "Drop an EPUB here, or <u>choose a file</u>";
+      find(".add-drop span").innerHTML = CHOOSE_FILE;
       find<HTMLInputElement>(".add-drop input").value = ""; // So the same file can be tried again.
       report(err);
       return;

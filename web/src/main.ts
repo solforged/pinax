@@ -139,6 +139,17 @@ const MENU_PX = 304;
 const places = new Map<string, number>();
 const LIBRARY_HASH = "#library";
 
+/** Where the reader was in a chapter: which part of the page is at the top, in any window size. */
+interface SavedPlace {
+  hash: string;
+  block: string;
+  /** How much of the block is above the top, from 0 to 1. */
+  past: number;
+}
+
+/** Holds the place in each work, for when the page or the app has been closed. */
+const placeKey = (workId: string): string => `pinax.place.${workId}`;
+
 /** Holds the hash of the last chapter opened, for the menu to go back to. */
 const LAST_READ_KEY = "pinax.last-read";
 
@@ -709,26 +720,24 @@ function showSelectionBar(sel: TextSelection): void {
     const answer = String(fd.get("answer") ?? "").trim();
     const tags = parseTags(String(fd.get("tags") ?? ""));
 
-    if (answer) {
-      await api.addCrystallize({
-        doc_id: sel.docId,
-        edition_id: sel.editionId,
-        block_id: sel.blockId,
-        start_byte: sel.startByte,
-        end_byte: sel.endByte,
-        question: note || `Note on "${sel.exact}"`,
-        answer,
-      });
-    } else {
-      await api.addHighlight({
-        doc_id: sel.docId,
-        edition_id: sel.editionId,
-        block_id: sel.blockId,
-        start_byte: sel.startByte,
-        end_byte: sel.endByte,
-        note: note || undefined,
-        tags,
-      });
+    const at = {
+      doc_id: sel.docId,
+      edition_id: sel.editionId,
+      block_id: sel.blockId,
+      start_byte: sel.startByte,
+      end_byte: sel.endByte,
+    };
+    try {
+      if (answer) {
+        const question = note || `Note on "${sel.exact}"`;
+        await api.addCrystallize({ ...at, question, answer });
+      } else {
+        await api.addHighlight({ ...at, note: note || undefined, tags });
+      }
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      selectionBar.querySelector("#sel-copy-status")!.textContent = `Could not save it: ${why}`;
+      return;
     }
     selectionBar.hidden = true;
     window.getSelection()?.removeAllRanges();
@@ -758,15 +767,61 @@ async function jumpToPassage(workId: string, locator: string): Promise<void> {
   await openWork(workId, undefined, { focus: locator });
 }
 
-/** The first block of the leading text still on screen, unless the reader is at the top. */
-function blockAtTop(): string | undefined {
-  const topbarPx = 60;
-  if (window.scrollY < topbarPx) return undefined;
+const TOPBAR_PX = 60;
+
+/** How far down the window the text starts, below the bar and the names of the versions. */
+function topOfText(): number {
   const heads = readerCol.querySelector(".version-heads")!.getBoundingClientRect();
-  const from = Math.max(topbarPx, heads.bottom + 4);
-  const blocks = readerCol.querySelectorAll<HTMLElement>(".doc-block[data-ord]");
-  const top = [...blocks].find((el) => el.getBoundingClientRect().bottom > from);
-  return top?.dataset.blockId;
+  return Math.max(TOPBAR_PX, heads.bottom + 4);
+}
+
+/** The first piece of the leading text still on screen, unless the reader is at the top. */
+function pieceAtTop(): HTMLElement | undefined {
+  if (window.scrollY < TOPBAR_PX) return undefined;
+  const from = topOfText();
+  const pieces = readerCol.querySelectorAll<HTMLElement>(".doc-block[data-ord]");
+  return [...pieces].find((el) => el.getBoundingClientRect().bottom > from);
+}
+
+function blockAtTop(): string | undefined {
+  return pieceAtTop()?.dataset.blockId;
+}
+
+/** Every piece of a block, which is cut into several beside another version. */
+function piecesOf(blockId: string): HTMLElement[] {
+  const wanted = `.doc-block[data-ord][data-block-id="${CSS.escape(blockId)}"]`;
+  return [...readerCol.querySelectorAll<HTMLElement>(wanted)];
+}
+
+/** Keeps the place in the open chapter for after the page or the app is closed. */
+function savePlace(): void {
+  if (root.dataset.view !== "read" || !state.doc) return;
+  const key = placeKey(state.doc.manifest.work_id);
+  const block = blockAtTop();
+  if (block === undefined) {
+    localStorage.removeItem(key);
+    return;
+  }
+  const pieces = piecesOf(block);
+  const { top } = pieces[0]!.getBoundingClientRect();
+  const { bottom } = pieces.at(-1)!.getBoundingClientRect();
+  const past = Math.max(0, (topOfText() - top) / (bottom - top));
+  const place: SavedPlace = { hash: hashOf(state.doc), block, past };
+  localStorage.setItem(key, JSON.stringify(place));
+}
+
+/** Goes to the place kept for a chapter, if it is the one the reader was in. */
+async function returnToSavedPlace(doc: DocView): Promise<void> {
+  const saved = localStorage.getItem(placeKey(doc.manifest.work_id));
+  const place = saved ? (JSON.parse(saved) as SavedPlace) : null;
+  if (place?.hash !== hashOf(doc)) return;
+  await document.fonts.ready; // The text changes height when its font arrives.
+  const pieces = piecesOf(place.block);
+  if (state.doc !== doc || root.dataset.view !== "read" || pieces.length === 0) return;
+  if (window.scrollY > 0) return; // The reader has moved on by themselves.
+  const top = pieces[0]!.getBoundingClientRect().top;
+  const bottom = pieces.at(-1)!.getBoundingClientRect().bottom;
+  window.scrollTo({ top: top + place.past * (bottom - top) - topOfText() });
 }
 
 /** Changes the versions on screen without losing the reader's place. */
@@ -840,7 +895,10 @@ function drawColumns(doc: DocView): void {
 function rememberPlace(): void {
   if (root.dataset.view === "library") rememberPlaceInList();
   if (root.dataset.view !== "read") places.set(pageHash, window.scrollY);
-  else if (state.doc) places.set(hashOf(state.doc), window.scrollY);
+  else if (state.doc) {
+    places.set(hashOf(state.doc), window.scrollY);
+    savePlace();
+  }
 }
 
 /** Shows in the menu which page this is, and links Read to the last chapter opened. */
@@ -851,6 +909,8 @@ function drawMenu(): void {
     if (link.dataset.page === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  const name = mainMenu.querySelector("[aria-current]")!.textContent!;
+  document.title = `${view === "read" && state.doc ? state.doc.work.title : name} – Pinax`;
   const lastRead = localStorage.getItem(LAST_READ_KEY);
   const read = mainMenu.querySelector('[data-page="read"]')!;
   if (lastRead) read.setAttribute("href", lastRead);
@@ -987,6 +1047,7 @@ async function openWork(
     kept.scrollIntoView({ block: "start" });
   } else if (!focus) {
     window.scrollTo({ top: resume ? (places.get(hash) ?? 0) : 0 });
+    if (resume && !places.has(hash)) await returnToSavedPlace(doc);
   }
   await syncRailAndCodex();
   // Going back keeps the list, so opening a hit does not drop the ones after it.
@@ -1742,6 +1803,15 @@ if ("serviceWorker" in navigator && !isTauri()) {
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 history.scrollRestoration = "manual"; // `places` does this, once the chapter has loaded.
-window.addEventListener("hashchange", showLocation);
+window.addEventListener("hashchange", () => {
+  // Going back leads away from a dialog too, instead of leaving it over the next page.
+  document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+  showLocation();
+});
+// A phone may close the page any time after it is hidden, without another word.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") savePlace();
+});
+window.addEventListener("pagehide", savePlace);
 window.addEventListener("focus", () => void refreshLibrary());
 showLocation();
