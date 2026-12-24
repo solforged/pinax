@@ -443,3 +443,47 @@ test("every page fits the window it is in", async () => {
     }
   }
 });
+
+test("sections that a translation runs together are named together beside the numbered text", async () => {
+  const sections = [
+    ["Der Wanderer verliess den Berg am Morgen, und niemand im Dorf fragte ihn, wohin er ging.", "The wanderer left the mountain in the morning, and nobody in the village asked him where he went."],
+    ["Ein Garten ohne Mauer ist eine Wiese mit guten Absichten, sagte der Gärtner und baute weiter.", "A garden without a wall is a meadow with good intentions, said the gardener, and went on building. Fire teaches faster than the teacher."],
+    ["Das Feuer lehrt schneller als der Lehrer.", null],
+    ["Die Nacht gehört dem Fischer, der Morgen dem Händler.", "The night belongs to the fisherman, the morning to the merchant."],
+  ] as const;
+  const prepare = async (library: string): Promise<void> => {
+    const work = join(library, "docs/sayings");
+    const write = async (
+      edition: string,
+      language: string,
+      places: object,
+      texts: { text: string; address: string }[],
+    ): Promise<void> => {
+      const dir = join(work, edition);
+      await mkdir(dir, { recursive: true });
+      const lines = (rows: object[]) => rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+      const id = (ord: number) => `s.p${ord + 1}`;
+      const blocks = texts.map(({ text }, ord) => ({ id: id(ord), ord, section_id: "s", kind: "paragraph", text }));
+      await Bun.write(join(dir, "blocks.jsonl"), lines(blocks));
+      await Bun.write(join(dir, "places.jsonl"), lines(texts.map(({ address }, ord) => ({ block: id(ord), at: [[0, address]] }))));
+      await Bun.write(join(dir, "doc.json"), JSON.stringify({
+        schema: 1, work_id: "sayings", edition_id: edition, title: "Sayings", language, places,
+        source_format: "plain", source_sha256: "", block_count: blocks.length,
+        outline: [{ id: "s", level: 1, label: "", title: "Sayings", start_ord: 0 }],
+      }));
+    };
+    await mkdir(work, { recursive: true });
+    await Bun.write(join(work, "work.json"), JSON.stringify({
+      schema: 1, work_id: "sayings", title: "Sayings", authors: [], levels: ["Section"], base: "de",
+    }));
+    const numbered = sections.map(([german, english], i) => ({ german, english, address: String(i + 36) }));
+    await write("de", "de", { source: "native" }, numbered.map(({ german, address }) => ({ text: german, address })));
+    await write("en", "en", { source: "aligned", via: "de", within: 0 },
+      numbered.flatMap(({ english, address }) => (english ? [{ text: english, address }] : [])));
+  };
+  await using page = await Pinax.open("#read/sayings@en", { prepare });
+  await page.see(".margin-cite", "36 | 37–38 | 39");
+  await page.go("#read/sayings@de+en");
+  await page.see(".beside-row", "Fire teaches faster");
+  expect(await page.text(".row-address")).toContain("37–38");
+});

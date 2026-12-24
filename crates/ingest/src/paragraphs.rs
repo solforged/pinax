@@ -9,7 +9,7 @@
 
 use pinax_protocol::{Block, BlockKind};
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 /// The most paragraphs one may be split into. Garnett makes ten of some of Dostoevsky's.
 const MAX_SPLIT: usize = 12;
@@ -43,31 +43,69 @@ pub(crate) struct Match {
 
 /// Matches all blocks of two versions, in order.
 pub(crate) fn match_paragraphs(known: &[Block], own: &[Block]) -> Vec<Match> {
-    let stretches = shared_stretches(known, own);
-    let (known_words, own_words) = (word_ids(known), word_ids(own));
-    let match_all = |lexicon: &Lexicon| -> Vec<Match> {
-        stretches
-            .iter()
-            .flat_map(|stretch| {
-                let (k, o) = (stretch.known.clone(), stretch.own.clone());
-                let (known, own) = (&known[k.clone()], &own[o.clone()]);
-                if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
-                    return vec![stretch.clone()];
-                }
-                let known = Side::new(known, &known_words[k.clone()]);
-                let own = Side::new(own, &own_words[o.clone()]);
-                match_stretch(&known, &own, lexicon)
-                    .into_iter()
-                    .map(|m| Match {
-                        known: k.start + m.known.start..k.start + m.known.end,
-                        own: o.start + m.own.start..o.start + m.own.end,
-                    })
-                    .collect()
-            })
-            .collect()
-    };
-    let by_length = match_all(&Lexicon::default());
-    match_all(&Lexicon::learn(&by_length, &known_words, &own_words))
+    let versions = Versions::new(known, own);
+    let lexicon = versions.learn();
+    versions.match_all(&lexicon, |_, _| ())
+}
+
+/// As `match_paragraphs`. Also gives, for each block of `known`, how much likelier the text before
+/// it ends where the match says than anywhere else, as the natural logarithm of the odds.
+pub(crate) fn match_with_odds(known: &[Block], own: &[Block]) -> (Vec<Match>, Vec<f32>) {
+    let versions = Versions::new(known, own);
+    let lexicon = versions.learn();
+    let mut odds = vec![f32::INFINITY; known.len()];
+    let matches = versions.match_all(&lexicon, |stretch, grid| {
+        odds[stretch.known.clone()].copy_from_slice(&grid.odds());
+    });
+    (matches, odds)
+}
+
+/// Two versions, cut into the stretches that are matched each by itself.
+struct Versions<'a> {
+    known: &'a [Block],
+    own: &'a [Block],
+    known_words: Vec<Vec<u32>>,
+    own_words: Vec<Vec<u32>>,
+    stretches: Vec<Match>,
+}
+
+impl<'a> Versions<'a> {
+    fn new(known: &'a [Block], own: &'a [Block]) -> Self {
+        Self {
+            known,
+            own,
+            known_words: word_ids(known),
+            own_words: word_ids(own),
+            stretches: shared_stretches(known, own),
+        }
+    }
+
+    fn learn(&self) -> Lexicon {
+        let by_length = self.match_all(&Lexicon::default(), |_, _| ());
+        Lexicon::learn(&by_length, &self.known_words, &self.own_words)
+    }
+
+    /// Matches every stretch, and shows `see` each one that there was a choice in.
+    fn match_all(&self, lexicon: &Lexicon, mut see: impl FnMut(&Match, &Grid)) -> Vec<Match> {
+        let mut matches = Vec::new();
+        for stretch in &self.stretches {
+            let (k, o) = (stretch.known.clone(), stretch.own.clone());
+            let (known, own) = (&self.known[k.clone()], &self.own[o.clone()]);
+            if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
+                matches.push(stretch.clone());
+                continue;
+            }
+            let known = Side::new(known, &self.known_words[k.clone()]);
+            let own = Side::new(own, &self.own_words[o.clone()]);
+            let grid = Grid::new(&known, &own, lexicon);
+            see(stretch, &grid);
+            matches.extend(grid.matches().into_iter().map(|m| Match {
+                known: k.start + m.known.start..k.start + m.known.end,
+                own: o.start + m.own.start..o.start + m.own.end,
+            }));
+        }
+        matches
+    }
 }
 
 /// Cuts both versions at the chapters they share. A preface only one of them has, or a chapter
@@ -246,9 +284,13 @@ impl<'a> Side<'a> {
 
 /// Some versions print the number of a section as a heading, and others as a line of text.
 fn is_heading(block: &Block) -> bool {
+    block.kind == BlockKind::Heading || is_number(block)
+}
+
+/// Whether a block is the number of a section and nothing else.
+pub(crate) fn is_number(block: &Block) -> bool {
     let number = block.text.trim().trim_end_matches('.');
-    block.kind == BlockKind::Heading
-        || !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// How many of the words of `blocks` the other version's `beside` translates, each counted by how
@@ -277,16 +319,88 @@ fn shapes() -> Vec<(usize, usize, f32)> {
     shapes
 }
 
-/// Finds the likeliest way to match every block of a stretch in order.
-fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
-    let (n, m) = (known.blocks.len(), own.blocks.len());
-    let scale = own.letters[m].max(1.0) / known.letters[n].max(1.0);
-    let has_words = !lexicon.by_known.is_empty();
-    let known_translates = known.translates(own, &lexicon.by_known);
-    let own_translates = own.translates(known, &lexicon.by_own);
+/// Every way to match the blocks of a stretch in order, and the likeliest of them.
+struct Grid<'a> {
+    known: &'a Side<'a>,
+    own: &'a Side<'a>,
+    /// Letters of this version for each of the known one.
+    scale: f32,
+    has_words: bool,
+    known_translates: Vec<Vec<f32>>,
+    own_translates: Vec<Vec<f32>>,
+    shapes: Vec<(usize, usize, f32)>,
+    stray: usize,
+    /// The least that matching the first blocks of each version costs, by how many of each.
+    best: Vec<Vec<f32>>,
+    /// The shape that the match which ends there has.
+    came_by: Vec<Vec<usize>>,
+}
 
-    let cost = |k: Range<usize>, o: Range<usize>| -> f32 {
-        let (x, y) = (known.letters_in(&k) * scale, own.letters_in(&o));
+impl<'a> Grid<'a> {
+    fn new(known: &'a Side<'a>, own: &'a Side<'a>, lexicon: &Lexicon) -> Self {
+        let (n, m) = (known.blocks.len(), own.blocks.len());
+        let mut grid = Self {
+            known,
+            own,
+            scale: own.letters[m].max(1.0) / known.letters[n].max(1.0),
+            has_words: !lexicon.by_known.is_empty(),
+            known_translates: known.translates(own, &lexicon.by_known),
+            own_translates: own.translates(known, &lexicon.by_own),
+            shapes: shapes(),
+            stray: MAX_STRAY.max(n.abs_diff(m) + 20).max(n.max(m) / LONG_STRAY),
+            best: vec![vec![f32::INFINITY; m + 1]; n + 1],
+            came_by: vec![vec![0; m + 1]; n + 1],
+        };
+        grid.best[0][0] = 0.0;
+        for i in 0..=n {
+            for j in grid.near(i) {
+                if grid.best[i][j].is_infinite() {
+                    continue;
+                }
+                for shape in 0..grid.shapes.len() {
+                    let Some((to_i, to_j, cost)) = grid.step(i, j, shape) else {
+                        continue;
+                    };
+                    let through = grid.best[i][j] + cost;
+                    if through < grid.best[to_i][to_j] {
+                        grid.best[to_i][to_j] = through;
+                        grid.came_by[to_i][to_j] = shape;
+                    }
+                }
+            }
+        }
+        grid
+    }
+
+    fn size(&self) -> (usize, usize) {
+        (self.known.blocks.len(), self.own.blocks.len())
+    }
+
+    /// How many blocks of this version may go with the first `i` of the known one.
+    fn near(&self, i: usize) -> RangeInclusive<usize> {
+        let (n, m) = self.size();
+        let even = i * m / n;
+        even.saturating_sub(self.stray)..=(even + self.stray).min(m)
+    }
+
+    /// Where a match of this shape leads to, and what it costs.
+    fn step(&self, i: usize, j: usize, shape: usize) -> Option<(usize, usize, f32)> {
+        let (n, m) = self.size();
+        let (di, dj, rarity) = self.shapes[shape];
+        let (to_i, to_j) = (i + di, j + dj);
+        if to_i > n || to_j > m {
+            return None;
+        }
+        let mut cost = rarity;
+        if di > 0 && dj > 0 {
+            cost += self.cost(i..to_i, j..to_j);
+        }
+        Some((to_i, to_j, cost))
+    }
+
+    fn cost(&self, k: Range<usize>, o: Range<usize>) -> f32 {
+        let (known, own) = (self.known, self.own);
+        let (x, y) = (known.letters_in(&k) * self.scale, own.letters_in(&o));
         let mut cost = ((x - y).powi(2) / (3.4 * (x + y) + 30.0) / 2.0).min(MAX_LENGTH_COST);
         if known.has_headings(&k) != own.has_headings(&o)
             || known.are_headings(&k) != own.are_headings(&o)
@@ -295,54 +409,63 @@ fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
         }
         let (known_words, own_words) = (&known.words[k.clone()], &own.words[o.clone()]);
         let count = known_words.iter().chain(own_words).map(Vec::len).sum::<usize>() as f32;
-        if has_words && count > 0.0 {
-            let found = translated(own_words, &known_translates[k])
-                + translated(known_words, &own_translates[o]);
+        if self.has_words && count > 0.0 {
+            let found = translated(own_words, &self.known_translates[k])
+                + translated(known_words, &self.own_translates[o]);
             cost -= WORDS_GAIN * found / count * (count / ENOUGH_WORDS).min(1.0);
         }
         cost
-    };
+    }
 
-    let shapes = shapes();
-    let stray = MAX_STRAY.max(n.abs_diff(m) + 20).max(n.max(m) / LONG_STRAY);
-    let mut best = vec![vec![f32::INFINITY; m + 1]; n + 1];
-    let mut came_by = vec![vec![0usize; m + 1]; n + 1];
-    best[0][0] = 0.0;
-    for i in 0..=n {
-        let even = i * m / n;
-        for j in even.saturating_sub(stray)..=(even + stray).min(m) {
-            if best[i][j].is_infinite() {
-                continue;
-            }
-            for (shape, &(di, dj, rarity)) in shapes.iter().enumerate() {
-                let (to_i, to_j) = (i + di, j + dj);
-                if to_i > n || to_j > m {
+    /// The likeliest way to match every block.
+    fn matches(&self) -> Vec<Match> {
+        let mut matches = Vec::new();
+        let (mut i, mut j) = self.size();
+        while (i, j) != (0, 0) {
+            let (di, dj, _) = self.shapes[self.came_by[i][j]];
+            matches.push(Match {
+                known: i - di..i,
+                own: j - dj..j,
+            });
+            (i, j) = (i - di, j - dj);
+        }
+        matches.reverse();
+        matches
+    }
+
+    /// For each known block, how much more the best way costs that does not start it where the
+    /// likeliest one does. Costs stand for logarithms of how unlikely a match is.
+    fn odds(&self) -> Vec<f32> {
+        let (n, m) = self.size();
+        let chosen: HashSet<(usize, usize)> =
+            self.matches().iter().map(|found| (found.known.start, found.own.start)).collect();
+        // The least that matching the rest costs, from each point on.
+        let mut rest = vec![vec![f32::INFINITY; m + 1]; n + 1];
+        rest[n][m] = 0.0;
+        let mut others = vec![f32::INFINITY; n + 1];
+        for i in (0..=n).rev() {
+            for j in self.near(i).rev() {
+                if self.best[i][j].is_infinite() {
                     continue;
                 }
-                let mut through = best[i][j] + rarity;
-                if di > 0 && dj > 0 {
-                    through += cost(i..to_i, j..to_j);
+                for shape in 0..self.shapes.len() {
+                    let Some((to_i, to_j, cost)) = self.step(i, j, shape) else {
+                        continue;
+                    };
+                    let onward = cost + rest[to_i][to_j];
+                    rest[i][j] = rest[i][j].min(onward);
+                    // This match runs the blocks inside it together.
+                    for other in &mut others[(i + 1).min(to_i)..to_i] {
+                        *other = other.min(self.best[i][j] + onward);
+                    }
                 }
-                if through < best[to_i][to_j] {
-                    best[to_i][to_j] = through;
-                    came_by[to_i][to_j] = shape;
+                if !chosen.contains(&(i, j)) {
+                    others[i] = others[i].min(self.best[i][j] + rest[i][j]);
                 }
             }
         }
+        others[..n].iter().map(|other| other - self.best[n][m]).collect()
     }
-
-    let mut matches = Vec::new();
-    let (mut i, mut j) = (n, m);
-    while (i, j) != (0, 0) {
-        let (di, dj, _) = shapes[came_by[i][j]];
-        matches.push(Match {
-            known: i - di..i,
-            own: j - dj..j,
-        });
-        (i, j) = (i - di, j - dj);
-    }
-    matches.reverse();
-    matches
 }
 
 #[cfg(test)]

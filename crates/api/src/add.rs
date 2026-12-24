@@ -9,8 +9,8 @@ use pinax_ingest::{
 };
 use pinax_protocol::{
     CanonicalDoc, Contributor, ContributorRole, DetailChanges, DetailField, DetailValue,
-    KnownName, LibraryState, LibraryStore, PlaceRow, PlacesInfo, SCHEMA_VERSION, UserEvent, Work,
-    fold_text, known_names,
+    DocManifest, KnownName, LibraryState, LibraryStore, PlaceRow, PlacesInfo, SCHEMA_VERSION,
+    UserEvent, Work, fold_text, known_names,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -280,33 +280,49 @@ pub fn line_up(
     doc: &mut CanonicalDoc,
     language: &str,
 ) -> Result<(PlacesInfo, Vec<PlaceRow>), String> {
-    // Every version prints numbers of one level, such as those of aphorisms, and needs no other to
-    // be compared with.
+    // Most versions print numbers of one level, such as those of aphorisms, and need no other to be
+    // compared with. The rest are told by their text, but the work cannot go by one of them.
     if work.record.levels.len() == 1 {
-        let found = place_by_numbers(doc, &BTreeMap::new(), Some(work));
-        let found = found.map_err(|err| err.to_string())?;
-        return Ok((PlacesInfo::Native, found.places));
+        return match place_by_numbers(doc, &BTreeMap::new(), Some(work)) {
+            Ok(found) => Ok((PlacesInfo::Native, found.places)),
+            Err(why) if doc.manifest.edition_id == work.record.base => Err(why.to_string()),
+            Err(why) => line_up_by_text(work, doc, language)
+                .map_err(|text_why| format!("{why}, and {text_why}")),
+        };
     }
-    let is_numbered = !work.record.levels.is_empty();
+    line_up_by_text(work, doc, language)
+}
+
+fn line_up_by_text(
+    work: &Work,
+    doc: &CanonicalDoc,
+    language: &str,
+) -> Result<(PlacesInfo, Vec<PlaceRow>), String> {
+    let levels = work.record.levels.len();
+    let is_same_language =
+        |manifest: &DocManifest| base_language(&manifest.language) == base_language(language);
     let via = work
         .versions()
         .filter(|version| !version.places.is_empty())
         .filter(|version| {
             let manifest = &version.doc.manifest;
-            if is_numbered {
-                base_language(&manifest.language) == base_language(language)
-            } else {
-                manifest.edition_id == work.record.base
+            match levels {
+                0 => manifest.edition_id == work.record.base,
+                1 => true,
+                _ => is_same_language(manifest),
             }
         })
-        // One that was itself lined up says how far off it may be. Of two as good, the text that
-        // this one replaces is the closer.
+        // One that was itself lined up says how far off it may be, and may lack some places. Of
+        // two as good, the text that this one replaces is the closer, and then one it shares its
+        // language with.
         .min_by_key(|version| {
-            let within = match version.doc.manifest.places {
-                Some(PlacesInfo::Aligned { within, .. }) => within,
-                Some(PlacesInfo::Native) | None => 0,
+            let manifest = &version.doc.manifest;
+            let (is_aligned, within) = match manifest.places {
+                Some(PlacesInfo::Aligned { within, .. }) => (true, within),
+                Some(PlacesInfo::Native) | None => (false, 0),
             };
-            (within, version.doc.manifest.edition_id != doc.manifest.edition_id)
+            let is_other = manifest.edition_id != doc.manifest.edition_id;
+            (within, is_aligned, is_other, !is_same_language(manifest))
         })
         .ok_or("you have no numbered version in the same language to compare it with")?;
     let (info, places) =
@@ -623,7 +639,8 @@ pub mod tests {
         assert_eq!(text_at(&library, &edition, "7"), "7. Mot 7");
         // A list of a few items is not the numbering.
         let (_, apart) = add(&mut library, &book("Point", " ", 3));
-        let why = "it prints only 3 of the 10 numbers that the work goes by";
+        let why = "it prints only 3 of the 10 numbers that the work goes by, and only 2 of the 11 \
+                   sections could be told in it";
         assert_eq!(apart.as_deref(), Some(why));
 
         // Another text for the first version keeps the address that its preface was given.
@@ -635,6 +652,74 @@ pub mod tests {
         assert!(crate::replace::replace_text(&mut library, &store, &file, &replacement).is_ok());
         assert_eq!(text_at(&library, "first", "11"), "11. Neues Wort 11");
         assert_eq!(text_at(&library, "first", "Preface"), "Before.");
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn a_translation_that_prints_no_numbers_opens_beside_the_numbered_text() {
+        let temp = std::env::temp_dir().join(format!("pinax-unnumbered-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&temp);
+        let store = LibraryStore::new(temp.clone(), None, "test-host".into());
+        let german = [
+            "Der Wanderer verliess den Berg am Morgen, und niemand im Dorf fragte ihn, wohin er ging.",
+            "Wer den Brunnen kennt, trinkt langsam.",
+            "Die Nacht gehört dem Fischer, der Morgen dem Händler, und beide glauben, dass der andere den besseren Teil gewählt hat, weil keiner von ihnen je beide gesehen hat.",
+            "Ein Garten ohne Mauer ist eine Wiese mit guten Absichten, sagte der Gärtner und baute weiter.",
+            "Das Feuer lehrt schneller als der Lehrer.",
+        ];
+        // Runs the last two together.
+        let english = "<p>The wanderer left the mountain in the morning, and nobody in the village asked him where he went.</p>\
+            <p>Who knows the well drinks slowly.</p>\
+            <p>The night belongs to the fisherman, the morning to the merchant, and each believes that the other has chosen the better part, because neither of them has ever seen both.</p>\
+            <p>A garden without a wall is a meadow with good intentions, said the gardener, and went on building. Fire teaches faster than the teacher.</p>";
+        let numbered: String =
+            (1..).zip(german).map(|(n, text)| format!("<p>{n}. {text}</p>")).collect();
+        let opts = EpubIngestOptions {
+            work_id: "aphorisms".into(),
+            edition_id: "first".into(),
+            include_boilerplate: false,
+            headings: Vec::new(),
+        };
+        let file = epub("Sprüche", "", &[("Sprüche", &numbered)]);
+        let mut first = ingest_epub(&file, &opts, &BTreeSet::new()).unwrap();
+        first.work.levels = vec!["Section".into()];
+        first.doc.manifest.places = Some(PlacesInfo::Native);
+        first.places = place_by_numbers(&mut first.doc, &BTreeMap::new(), None).unwrap().places;
+        write_ingested(&store, &first).unwrap();
+        let mut library = store.load_placed().unwrap();
+
+        let work = serde_json::json!({ "kind": "existing", "work_id": "aphorisms" });
+        let file = epub("Sayings", "", &[("Sayings", english)]);
+        let req = request(work, serde_json::json!({}));
+        let added = add_book(&mut library, &store, "test-host", &file, req).ok().unwrap();
+        assert_eq!(added.apart_because, None);
+        let edition = added.id.edition_id.as_str();
+        let version = library.works.get("aphorisms").unwrap().version(Some(edition)).unwrap();
+        let aligned = PlacesInfo::Aligned { via: "first".into(), within: 0 };
+        assert_eq!(version.doc.manifest.places, Some(aligned));
+
+        let open = pinax_protocol::OpenWork {
+            edition_id: None,
+            beside: &[edition],
+            section_id: None,
+        };
+        let beside = pinax_protocol::open_work(&library, "aphorisms", open).unwrap().beside.unwrap();
+        let rows: Vec<_> = beside
+            .rows
+            .iter()
+            .map(|row| (row.address.as_deref().unwrap(), row.cells[0].len(), row.cells[1].len()))
+            .collect();
+        // The first row has the headings too, and the last both sections.
+        assert_eq!(rows, [("1", 2, 2), ("2", 1, 1), ("3", 1, 1), ("4", 2, 1)]);
+        let run = &beside.rows[3].cells[1][0].block_id;
+        assert_eq!(beside.texts[0].runs_to, BTreeMap::from([(run.clone(), "5".to_owned())]));
+
+        // The text that the work goes by has to print its numbers.
+        let replacement = serde_json::json!({
+            "work_id": "aphorisms", "edition_id": "first", "leave_out": [], "accept_lost": false,
+        });
+        let replacement = serde_json::from_value(replacement).unwrap();
+        assert!(crate::replace::replace_text(&mut library, &store, &file, &replacement).is_err());
         let _ = fs::remove_dir_all(&temp);
     }
 
