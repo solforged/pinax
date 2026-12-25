@@ -10,6 +10,7 @@ use crate::matches::{
 };
 use crate::model::{BlockKind, DualKeyAnchor, LibraryState, NameAnswer, NodeId, SpanAnchor};
 use crate::names::{Names, is_of_people};
+use crate::parallel;
 use crate::quotes::{quotations_of, works_quoted_in};
 use crate::resolve::fold_events;
 use crate::search::SearchHitBlock;
@@ -150,8 +151,9 @@ fn find_subjects(library: &LibraryState, writers: &Writers, who: Who) -> (Vec<Re
     let everyone = Everyone::in_works(library, writers, &works);
     let mut found = Vec::new();
     let mut to_check: BTreeSet<Who> = BTreeSet::new();
-    for record in writers.works_by(who) {
-        let (known, asked) = everyone.read(library, writers, record);
+    let records: Vec<_> = writers.works_by(who).collect();
+    let read = parallel::map(&records, |record| everyone.read(library, writers, record));
+    for (record, (known, asked)) in records.into_iter().zip(read) {
         for ((writer, subject), count) in known {
             if writer == who {
                 add(&mut found, subject, record, count);
@@ -174,8 +176,7 @@ pub fn list_ties(library: &LibraryState) -> Vec<Tie> {
     let everyone = Everyone::in_works(library, &writers, &works);
 
     let mut found: BTreeMap<Pair, (Count, usize)> = BTreeMap::new();
-    for record in records {
-        let (known, asked) = everyone.read(library, &writers, record);
+    for (known, asked) in parallel::map(&records, |record| everyone.read(library, &writers, record)) {
         for (pair, count) in known {
             found.entry(pair).or_default().0.add(count);
         }
@@ -259,11 +260,15 @@ impl<'a> Everyone<'a> {
 fn find_writers(library: &LibraryState, writers: &Writers, subject: Who) -> Vec<Relation> {
     let sources = Sources::on(library, writers, subject);
     let mut found = Vec::new();
-    for record in sources.records(writers) {
-        let Some(work) = library.works.get(&record.work_id) else {
+    let records: Vec<_> = sources.records(writers).collect();
+    let read = parallel::map(&records, |record| {
+        let work = library.works.get(&record.work_id)?;
+        Some(count_in_work(writers, record, work, &sources.names, &sources.pointers))
+    });
+    for (record, counts) in records.into_iter().zip(read) {
+        let Some(counts) = counts else {
             continue;
         };
-        let counts = count_in_work(writers, record, work, &sources.names, &sources.pointers);
         for ((writer, about), count) in counts {
             if about == subject {
                 add(&mut found, writer, record, count);

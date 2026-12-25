@@ -9,6 +9,7 @@ pub mod matches;
 pub mod model;
 mod names;
 pub mod notes;
+mod parallel;
 pub mod perspectives;
 pub mod places;
 pub mod quotes;

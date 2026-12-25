@@ -3,10 +3,9 @@
 
 use crate::model::DocManifest;
 use crate::works::{Work, WorkError, WorkRecord};
-use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Reads a work by id, or says why it cannot.
 type ReadWork = Arc<dyn Fn(&str) -> Result<Work, String> + Send + Sync>;
@@ -15,7 +14,8 @@ type ReadWork = Arc<dyn Fn(&str) -> Result<Work, String> + Send + Sync>;
 pub struct Works {
     shelved: BTreeMap<String, Shelved>,
     read: Option<ReadWork>,
-    problem: RefCell<Option<String>>,
+    /// Shared by the copies of a shelf, which read the same files.
+    problem: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Clone)]
@@ -23,7 +23,7 @@ struct Shelved {
     record: WorkRecord,
     /// The base version's first.
     manifests: Vec<DocManifest>,
-    work: OnceCell<Work>,
+    work: OnceLock<Work>,
 }
 
 impl Works {
@@ -52,7 +52,7 @@ impl Works {
             Shelved {
                 record,
                 manifests,
-                work: OnceCell::new(),
+                work: OnceLock::new(),
             },
         );
         Ok(())
@@ -65,7 +65,7 @@ impl Works {
             Shelved {
                 record: work.record.clone(),
                 manifests: work.versions().map(|v| v.doc.manifest.clone()).collect(),
-                work: OnceCell::from(work),
+                work: OnceLock::from(work),
             },
         );
     }
@@ -114,7 +114,7 @@ impl Works {
         match self.read.as_ref()?(work_id) {
             Ok(work) => Some(work),
             Err(problem) => {
-                self.problem.replace(Some(problem));
+                self.problem.lock().unwrap().replace(problem);
                 None
             }
         }
@@ -122,7 +122,7 @@ impl Works {
 
     /// Why a work the library lists could not be opened, if that has happened since last asked.
     pub fn take_problem(&self) -> Option<String> {
-        self.problem.take()
+        self.problem.lock().unwrap().take()
     }
 }
 

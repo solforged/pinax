@@ -6,6 +6,7 @@ use crate::model::{
     AnchorRole, Block, CanonicalDoc, LibraryState, NameAnswer, Node, NodeId, NodeKind, OverlayBundle,
     OverlayKind, OverlayManifest, Provenance, ReviewStatus, SCHEMA_VERSION, SpanAnchor,
 };
+use crate::parallel;
 use crate::resolve::{fold_events, resolve_node_at_marks};
 use crate::search::SearchHitBlock;
 use serde::{Deserialize, Serialize};
@@ -340,10 +341,11 @@ pub(crate) fn works_to_check(
     settled.extend(answered.map(|(work_id, _)| work_id.as_str()));
 
     let works = library.works.details().map(|(record, _)| record.work_id.as_str());
-    works
-        .filter(|work_id| !settled.contains(work_id))
-        .flat_map(|work_id| match_names(library, work_id, &names, whole.contains(&work_id)))
-        .collect()
+    let works: Vec<_> = works.filter(|work_id| !settled.contains(work_id)).collect();
+    let found = parallel::map(&works, |work_id| {
+        match_names(library, work_id, &names, whole.contains(work_id))
+    });
+    found.into_iter().flatten().collect()
 }
 
 /// Finds which of the names a work uses, most mentioned first.

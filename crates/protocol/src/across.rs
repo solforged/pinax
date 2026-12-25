@@ -7,6 +7,7 @@ use crate::matches::{NameMatch, works_to_check};
 use crate::model::{EdgeKind, LibraryState, NodeId, NodeKind};
 use crate::names::{Names, is_of_people};
 use crate::notes::{NoteContent, NotePlace, list_notes};
+use crate::parallel;
 use crate::perspectives::{PerspectiveView, find_perspectives};
 use crate::relations::{Around, look_around};
 use crate::review::Reviewer;
@@ -349,17 +350,14 @@ pub fn find_in_library(library: &LibraryState, query: FindQuery) -> FindResults 
 
     results.entries = find_entries(library, &needle, query.work_id);
     results.notes = find_notes(library, &needle, query.work_id);
-    results.works = library
-        .works
-        .details()
-        .map(|(record, _)| record.work_id.as_str())
-        .filter(|id| query.work_id.is_none_or(|only| only == *id))
-        .filter_map(|id| {
-            let work = library.works.get(id)?;
-            let limit = (!query.whole.contains(&id)).then(|| read_limit(library, id));
-            find_in_work(work, &needle, limit, query)
-        })
-        .collect();
+    let ids = library.works.details().map(|(record, _)| record.work_id.as_str());
+    let ids: Vec<_> = ids.filter(|id| query.work_id.is_none_or(|only| only == *id)).collect();
+    let found = parallel::map(&ids, |id| {
+        let work = library.works.get(id)?;
+        let limit = (!query.whole.contains(id)).then(|| read_limit(library, id));
+        find_in_work(work, &needle, limit, query)
+    });
+    results.works = found.into_iter().flatten().collect();
     results
 }
 
