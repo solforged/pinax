@@ -2,12 +2,14 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
 
 struct Server {
     process: Child,
     address: SocketAddr,
+    /// Kept open, since the server goes on to say more and stops when nobody can hear it.
+    _output: BufReader<ChildStdout>,
 }
 
 impl Server {
@@ -19,10 +21,11 @@ impl Server {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        let mut output = BufReader::new(process.stdout.take().unwrap());
         let mut said = String::new();
-        BufReader::new(process.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        output.read_line(&mut said).unwrap();
         assert!(said.contains("listening"), "{said}");
-        Self { process, address }
+        Self { process, address, _output: output }
     }
 
     /// Asks for something on a connection that then stays open.
