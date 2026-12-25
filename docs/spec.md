@@ -440,7 +440,7 @@ Each work has one mark: the last block read, whichever version it was read in. M
 Positions come from `block_id` in the loaded document; `ord` records where it was at the time. Events whose block no longer exists are skipped.
 
 `resolve_reading_position(work_id, edition_id, open_section)` gives the mark as a block of that version, when it was last moved, whether the open chapter is ahead of the reader, and `limit`, the reading cursor for §5.4. `limit` counts blocks of the base version. A client passes it back as it is; it never works one out from what is on screen.
-- With no unread chapter before the open one, `limit` is the end of the open chapter, because names must resolve in the chapter that introduces them.
+- With no text left to read before the open chapter, `limit` is the end of that chapter, because names must resolve in the chapter that introduces them. Headings do not count: a mark made in another version can be past the heading of the next chapter, or partway through it.
 - Otherwise `limit` is the mark, so skipping ahead reveals nothing.
 - Front matter before the first chapter always counts as read. A section holding only headings is a part divider, not a chapter.
 

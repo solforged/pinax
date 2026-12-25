@@ -319,10 +319,15 @@ pub fn resolve_reading_position(
             }),
         None => next.map(|s| (s.first, s.last)),
     };
-    let limit = match (open, next) {
-        (Some((first, _)), Some(next)) if first > next.first => read,
-        (Some((_, last)), _) => read.max(last),
-        (None, _) => read,
+    // A mark made in another version can be past the heading of the next chapter, or partway
+    // through it, so what counts is whether any text is left before the open one.
+    let skips_text = |first: u32| {
+        let unread = base.doc.blocks.get(read as usize + 1..first as usize);
+        unread.is_some_and(|blocks| blocks.iter().any(|b| b.kind != BlockKind::Heading))
+    };
+    let limit = match open {
+        Some((first, last)) if !skips_text(first) => read.max(last),
+        _ => read,
     };
 
     let read_to = marked.and_then(|(block, marked_at)| {

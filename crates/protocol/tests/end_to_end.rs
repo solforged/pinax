@@ -692,6 +692,70 @@ fn every_version_opens_where_the_work_was_left_off() {
 }
 
 #[test]
+fn a_chapter_is_ahead_only_when_there_is_text_to_read_before_it() {
+    // The translation has a chapter for each half of the original's second one, and only the
+    // paragraphs are lined up.
+    let version = |edition: &str, ids: &[&str], addresses: &[(&str, &str)]| {
+        let blocks: Vec<Block> = (0..)
+            .zip(ids)
+            .map(|(ord, id)| {
+                let (section, name) = id.split_once('.').unwrap();
+                let kind = if name == "h" { "heading" } else { "paragraph" };
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "ord": ord, "section_id": section, "kind": kind, "text": id,
+                }))
+                .unwrap()
+            })
+            .collect();
+        let mut manifest = serde_json::json!({
+            "schema": 1, "work_id": "poem", "edition_id": edition, "title": "poem",
+            "language": "en", "source_format": "plain", "source_sha256": "",
+            "block_count": blocks.len(),
+        });
+        if !addresses.is_empty() {
+            manifest["places"] =
+                serde_json::json!({ "source": "aligned", "via": "original", "within": 0 });
+        }
+        let places = addresses.iter().map(|(block, address)| PlaceRow::Block {
+            block: (*block).into(),
+            at: vec![(0, (*address).into())],
+        });
+        let manifest = serde_json::from_value(manifest).unwrap();
+        (CanonicalDoc { manifest, blocks }, places.collect())
+    };
+    let original = ["1.h", "1.a", "2.h", "2.b", "2.c", "3.h", "3.d"];
+    let translation = ["i.h", "i.a", "ii.h", "ii.b", "iii.h", "iii.c", "iv.h", "iv.d"];
+    let lined_up = [("i.a", "1.a"), ("ii.b", "2.b"), ("iii.c", "2.c"), ("iv.d", "3.d")];
+    let record = serde_json::from_value(serde_json::json!({
+        "schema": 1, "work_id": "poem", "title": "poem", "authors": [], "base": "original",
+    }));
+    let versions = vec![
+        version("original", &original, &[]),
+        version("translation", &translation, &lined_up),
+    ];
+    let mut library = load_fixture_store().load().unwrap();
+    library.works.insert(Work::new(record.unwrap(), versions).unwrap());
+    let open = |library: &LibraryState, edition, section| {
+        let position = resolve_reading_position(library, "poem", Some(edition), Some(section));
+        let position = position.unwrap();
+        (position.limit, position.is_ahead)
+    };
+
+    assert_eq!(open(&library, "translation", "ii"), (0, true));
+
+    // The mark is now past the heading of the original's second chapter.
+    finish(&mut library, 1, "translation", "i.a");
+    assert_eq!(open(&library, "translation", "ii"), (3, false));
+    assert_eq!(open(&library, "translation", "iii"), (2, true));
+
+    // And now in the middle of it.
+    finish(&mut library, 2, "translation", "ii.b");
+    assert_eq!(open(&library, "translation", "iii"), (5, false));
+    assert_eq!(open(&library, "original", "2"), (4, false));
+    assert_eq!(open(&library, "original", "3"), (3, true));
+}
+
+#[test]
 fn versions_open_side_by_side_and_share_highlights() {
     let mut library = library_with_poem();
     let poem = library.works.get("poem").unwrap();
