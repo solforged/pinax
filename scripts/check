@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Runs the checks a change must pass.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+bun install --cwd web --frozen-lockfile
+bun run --cwd web typecheck
+bun run --cwd web test
+bun run --cwd web build

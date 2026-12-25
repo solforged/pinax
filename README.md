@@ -19,10 +19,17 @@ Pinax separates immutable canonical texts from composable standoff overlays (nes
 
 ## Development
 
+Open the [Nix](https://nixos.org/download/) shell with `nix develop`, or run `direnv allow` once. It has Rust, Bun, `uv`, and `cargo-tauri`:
+
 ```sh
+scripts/check
+# Or individually:
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
-cd web && bun install && bun run typecheck && bun run test && bun run build
+bun install --cwd web
+bun run --cwd web typecheck
+bun run --cwd web test
+bun run --cwd web build
 # A work with several versions, from texts built by Glossa (see recipes/).
 cargo run -p pinax -- --library .local/library ingest-glossa recipes/iliad.json --glossa ~/src/glossa
 # Another translation of a book you have: same --work-id, new --edition-id. If the work has numbering,
@@ -51,9 +58,11 @@ Run `bun install` in `web/` once, and then these in `app/`:
 ```sh
 cargo tauri dev
 cargo tauri build
-cargo tauri android build --apk --target aarch64
-adb install -r gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+nix develop .#android -c cargo tauri android build --apk --target aarch64
+nix develop .#android -c adb install -r gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 ```
+
+The default shell has the libraries that the desktop app needs on Linux. The `android` shell has JDK 17 and Google's Android SDK with platform APIs 36 and 37, build-tools 36.0.0, and the NDK. It is separate because it is large, and because entering it accepts [Google's Android SDK license](https://developer.android.com/studio/terms). It works on macOS and x86-64 Linux.
 
 ### Library
 

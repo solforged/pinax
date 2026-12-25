@@ -6,3 +6,4 @@
 /web/dist
 __pycache__/
 .DS_Store
+/.direnv/
