@@ -3,9 +3,11 @@
 
 use crate::model::{Block, CanonicalDoc, DualKeyAnchor, NodeId, is_valid_id};
 use crate::places::{AddressKey, PlaceError, PlaceRow, Places, PlacesInfo, Position};
+use crate::search::FoldedBlocks;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::sync::OnceLock;
 use thiserror::Error;
 
 /// What is true of a work in every version (`work.json`).
@@ -93,11 +95,17 @@ pub struct Version {
     /// Empty when nothing says how this version lines up with the others.
     pub places: Places,
     ords: HashMap<String, u32>,
+    /// Made by the first search, since most texts that are opened are never searched.
+    folded: OnceLock<FoldedBlocks>,
 }
 
 impl Version {
     pub fn block(&self, block_id: &str) -> Option<&Block> {
         self.doc.blocks.get(*self.ords.get(block_id)? as usize)
+    }
+
+    pub(crate) fn folded(&self) -> &FoldedBlocks {
+        self.folded.get_or_init(|| FoldedBlocks::of(self.doc.blocks.iter().map(|b| b.text.as_str())))
     }
 
     fn last_block(&self) -> u32 {
@@ -252,7 +260,7 @@ impl Work {
                 })?,
             };
             let ords = doc.blocks.iter().map(|b| (b.id.clone(), b.ord)).collect();
-            versions.insert(edition, Version { doc, places, ords });
+            versions.insert(edition, Version { doc, places, ords, folded: OnceLock::new() });
         }
         Ok(Self { record, versions })
     }

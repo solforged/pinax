@@ -1,7 +1,10 @@
 //! Finding words the way a reader types them, and quoting what was found.
 
 use crate::model::{Block, CanonicalDoc};
+use crate::works::Version;
+use memchr::memmem::Finder;
 use serde::{Deserialize, Serialize};
+use std::iter::from_fn;
 use std::ops::Range;
 use unicode_normalization::char::decompose_canonical;
 
@@ -12,11 +15,10 @@ pub fn fold_text(text: &str) -> String {
     folded
 }
 
-/// Writes to `out` what a search compares: `text` without case, accents, breathings or line
-/// breaks, and with plain signs for the ones a keyboard lacks. After each character, tells
-/// `on_char` where it starts in `text` and how long `out` is by then.
+/// Adds to `out` what a search compares: `text` without case, accents, breathings or line breaks,
+/// and with plain signs for the ones a keyboard lacks. After each character, tells `on_char` where
+/// it starts in `text` and how long `out` is by then.
 fn fold(text: &str, out: &mut String, mut on_char: impl FnMut(usize, usize)) {
-    out.clear();
     for (at, c) in text.char_indices() {
         match c {
             // Most letters are already plain, and need no looking up.
@@ -91,6 +93,40 @@ impl Needle {
 
     pub fn is_in(&self, text: &str) -> bool {
         !self.find(text).is_empty()
+    }
+}
+
+/// The blocks of a text as a search compares them, so that it only has to look through them.
+#[derive(Clone, Debug)]
+pub(crate) struct FoldedBlocks {
+    /// All of them, each with a line break after it. There are no others in it.
+    text: String,
+    /// Where each one ends in `text`.
+    ends: Vec<usize>,
+}
+
+impl FoldedBlocks {
+    pub fn of<'t>(blocks: impl Iterator<Item = &'t str> + Clone) -> Self {
+        let len = blocks.clone().map(|text| text.len() + 1).sum();
+        let mut folded = Self { text: String::with_capacity(len), ends: Vec::new() };
+        for text in blocks {
+            fold(text, &mut folded.text, |_, _| {});
+            folded.text.push('\n');
+            folded.ends.push(folded.text.len());
+        }
+        folded
+    }
+
+    /// The ordinals of the blocks that have the words.
+    fn with(&self, needle: &Needle) -> impl Iterator<Item = usize> {
+        let finder = Finder::new(&needle.0);
+        let (mut from, mut ord) = (0, 0);
+        from_fn(move || {
+            let at = from + finder.find(&self.text.as_bytes()[from..])?;
+            ord += self.ends[ord..].iter().take_while(|end| **end <= at).count();
+            from = self.ends[ord];
+            Some(ord)
+        })
     }
 }
 
@@ -202,7 +238,7 @@ pub(crate) struct TextMatches {
 /// Quotes up to `limit` matches. The reader may see none of a version when `last_visible` is not
 /// known.
 pub(crate) fn search_text(
-    doc: &CanonicalDoc,
+    version: &Version,
     needle: &Needle,
     last_visible: Option<u32>,
     limit: usize,
@@ -212,12 +248,8 @@ pub(crate) fn search_text(
         seen: 0,
         later: 0,
     };
-    let mut folded = String::new();
-    for block in &doc.blocks {
-        fold(&block.text, &mut folded, |_, _| {});
-        if !folded.contains(&needle.0) {
-            continue;
-        }
+    for ord in version.folded().with(needle) {
+        let block = &version.doc.blocks[ord];
         if last_visible.is_none_or(|last| block.ord > last) {
             found.later += 1;
             continue;
@@ -225,7 +257,7 @@ pub(crate) fn search_text(
         found.seen += 1;
         if found.blocks.len() < limit {
             let places = needle.find(&block.text);
-            found.blocks.push(SearchHitBlock::new(doc, block, &places));
+            found.blocks.push(SearchHitBlock::new(&version.doc, block, &places));
         }
     }
     found
@@ -264,6 +296,21 @@ mod tests {
         for text in ["мой", "МОЙ", "мои\u{306}"] {
             assert_eq!(matches("мой", text), [text]);
             assert!(matches("мои", text).is_empty());
+        }
+    }
+
+    #[test]
+    fn words_are_found_within_a_block_and_each_block_once() {
+        let blocks = ["Sing the wrath", " of Achilles", "", "wrath, WRATH", "мои", "\u{306}"];
+        let folded = FoldedBlocks::of(blocks.into_iter());
+        let found = |typed: &str| -> Vec<usize> {
+            folded.with(&Needle::new(typed).unwrap()).collect()
+        };
+        assert_eq!(found("wrath"), [0, 3]);
+        assert_eq!(found("achilles"), [1]);
+        assert_eq!(found("мои"), [4]);
+        for typed in ["wrath of", "wrathof", "мой"] {
+            assert!(found(typed).is_empty(), "{typed}");
         }
     }
 

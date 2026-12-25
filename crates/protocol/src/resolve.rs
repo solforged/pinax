@@ -1802,7 +1802,7 @@ pub fn search_work(
         }
         _ => Some(u32::MAX),
     };
-    let found = search_text(&shown.doc, &needle, last_visible, limit);
+    let found = search_text(shown, &needle, last_visible, limit);
 
     Some(SearchResults {
         query: query.trim().to_owned(),

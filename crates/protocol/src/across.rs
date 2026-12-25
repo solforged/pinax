@@ -436,7 +436,7 @@ fn find_in_work(
                 Some(ord) => version.reached_from(work.base(), ord),
                 None => Some(u32::MAX),
             };
-            let matches = search_text(&version.doc, needle, last_visible, query.limit);
+            let matches = search_text(version, needle, last_visible, query.limit);
             (version, matches)
         })
         .filter(|(_, matches)| matches.seen + matches.later > 0)
