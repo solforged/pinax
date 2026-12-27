@@ -1,0 +1,60 @@
+{
+  "work": {
+    "schema": 1,
+    "work_id": "apology",
+    "title": "Apology",
+    "original_title": "Ἀπολογία Σωκράτους",
+    "authors": [
+      "Plato"
+    ],
+    "language": "grc",
+    "written": "after 399 BC",
+    "wikidata": "wd:Q273668",
+    "levels": [
+      "Page"
+    ],
+    "base": "burnet-1900",
+    "details_from": {
+      "written": "recipe"
+    }
+  },
+  "versions": [
+    {
+      "contributors": [
+        {
+          "name": "John Burnet",
+          "role": "editor"
+        }
+      ],
+      "edition_id": "burnet-1900",
+      "title": "Ἀπολογία Σωκράτους",
+      "language": "grc",
+      "published": "1900",
+      "license": "Public domain",
+      "credits": "Oxford text of 1900, by way of Glossa. Word analyses: GLAUx 2.1 (CC BY-SA 4.0)",
+      "reader": "greek",
+      "slugs": [
+        "apology"
+      ],
+      "side": "grc"
+    },
+    {
+      "contributors": [],
+      "edition_id": "glossa-draft-en",
+      "title": "The Defense of Socrates",
+      "name": "AI draft",
+      "language": "en",
+      "published": "2026",
+      "credits": "English drafted by an AI model for Glossa, not yet reviewed",
+      "reader": "greek",
+      "slugs": [
+        "apology"
+      ],
+      "side": "en",
+      "notes": {
+        "by": "AI draft",
+        "provenance": "generated"
+      }
+    }
+  ]
+}
