@@ -35,6 +35,7 @@ interface Pack {
   name: string;
   fold: (text: string) => string;
   describeMorph: (morph: string) => { pos: string; form: string; props: string[] };
+  /** Those that Glossa shows. A text's entries may be in one it leaves out. */
   dictionaries: { id: string; title: string; fullTitle: string; style: string; anyPos?: boolean }[];
   glosses?: Record<string, string>;
 }
@@ -190,15 +191,20 @@ for (const { language, reader, slugs } of recipe.versions) {
   const records = await readShards(reader);
   const files = new Map<string, { lemma: string; articles: object[] }[]>();
   const known = new Set<string>();
+  const unlisted = new Set<string>();
   for (const lemma of lemmas) {
     const hit = records.get(pack.fold(lemma));
     if (!hit) continue;
-    known.add(lemma);
     const { entries, via: _, ...rest } = hit as DictHit & { via?: string };
     const unknown = Object.keys(rest);
     if (unknown.length > 0) throw new Error(`${lemma}: a lexicon cannot hold ${unknown.join(", ")} yet`);
     for (const [id, articles] of Object.entries(entries)) {
-      const dictionary = pack.dictionaries.find((d) => d.id === id)!;
+      const dictionary = pack.dictionaries.find((d) => d.id === id);
+      if (!dictionary) {
+        unlisted.add(id);
+        continue;
+      }
+      known.add(lemma);
       const isOfNames = dictionary.style === "names" && !dictionary.anyPos;
       const rows = files.get(id) ?? [];
       files.set(id, rows);
@@ -238,6 +244,9 @@ for (const { language, reader, slugs } of recipe.versions) {
   const manifest = { schema: 1, language, name: pack.name, dictionaries };
   await Bun.write(join(dir, "lexicon.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
+  if (unlisted.size > 0) {
+    console.log(`${pack.name}: left out ${[...unlisted].join(", ")}, which Glossa has but does not list`);
+  }
   const without = [...lemmas].filter((lemma) => !known.has(lemma));
   console.log(
     `${pack.name}: ${lemmas.size} lemmas, ${without.length} without an entry${without.length ? ` (${without.slice(0, 8).join(", ")})` : ""}; ${readings.size - glosses.length} of ${readings.size} without a short meaning; ${dictionaries.map((d) => d.title).join(", ")}`,
