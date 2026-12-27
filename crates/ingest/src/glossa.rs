@@ -1,17 +1,21 @@
 //! Imports texts that Glossa has built, by a recipe that says which of its columns are versions of
 //! one work and how their verse numbers relate to the work's addresses.
 
+use crate::epub::sanitize_slug;
+use crate::notes::{note_markdown, overlay_of_notes, place_notes, status_of};
 use pinax_protocol::{
-    AddressKey, Block, BlockKind, CanonicalDoc, Contributor, DocManifest, OutlineEntry, PlaceRow,
-    PlacesInfo, Reading, ReadingBasis, SCHEMA_VERSION, SourceFormat, WordRow, WorkRecord,
+    AddressKey, AnchorRole, Block, BlockKind, CanonicalDoc, Contributor, DocManifest, Node, NodeId,
+    NodeKind, OutlineEntry, OverlayBundle, PlaceRow, PlacesInfo, Provenance, Reading, ReadingBasis,
+    SCHEMA_VERSION, SourceFormat, SpanAnchor, WordRow, WorkRecord,
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -41,6 +45,16 @@ pub enum GlossaError {
         row: String,
         what: &'static str,
     },
+    #[error("{path}, note {key}: cannot read {what}")]
+    BadNote {
+        path: PathBuf,
+        key: String,
+        what: String,
+    },
+    #[error(
+        "version '{0}' has notes; its recipe must say whose, as \"notes\": {{\"by\": \"…\", \"provenance\": \"grounded\"}}, or \"generated\" for those a model wrote"
+    )]
+    WhoseNotes(String),
     #[error("'{address}' is not an address with levels {levels:?}")]
     BadAddress {
         address: String,
@@ -59,10 +73,41 @@ pub enum GlossaError {
 #[serde(deny_unknown_fields)]
 pub struct Recipe {
     pub work: WorkRecord,
-    /// Titles of the first level's divisions, in order.
+    /// Titles of the sections, in order: of the first level's divisions, or of the files.
     #[serde(default)]
     pub section_titles: Vec<String>,
+    #[serde(default)]
+    pub files: Files,
     pub versions: Vec<VersionRecipe>,
+}
+
+impl Recipe {
+    /// With one level of numbers, nothing but the files divides a work.
+    fn goes_by_files(&self) -> bool {
+        self.files == Files::Sections || self.work.levels.len() < 2
+    }
+}
+
+/// What each of Glossa's files is in the work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Files {
+    /// A stretch of it. The divisions of the first level are its sections.
+    #[default]
+    Text,
+    /// A section, where the numbers are those of pages and divide nothing.
+    Sections,
+    /// A division of the first level that counts from one, as each of Seneca's letters does. The
+    /// number its name ends with goes before its own.
+    Divisions,
+}
+
+/// Who wrote the notes of a version. Notes printed with it are `grounded`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NotesRecipe {
+    pub by: String,
+    pub provenance: Provenance,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -91,6 +136,8 @@ pub struct VersionRecipe {
     /// A TEI file of the same text with `<milestone unit="line">` marks, for finer places than
     /// Glossa's rows. Relative to the Glossa folder.
     pub line_marks: Option<PathBuf>,
+    /// Required for a version that has any.
+    pub notes: Option<NotesRecipe>,
 }
 
 /// The version's numbers from `from` to `to`, in the last level, are the work's `plus` later;
@@ -106,6 +153,9 @@ pub enum Renumber {
 #[derive(Deserialize)]
 struct GlossaWork {
     rows: Vec<GlossaRow>,
+    /// HTML, by key.
+    #[serde(default)]
+    notes: BTreeMap<String, String>,
     #[serde(default)]
     analyses: Vec<GlossaAnalysis>,
 }
@@ -279,6 +329,8 @@ pub struct GlossaVersion {
     pub places: Vec<PlaceRow>,
     /// Empty for a translation, whose words are not analyzed.
     pub words: Vec<WordRow>,
+    /// The notes that came with it.
+    pub notes: Option<OverlayBundle>,
 }
 
 fn read(path: &Path) -> Result<String, GlossaError> {
@@ -325,7 +377,18 @@ struct Draft {
     /// Numbers the text itself skips, first to last.
     skipped: Vec<(String, String)>,
     analysis: Analysis,
+    notes: Vec<DraftNote>,
     sha256: String,
+}
+
+struct DraftNote {
+    /// The file it is in, and its key there.
+    slug: String,
+    /// Its block, by order, and the bytes it is tied to.
+    ord: usize,
+    at: Range<usize>,
+    is_printed: bool,
+    text: String,
 }
 
 impl Draft {
@@ -349,11 +412,12 @@ impl Draft {
             addresses: Vec::new(),
             skipped: Vec::new(),
             analysis: Analysis::default(),
+            notes: Vec::new(),
             sha256: String::new(),
         };
         // The line expected next in continuous verse.
         let mut next_line: Option<(String, u32)> = None;
-        for slug in &version.slugs {
+        for (file, slug) in version.slugs.iter().enumerate() {
             let path = glossa
                 .join("generated")
                 .join(&version.reader)
@@ -366,7 +430,17 @@ impl Draft {
                     path: path.clone(),
                     source,
                 })?;
-            for row in work.rows {
+            // The number of a row as the version has it.
+            let number = |row: &GlossaRow| match recipe.files {
+                Files::Divisions => format!("{}.{}", number_ending(slug), row.id),
+                Files::Text | Files::Sections => row.id.clone(),
+            };
+            let is_full = |own: &String| own.split('.').count() == levels.len();
+            for (i, row) in work.rows.iter().enumerate() {
+                let own = number(row);
+                // A heading may stand in a row of its own, and belongs to the text after it.
+                let mut from_here = work.rows[i..].iter().chain(work.rows[..i].iter().rev());
+                let numbered = from_here.find_map(|row| Some(number(row)).filter(is_full));
                 let units = row.sides.get(&version.side).map_or(&[][..], Vec::as_slice);
                 let mut row_is_placed = false;
                 for unit in units {
@@ -382,19 +456,19 @@ impl Draft {
                     if unit.speaker.is_some() {
                         return Err(unsupported("speakers"));
                     }
-                    if !unit.notes.is_empty() {
-                        return Err(unsupported("translator's notes"));
-                    }
                     let lines: Vec<String> = unit.lines.iter().map(GlossaLine::text).collect();
-                    let address = work_address(&row.id, &version.renumber);
-                    let (parent, _) = address
-                        .rsplit_once('.')
-                        .ok_or_else(|| unsupported("rows without a division"))?;
-                    // The text's own division may differ from the work's, as where the Vulgate
-                    // ends Mark 8 a verse later.
-                    let own_section = row.id.split('.').next().unwrap_or_default();
-                    let section_id =
-                        draft.section(recipe, own_section);
+                    let text = lines.join(if is_verse { "\n" } else { " " });
+                    let address = work_address(&own, &version.renumber);
+                    let parent = parent_of(&address);
+                    let section_id = if recipe.goes_by_files() {
+                        let title = recipe.section_titles.get(file).unwrap_or(&version.title);
+                        draft.open_section(slug.clone(), title, title)
+                    } else {
+                        // The text's own division may differ from the work's, as where the
+                        // Vulgate ends Mark 8 a verse later.
+                        let own = numbered.as_ref().unwrap_or(&own);
+                        draft.division(recipe, own.split('.').next().unwrap_or_default())
+                    };
 
                     let mut at = Vec::new();
                     if let Some(first) = unit.first_line {
@@ -403,13 +477,13 @@ impl Draft {
                             && *expected < first
                         {
                             draft.skipped.push((
-                                format!("{parent}.{expected}"),
-                                format!("{parent}.{}", first - 1),
+                                format!("{parent}{expected}"),
+                                format!("{parent}{}", first - 1),
                             ));
                         }
                         let mut offset = 0;
                         for (n, line) in (first..).zip(&lines) {
-                            at.push((offset, format!("{parent}.{n}")));
+                            at.push((offset, format!("{parent}{n}")));
                             offset += line.len() + 1;
                         }
                         next_line = Some((parent.to_owned(), first + lines.len() as u32));
@@ -422,6 +496,24 @@ impl Draft {
                     }
 
                     let ord = draft.blocks.len() as u32;
+                    let places = place_notes(&text, &unit.notes)
+                        .ok_or_else(|| unsupported("a note where there is no text"))?;
+                    for (key, place) in unit.notes.iter().zip(places) {
+                        let bad_note = |what: String| GlossaError::BadNote {
+                            path: path.clone(),
+                            key: key.clone(),
+                            what,
+                        };
+                        let html =
+                            work.notes.get(key).ok_or_else(|| bad_note("its text".to_owned()))?;
+                        draft.notes.push(DraftNote {
+                            slug: sanitize_slug(&format!("{slug}-{key}")),
+                            ord: ord as usize,
+                            at: place.at,
+                            is_printed: place.is_printed,
+                            text: note_markdown(html).map_err(bad_note)?,
+                        });
+                    }
                     let count = 1 + draft
                         .blocks
                         .iter()
@@ -446,11 +538,11 @@ impl Draft {
                             "prose" => BlockKind::Paragraph,
                             _ => return Err(unsupported("this kind of unit")),
                         },
-                        text: lines.join(if is_verse { "\n" } else { " " }),
+                        text,
                         inline_marks: Vec::new(),
                         cite: (!at.is_empty()).then(|| match unit.first_line {
-                            Some(first) => format!("{own_section}.{first}"),
-                            None => row.id.clone(),
+                            Some(first) => format!("{}{first}", parent_of(&own)),
+                            None => own.clone(),
                         }),
                         page_milestone: None,
                         asset_ref: None,
@@ -467,27 +559,96 @@ impl Draft {
         Ok(draft)
     }
 
-    /// Id of the outline entry for a division, which is added when the text first reaches it.
-    fn section(&mut self, recipe: &Recipe, value: &str) -> String {
+    /// Id of the outline entry for a division of the first level.
+    fn division(&mut self, recipe: &Recipe, value: &str) -> String {
         let level = recipe.work.levels.first().map_or("Part", String::as_str);
-        let id = format!("{}-{value}", level.to_lowercase());
+        let label = format!("{level} {value}");
+        let title = value
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| recipe.section_titles.get(n.checked_sub(1)?))
+            .map_or_else(|| label.clone(), |title| format!("{label}: {title}"));
+        // An id has plain letters alone, which `khaṇḍa` and `14B` are not.
+        let id = format!("{}-{}", sanitize_slug(level), value.to_ascii_lowercase());
+        self.open_section(id, &label, &title)
+    }
+
+    /// Adds an outline entry when the text first reaches it, and gives its id back.
+    fn open_section(&mut self, id: String, label: &str, title: &str) -> String {
         if self.outline.last().is_none_or(|last| last.id != id) {
-            let label = format!("{level} {value}");
-            let title = value
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| recipe.section_titles.get(n.checked_sub(1)?))
-                .map_or_else(|| label.clone(), |title| format!("{label}: {title}"));
             self.outline.push(OutlineEntry {
                 id: id.clone(),
                 level: 1,
-                label,
-                title,
+                label: label.to_owned(),
+                title: title.to_owned(),
                 start_ord: self.blocks.len() as u32,
                 authors: Vec::new(),
             });
         }
         id
+    }
+
+    /// The overlay of the notes of a version, whose text is `doc`. One without a printed mark
+    /// goes by its number among such notes in its section.
+    fn overlay(
+        notes: Vec<DraftNote>,
+        doc: &CanonicalDoc,
+        version: &VersionRecipe,
+    ) -> Result<Option<OverlayBundle>, GlossaError> {
+        if notes.is_empty() {
+            return Ok(None);
+        }
+        let NotesRecipe { by, provenance } = version
+            .notes
+            .as_ref()
+            .ok_or_else(|| GlossaError::WhoseNotes(version.edition_id.clone()))?;
+        let (work_id, edition_id) = (&doc.manifest.work_id, &doc.manifest.edition_id);
+        let (mut nodes, mut anchors) = (Vec::new(), Vec::new());
+        let mut slugs = BTreeSet::new();
+        let mut unprinted: (&str, usize) = ("", 0);
+        for note in notes {
+            let block = &doc.blocks[note.ord];
+            let mark = (!note.is_printed).then(|| {
+                let before = if unprinted.0 == block.section_id { unprinted.1 } else { 0 };
+                unprinted = (&block.section_id, before + 1);
+                unprinted.1.to_string()
+            });
+            let printed = block.text[note.at.clone()].trim_matches(['[', ']']);
+            // Keys that differ only in signs an id cannot have, as `2-*` and `2-**`.
+            let slug = (1..)
+                .map(|n| if n == 1 { note.slug.clone() } else { format!("{}-{n}", note.slug) })
+                .find(|slug| !slugs.contains(slug))
+                .expect("there is always another number");
+            slugs.insert(slug.clone());
+            let id = NodeId::WorkScoped {
+                work: work_id.clone(),
+                slug: format!("note-{edition_id}-{slug}"),
+            };
+            nodes.push(Node {
+                id: id.clone(),
+                kind: NodeKind::Passage,
+                label: format!("Note {} · {by}", mark.as_deref().unwrap_or(printed)),
+                aliases: Vec::new(),
+                siglum: None,
+                time_span: None,
+                summary: note.text,
+                body_file: None,
+                horizons: Vec::new(),
+                sources: Vec::new(),
+                provenance: *provenance,
+                status: status_of(*provenance),
+            });
+            anchors.push(SpanAnchor {
+                id: format!("fn-ref-{}", anchors.len() + 1),
+                anchor: doc.anchor_at(block, note.at.start, note.at.end),
+                target: id,
+                role: AnchorRole::FootnoteRef,
+                mark,
+                confidence: None,
+                provenance: *provenance,
+            });
+        }
+        Ok(overlay_of_notes(work_id, edition_id, *provenance, nodes, anchors))
     }
 
     fn finish(
@@ -540,30 +701,32 @@ impl Draft {
         }
         rows.extend(gap.map(|missing| PlaceRow::Missing { missing }));
 
-        Ok(GlossaVersion {
-            doc: CanonicalDoc {
-                manifest: DocManifest {
-                    schema: SCHEMA_VERSION,
-                    work_id: recipe.work.work_id.clone(),
-                    edition_id: version.edition_id.clone(),
-                    title: version.title.clone(),
-                    name: version.name.clone(),
-                    contributors: version.contributors.clone(),
-                    language: version.language.clone(),
-                    first_printed: None,
-                    published: version.published.clone(),
-                    license: version.license.clone(),
-                    credits: version.credits.clone(),
-                    source_format: SourceFormat::Glossa,
-                    source_sha256: self.sha256,
-                    block_count: self.blocks.len() as u32,
-                    word_count: Some(self.analysis.count).filter(|count| *count > 0),
-                    places: Some(places),
-                    outline: self.outline,
-                    details_from: BTreeMap::new(),
-                },
-                blocks: self.blocks,
+        let doc = CanonicalDoc {
+            manifest: DocManifest {
+                schema: SCHEMA_VERSION,
+                work_id: recipe.work.work_id.clone(),
+                edition_id: version.edition_id.clone(),
+                title: version.title.clone(),
+                name: version.name.clone(),
+                contributors: version.contributors.clone(),
+                language: version.language.clone(),
+                first_printed: None,
+                published: version.published.clone(),
+                license: version.license.clone(),
+                credits: version.credits.clone(),
+                source_format: SourceFormat::Glossa,
+                source_sha256: self.sha256,
+                block_count: self.blocks.len() as u32,
+                word_count: Some(self.analysis.count).filter(|count| *count > 0),
+                places: Some(places),
+                outline: self.outline,
+                details_from: BTreeMap::new(),
             },
+            blocks: self.blocks,
+        };
+        Ok(GlossaVersion {
+            notes: Self::overlay(self.notes, &doc, version)?,
+            doc,
             places: rows,
             words: self.analysis.into_rows(),
         })
@@ -664,6 +827,16 @@ pub(crate) fn keep_increasing(blocks: &mut [Vec<(usize, String)>]) {
     }
 }
 
+/// All levels of an address but the last, with the point after them. Empty when it has one level.
+fn parent_of(address: &str) -> &str {
+    &address[..address.rfind('.').map_or(0, |at| at + 1)]
+}
+
+/// The number that ends the name of a file; empty for a name without one.
+fn number_ending(slug: &str) -> &str {
+    &slug[slug.trim_end_matches(|c: char| c.is_ascii_digit()).len()..]
+}
+
 /// The work's address for a number as the version prints it.
 fn work_address(own: &str, rules: &[Renumber]) -> String {
     for rule in rules {
@@ -746,6 +919,7 @@ fn read_line_marks(xml: &str) -> BTreeMap<String, MarkedText> {
 mod tests {
     use super::*;
     use pinax_protocol::Work;
+    use serde_json::json;
 
     fn write(root: &Path, path: &str, text: &str) {
         let path = root.join(path);
@@ -815,6 +989,151 @@ mod tests {
         assert_eq!(shown(3).as_deref(), Some("c d."));
         assert_eq!(shown(4), None);
         let _ = fs::remove_dir_all(&glossa);
+    }
+
+    /// Imports files of one reader, each a list of rows and notes, in a Greek and an English side.
+    fn import(
+        name: &str,
+        files: &[(&str, serde_json::Value, serde_json::Value)],
+        mut recipe: serde_json::Value,
+    ) -> Result<Vec<GlossaVersion>, GlossaError> {
+        let glossa = std::env::temp_dir().join(format!("pinax-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&glossa);
+        for (slug, rows, notes) in files {
+            let rows: Vec<_> = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let unit = |text: &str, notes: &serde_json::Value| {
+                        json!({ "kind": row[1], "lines": [text], "notes": notes })
+                    };
+                    let english = unit(row[2].as_str().unwrap(), &row[3]);
+                    json!({ "id": row[0], "sides": { "grc": [unit("α", &json!([]))], "en": [english] } })
+                })
+                .collect();
+            write(
+                &glossa,
+                &format!("generated/r/data/works/{slug}.json"),
+                &json!({ "rows": rows, "notes": notes }).to_string(),
+            );
+        }
+        let slugs: Vec<_> = files.iter().map(|(slug, ..)| slug).collect();
+        let version = |side: &str| {
+            json!({ "edition_id": side, "title": "The Defense", "language": side, "reader": "r",
+                "slugs": slugs, "side": side })
+        };
+        let mut english = version("en");
+        if let Some(notes) = recipe.as_object_mut().unwrap().remove("notes") {
+            english["notes"] = notes;
+        }
+        recipe["versions"] = json!([version("grc"), english]);
+        recipe["work"] = json!({ "schema": 1, "work_id": "w", "title": "W", "authors": [],
+            "base": "grc", "levels": recipe.as_object_mut().unwrap().remove("levels") });
+        let recipe: Recipe = serde_json::from_value(recipe).unwrap();
+        let versions = import_glossa(&glossa, &recipe);
+        let _ = fs::remove_dir_all(&glossa);
+        let versions = versions?;
+        let docs = versions.iter().map(|v| (v.doc.clone(), v.places.clone())).collect();
+        Work::new(recipe.work, docs).unwrap();
+        Ok(versions)
+    }
+
+    fn outline(version: &GlossaVersion) -> Vec<(&str, &str, u32)> {
+        let entries = version.doc.manifest.outline.iter();
+        entries.map(|o| (o.id.as_str(), o.title.as_str(), o.start_ord)).collect()
+    }
+
+    #[test]
+    fn a_work_with_one_level_is_a_section_with_its_notes() {
+        let files = [(
+            "apology",
+            json!([
+                ["17a", "prose", "I do not know, men of Athens.", ["n-17a-1", "n-17a-2"]],
+                ["17b", "prose", "They said¹ so.", ["b-1", "n-17b-1"]],
+            ]),
+            json!({ "n-17a-1": "<p>One.</p>", "n-17a-2": "Two.", "b-1": "<i>Three.</i>", "n-17b-1": "Four." }),
+        )];
+        let recipe = json!({ "levels": ["Page"] });
+        let err = import("whose", &files, recipe).unwrap_err();
+        assert!(matches!(&err, GlossaError::WhoseNotes(edition) if edition == "en"), "{err}");
+
+        let by = json!({ "by": "A model", "provenance": "generated" });
+        let versions = import("one", &files, json!({ "levels": ["Page"], "notes": by })).unwrap();
+        let english = &versions[1];
+        assert!(versions[0].notes.is_none());
+        assert_eq!(outline(english), [("apology", "The Defense", 0)]);
+        let cites: Vec<_> = english.doc.blocks.iter().map(|b| (&*b.id, b.cite.as_deref())).collect();
+        assert_eq!(cites, [("apology.p001", Some("17a")), ("apology.p002", Some("17b"))]);
+
+        let notes = english.notes.as_ref().unwrap();
+        assert_eq!(notes.manifest.overlay_id, "w-en-notes");
+        assert_eq!(notes.manifest.status, status_of(Provenance::Generated));
+        let found: Vec<_> = notes
+            .nodes
+            .iter()
+            .zip(&notes.anchors)
+            .map(|(node, anchor)| {
+                assert_eq!(node.id, anchor.target);
+                let quote = &anchor.anchor.quote.exact;
+                (&*node.label, &*node.summary, quote.as_str(), anchor.mark.as_deref())
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Note 1 · A model", "One.", "Athens.", Some("1")),
+                ("Note 2 · A model", "Two.", "Athens.", Some("2")),
+                ("Note ¹ · A model", "*Three.*", "¹", None),
+                ("Note 3 · A model", "Four.", "so.", Some("3")),
+            ]
+        );
+    }
+
+    #[test]
+    fn files_can_be_divisions_or_sections() {
+        let letter = |slug, text| {
+            let note = json!({ "n-1-1": "Sic." });
+            (slug, json!([["1", "prose", text, ["n-1-1"]], ["2", "prose", "Farewell.", []]]), note)
+        };
+        let by = json!({ "by": "Gummere", "provenance": "grounded" });
+        let versions = import(
+            "divisions",
+            &[letter("epistula-1", "Greetings."), letter("epistula-12", "Wherever I turn.")],
+            json!({ "levels": ["Letter", "Section"], "files": "divisions", "notes": by,
+                "section_titles": ["On saving time"] }),
+        )
+        .unwrap();
+        let english = &versions[1];
+        assert_eq!(
+            outline(english),
+            [("letter-1", "Letter 1: On saving time", 0), ("letter-12", "Letter 12", 2)]
+        );
+        assert_eq!(
+            english.places[3],
+            PlaceRow::Block { block: "letter-12.p002".into(), at: vec![(0, "12.2".into())] }
+        );
+        // Each letter has its own first note, though both have the key.
+        let notes = english.notes.as_ref().unwrap();
+        assert!(notes.anchors.iter().all(|anchor| anchor.mark.as_deref() == Some("1")));
+        assert_ne!(notes.nodes[0].id, notes.nodes[1].id);
+
+        // Pages divide nothing, and a heading in a row of its own has no number.
+        let pages = [
+            ("preface", json!([["h-11", "head", "Preface", []], ["11.1", "prose", "a", []]]), json!({})),
+            ("myth", json!([["h-11-2", "head", "Myth", []], ["11.2", "prose", "b", []], ["12.1", "prose", "c", []]]), json!({})),
+        ];
+        let versions = import("text", &pages[1..], json!({ "levels": ["Khaṇḍa", "Part"] })).unwrap();
+        assert_eq!(outline(&versions[1])[0], ("kha-a-11", "Khaṇḍa 11", 0));
+
+        let recipe = json!({ "levels": ["Page", "Part"], "files": "sections", "section_titles": ["Preface", "Myth"] });
+        let versions = import("sections", &pages, recipe).unwrap();
+        assert_eq!(outline(&versions[1]), [("preface", "Preface", 0), ("myth", "Myth", 2)]);
+        assert_eq!(versions[1].doc.blocks[2].cite, None);
+
+        // Where the first level does divide it, the heading goes with the text after it.
+        let versions = import("text", &pages[1..], json!({ "levels": ["Page", "Part"] })).unwrap();
+        assert_eq!(outline(&versions[1]), [("page-11", "Page 11", 0), ("page-12", "Page 12", 2)]);
     }
 
     #[test]

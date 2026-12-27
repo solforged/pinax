@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use pinax_ingest::{
     EpubIngestOptions, GlossaVersion, ImportReport, IngestResult, LeftOutReason, Numbering, align,
     import_glossa, ingest_epub_file, keep_ids, place_by_numbers, read_recipe, write_ingested,
+    write_overlay,
 };
 use pinax_protocol::{
     Contributor, ContributorRole, HistoricalDate, HorizonCursor, LibraryStore, MnemeCard,
@@ -410,14 +411,18 @@ fn ingest_glossa(
     glossa: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recipe = read_recipe(recipe)?;
-    for GlossaVersion { doc, places, words } in import_glossa(glossa, &recipe)? {
+    for GlossaVersion { doc, places, words, notes } in import_glossa(glossa, &recipe)? {
         let dir = store.write_version_with_words(&recipe.work, &doc, &places, words)?;
+        if let Some(notes) = &notes {
+            write_overlay(store.library_root(), notes)?;
+        }
         println!(
-            "ingested '{}' -> {} ({} blocks, {} words analyzed)",
+            "ingested '{}' -> {} ({} blocks, {} words analyzed, {} notes)",
             doc.manifest.title,
             dir.display(),
             doc.blocks.len(),
-            doc.manifest.word_count.unwrap_or(0)
+            doc.manifest.word_count.unwrap_or(0),
+            notes.map_or(0, |notes| notes.nodes.len())
         );
     }
     println!("  left in Glossa: introductions, inflection tables, marks on words an editor supplied");

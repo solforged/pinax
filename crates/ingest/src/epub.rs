@@ -1,10 +1,10 @@
 use pinax_protocol::{
     AnchorRole, Block, BlockKind, CanonicalDoc, Contributor, ContributorRole, DocManifest,
     DualKeyAnchor, InlineMark, InlineMarkKind, LibraryStore, Node, NodeId, NodeKind, OutlineEntry,
-    OverlayBundle, OverlayKind, OverlayManifest, PlaceRow, Provenance, ReviewStatus,
-    SCHEMA_VERSION, SourceFormat, SourceRef, SpanAnchor, StoreError, TextQuoteSelector, WorkRecord,
-    fold_text, is_valid_id,
+    OverlayBundle, PlaceRow, Provenance, ReviewStatus, SCHEMA_VERSION, SourceFormat, SourceRef,
+    SpanAnchor, StoreError, TextQuoteSelector, WorkRecord, fold_text, is_valid_id,
 };
+use crate::notes::overlay_of_notes;
 use crate::sections::{Heading, section_ids};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -795,27 +795,7 @@ fn build_notes_overlay(
         });
     }
 
-    if anchors.is_empty() {
-        return None;
-    }
-
-    Some(OverlayBundle {
-        manifest: OverlayManifest {
-            schema: SCHEMA_VERSION,
-            overlay_id: format!("{work_id}-{edition_id}-notes"),
-            kind: OverlayKind::Editorial,
-            target_works: vec![work_id.to_owned()],
-            provenance: Provenance::Grounded,
-            status: ReviewStatus::Stable,
-            compiler: None,
-        },
-        nodes,
-        edges: Vec::new(),
-        anchors,
-        quotes: Vec::new(),
-        perspectives: Vec::new(),
-        bodies: BTreeMap::new(),
-    })
+    overlay_of_notes(work_id, edition_id, Provenance::Grounded, nodes, anchors)
 }
 
 // -----------------------------------------------------------------------------

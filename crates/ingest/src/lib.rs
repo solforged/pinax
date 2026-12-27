@@ -2,6 +2,7 @@ pub mod align;
 mod paragraphs;
 pub mod epub;
 pub mod glossa;
+mod notes;
 pub mod numbers;
 pub mod quotes;
 pub mod replace;
