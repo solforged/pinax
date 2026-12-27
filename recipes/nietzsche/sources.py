@@ -50,8 +50,8 @@ class Source:
     credits: str
 
 
-def fetch(url: str, name: str) -> bytes:
-    path = FOLDER / name
+def fetch(url: str, name: str, folder: Path = FOLDER) -> bytes:
+    path = folder / name
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         request = urllib.request.Request(url, headers=HEADERS)
