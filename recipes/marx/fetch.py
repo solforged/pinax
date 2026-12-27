@@ -4,11 +4,13 @@
 # ///
 """Fetch raw pilot Marx & interlocutor texts into .local/marx-corpus/raw/.
 
-These scripts make the library in .local/marx-library. Run each with `uv run`, in this order:
+These scripts make the library in .local/marx-library, or in PINAX_LIBRARY. Run each with `uv run`,
+in this order:
 
     fetch.py, fetch_expanded.py    download the pages, and leave those already there
     build_library.py               the first works; each script replaces only its own
     build_expanded.py              adds the rest of Marx, and the ancients he wrote on
+    build_with_engels.py           the Manifesto and The German Ideology; needs a built `pinax`
     build_overlays.py              the codex
     build_quotes.py                works that quote the 1859 Preface
     number_capital.py              needs a built `pinax`; see there

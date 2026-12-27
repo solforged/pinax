@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -19,7 +20,7 @@ from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
 LOCAL = Path(__file__).resolve().parents[2] / ".local"
 RAW = LOCAL / "marx-corpus/raw"
-LIB = LOCAL / "marx-library"
+LIB = Path(os.environ.get("PINAX_LIBRARY", LOCAL / "marx-library"))
 GLOSSA_SOURCES = Path("~/src/glossa/.cache/sources").expanduser()
 
 TEI_NS = {"t": "http://www.tei-c.org/ns/1.0"}
@@ -346,6 +347,7 @@ def write_work_record(
     language: str | None = None,
     written: str | None = None,
     levels: list[str] | None = None,
+    wikidata: str | None = None,
 ) -> None:
     wdir = docs_root / work_id
     wdir.mkdir(parents=True, exist_ok=True)
@@ -362,6 +364,8 @@ def write_work_record(
         rec["language"] = language
     if written:
         rec["written"] = written
+    if wikidata:
+        rec["wikidata"] = wikidata
     if levels:
         rec["levels"] = levels
     (wdir / "work.json").write_text(

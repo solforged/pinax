@@ -643,8 +643,9 @@ def zeno_notes(path: Path) -> dict[int, list[dict]]:
 
 
 def is_note(block: dict) -> bool:
-    """Whether a block is of a footnote, by its id. One that is a table has another kind."""
-    return re.search(r"\.f?n\d", block["id"]) is not None
+    """Whether a block is of a footnote, by its id: `.n4`, `.fn4`, or `.na4` for a variant of the
+    text. One that is a table has another kind."""
+    return re.search(r"\.f?na?\d", block["id"]) is not None
 
 
 def zeno_marks(blocks: list[dict]) -> list[tuple[str, dict, int, int]]:

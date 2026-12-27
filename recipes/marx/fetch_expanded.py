@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Fetch expanded solo-Marx core corpus (1842–1875) and 1841 classical interlocutors into .local/marx-corpus/raw/."""
+"""Fetch the expanded Marx corpus (1842–1875), with the works he wrote with Engels, and 1841 classical interlocutors into .local/marx-corpus/raw/."""
 
 from __future__ import annotations
 
@@ -325,6 +325,34 @@ def main() -> None:
     ]:
         for page in pages:
             get(grp, f"{mia}{base}{page}.htm", f"readers/{folder}/{page}.htm")
+
+    # =========================================================================
+    # D. Works Marx wrote with Engels (German from Zeno.org in reading order, English from MIA)
+    # =========================================================================
+    zeno_marx = "/Philosophie/M/Marx,+Karl/"
+    crawl_zeno_in_order(
+        "marx-communist-manifesto-1848",
+        zeno_marx + "Manifest+der+kommunistischen+Partei",
+        "marx-communist-manifesto-1848/de",
+        manifest,
+    )
+    en_man = "https://www.marxists.org/archive/marx/works/1848/communist-manifesto/"
+    for fn in ["preface.htm", "ch01.htm", "ch02.htm", "ch03.htm", "ch04.htm"]:
+        get("marx-communist-manifesto-1848", en_man + fn, f"marx-communist-manifesto-1848/en/{fn}")
+
+    crawl_zeno_in_order(
+        "marx-german-ideology-1845",
+        zeno_marx + "Die+deutsche+Ideologie",
+        "marx-german-ideology-1845/de",
+        manifest,
+    )
+    # MIA has the Feuerbach chapter, Saint Bruno, and only parts of Saint Max and the second volume.
+    en_gi = "https://www.marxists.org/archive/marx/works/1845/german-ideology/"
+    for fn in [
+        "preface.htm", "ch01a.htm", "ch01b.htm", "ch01c.htm", "ch01d.htm", "ch02.htm",
+        "ch03a.htm", "ch03o.htm", "ch03p.htm", "ch04a.htm", "ch04e.htm",
+    ]:
+        get("marx-german-ideology-1845", en_gi + fn, f"marx-german-ideology-1845/en/{fn}")
 
     src_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     total = sum(len(v) for v in manifest.values())

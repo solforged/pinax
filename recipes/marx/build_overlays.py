@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
-LIB = Path(__file__).resolve().parents[2] / ".local/marx-library"
+LIB = Path(os.environ.get("PINAX_LIBRARY", Path(__file__).resolve().parents[2] / ".local/marx-library"))
 DOCS = LIB / "docs"
 OVERLAYS = LIB / "overlays"
 
