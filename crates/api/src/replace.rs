@@ -193,7 +193,7 @@ mod tests {
     use super::*;
     use crate::add::tests::epub;
     use crate::add::{AddBookReq, add_book};
-    use pinax_protocol::{SCHEMA_VERSION, UserEvent};
+    use pinax_protocol::{SCHEMA_VERSION, UserEvent, look_up_word};
     use serde_json::json;
     use std::collections::BTreeMap;
     use std::fs;
@@ -260,6 +260,25 @@ mod tests {
             store.append_event(&event).unwrap();
             library.events.push(event);
         }
+        // Its first words are analyzed.
+        let mut read = store.load_work("voyage").unwrap().base().doc.clone();
+        read.manifest.word_count = Some(1);
+        let first = read.blocks.iter().find(|block| block.text.starts_with("The ship")).unwrap();
+        let words = serde_json::from_value(json!([
+            { "lemma": "ship", "morph": "NOUN" },
+            { "block": first.id, "words": [[4, 8, [0]]] },
+        ]))
+        .unwrap();
+        let record = library.works.get("voyage").unwrap().record.clone();
+        let edition = read.manifest.edition_id.clone();
+        store.write_version_with_words(&record, &read, &[], words).unwrap();
+        library = store.load_placed().unwrap();
+        let ship = |library: &LibraryState| {
+            let found = look_up_word(library, "voyage", Some(&edition), &first.id, 5);
+            found.unwrap().map(|word| word.text)
+        };
+        assert_eq!(ship(&library).as_deref(), Some("ship"));
+
         let docs = temp.join("docs");
         let before = files(&docs);
         let id_of = |library: &LibraryState, words: &str| {
@@ -283,6 +302,7 @@ mod tests {
         let replaced = replace_text(&mut library, &store, &file(&chapters), &req).ok().unwrap();
         assert_eq!((replaced.lost_notes, replaced.lost_links), (1, 0));
         assert!(replaced.apart.is_empty());
+        assert_eq!(ship(&library), None, "the new text has no analysis");
         assert_eq!(id_of(&library, "great sail"), sail);
         assert_eq!(id_of(&library, "by the editor").1, "preface.n002", "its heading comes first");
         let jones = library.works.get("voyage").unwrap().version(Some("jones")).unwrap();
@@ -294,6 +314,7 @@ mod tests {
         put_back(&library, &store, &replaced.removed.unwrap()).unwrap();
         library = store.load_placed().unwrap();
         assert_eq!(files(&docs), before);
+        assert_eq!(ship(&library).as_deref(), Some("ship"));
         assert!(library.unplaced.is_empty());
         assert_eq!(store.removed(&library).unwrap().len(), 1);
 

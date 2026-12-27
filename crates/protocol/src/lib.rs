@@ -4,6 +4,7 @@ pub mod authors;
 pub mod details;
 pub mod entries;
 pub mod interop;
+pub mod lexicon;
 pub mod links;
 pub mod matches;
 pub mod model;
@@ -41,6 +42,10 @@ pub use entries::{
 pub use interop::{
     MnemeCard, MnemeCardKind, MnemeDeck, MnemeRating, MnemeReviewEvent, OkfPage, OkfSource,
     parse_okf_page, render_promoted_okf_page,
+};
+pub use lexicon::{
+    DictionaryView, Lexicon, LexiconError, LexiconManifest, Lexicons, Reading, ReadingBasis,
+    ReadingView, TextWords, WordError, WordRow, WordView, look_up_word,
 };
 pub use links::{InlineLink, LinkParseError, ParsedLink, extract_links};
 pub use matches::{KnownName, NameMatch, known_names, link_confirmed_names, names_to_check};

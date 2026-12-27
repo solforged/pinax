@@ -3,13 +3,14 @@
 
 use pinax_protocol::{
     AddressKey, Block, BlockKind, CanonicalDoc, Contributor, DocManifest, OutlineEntry, PlaceRow,
-    PlacesInfo, SCHEMA_VERSION, SourceFormat, WorkRecord,
+    PlacesInfo, Reading, ReadingBasis, SCHEMA_VERSION, SourceFormat, WordRow, WorkRecord,
 };
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -27,6 +28,12 @@ pub enum GlossaError {
         path: PathBuf,
         #[source]
         source: serde_json::Error,
+    },
+    #[error("{path}, row {row}: a word has analysis {analysis}, which the work does not list")]
+    NoAnalysis {
+        path: PathBuf,
+        row: String,
+        analysis: usize,
     },
     #[error("{path}, row {row}: Pinax cannot hold {what} yet, so nothing was imported")]
     Unsupported {
@@ -99,6 +106,34 @@ pub enum Renumber {
 #[derive(Deserialize)]
 struct GlossaWork {
     rows: Vec<GlossaRow>,
+    #[serde(default)]
+    analyses: Vec<GlossaAnalysis>,
+}
+
+/// Lemma, Universal Dependencies morphology, where the analysis is from, and the word it is for
+/// when one written form joins several.
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+struct GlossaAnalysis(Reading);
+
+impl TryFrom<Vec<String>> for GlossaAnalysis {
+    type Error = String;
+
+    fn try_from(fields: Vec<String>) -> Result<Self, Self::Error> {
+        let (lemma, morph, source, part) = match fields.as_slice() {
+            [lemma, morph, source] => (lemma, morph, source, None),
+            [lemma, morph, source, part] => (lemma, morph, source, Some(part.clone())),
+            _ => return Err(format!("an analysis has 3 or 4 fields, not {}", fields.len())),
+        };
+        let basis = match source.as_str() {
+            "e" => ReadingBasis::Edition,
+            "a" => ReadingBasis::Elsewhere,
+            "w" => ReadingBasis::Dictionary,
+            "n" => ReadingBasis::Name,
+            _ => return Err(format!("'{source}' is not a source of analyses")),
+        };
+        Ok(Self(Reading { lemma: lemma.clone(), morph: morph.clone(), part, basis }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -132,23 +167,108 @@ enum GlossaLine {
 #[serde(untagged)]
 enum GlossaPiece {
     Text(String),
-    Word(Vec<serde_json::Value>),
+    Word(String, Vec<usize>),
+    /// With flags, which only say that an editor supplied the word.
+    FlaggedWord(String, Vec<usize>, IgnoredAny),
+    /// With what the word means in this one place, too.
+    GlossedWord(String, Vec<usize>, IgnoredAny, String),
+}
+
+impl GlossaPiece {
+    fn text(&self) -> &str {
+        match self {
+            Self::Text(text)
+            | Self::Word(text, _)
+            | Self::FlaggedWord(text, ..)
+            | Self::GlossedWord(text, ..) => text,
+        }
+    }
+
+    /// The analyses of a word, and its meaning in this place.
+    fn word(&self) -> Option<(&[usize], Option<&str>)> {
+        match self {
+            Self::Text(_) => None,
+            Self::Word(_, analyses) | Self::FlaggedWord(_, analyses, _) => Some((analyses, None)),
+            Self::GlossedWord(_, analyses, _, gloss) => Some((analyses, Some(gloss))),
+        }
+    }
 }
 
 impl GlossaLine {
     fn text(&self) -> String {
         match self {
             Self::Plain(text) => text.clone(),
-            Self::Pieces(pieces) => pieces
-                .iter()
-                .map(|piece| match piece {
-                    GlossaPiece::Text(text) => text.as_str(),
-                    GlossaPiece::Word(word) => {
-                        word.first().and_then(|w| w.as_str()).unwrap_or_default()
-                    }
-                })
-                .collect(),
+            Self::Pieces(pieces) => pieces.iter().map(GlossaPiece::text).collect(),
         }
+    }
+}
+
+/// The readings of a version's words, each kept once, and the words of its blocks.
+#[derive(Default)]
+struct Analysis {
+    readings: Vec<Reading>,
+    numbers: HashMap<Reading, u32>,
+    blocks: Vec<WordRow>,
+    count: u32,
+}
+
+impl Analysis {
+    /// Adds the words of a block, whose text joins `lines` by one byte. Fails with the number of
+    /// an analysis that is not listed.
+    fn add(
+        &mut self,
+        block: &str,
+        lines: &[GlossaLine],
+        analyses: &[GlossaAnalysis],
+    ) -> Result<(), usize> {
+        let (mut words, mut glosses) = (Vec::new(), Vec::new());
+        let mut line_start = 0;
+        for line in lines {
+            let mut at = line_start;
+            let pieces = match line {
+                GlossaLine::Plain(text) => {
+                    line_start += text.len() + 1;
+                    continue;
+                }
+                GlossaLine::Pieces(pieces) => pieces,
+            };
+            for piece in pieces {
+                let start = at;
+                at += piece.text().len();
+                // Nothing can be said of a word without a reading or a meaning.
+                let Some((read_as, gloss)) = piece.word() else { continue };
+                if read_as.is_empty() && gloss.is_none() {
+                    continue;
+                }
+                let mut readings = Vec::with_capacity(read_as.len());
+                for &number in read_as {
+                    let GlossaAnalysis(reading) = analyses.get(number).ok_or(number)?;
+                    readings.push(self.number(reading));
+                }
+                words.push((start, at, readings));
+                glosses.extend(gloss.map(|gloss| (start, gloss.to_owned())));
+            }
+            line_start = at + 1;
+        }
+        if !words.is_empty() {
+            self.count += words.len() as u32;
+            self.blocks.push(WordRow::Block { block: block.to_owned(), words, glosses });
+        }
+        Ok(())
+    }
+
+    fn number(&mut self, reading: &Reading) -> u32 {
+        if let Some(&number) = self.numbers.get(reading) {
+            return number;
+        }
+        let number = self.readings.len() as u32;
+        self.readings.push(reading.clone());
+        self.numbers.insert(reading.clone(), number);
+        number
+    }
+
+    fn into_rows(self) -> Vec<WordRow> {
+        self.readings.into_iter().map(WordRow::Reading).chain(self.blocks).collect()
     }
 }
 
@@ -157,6 +277,8 @@ impl GlossaLine {
 pub struct GlossaVersion {
     pub doc: CanonicalDoc,
     pub places: Vec<PlaceRow>,
+    /// Empty for a translation, whose words are not analyzed.
+    pub words: Vec<WordRow>,
 }
 
 fn read(path: &Path) -> Result<String, GlossaError> {
@@ -202,6 +324,7 @@ struct Draft {
     addresses: Vec<(String, AddressKey)>,
     /// Numbers the text itself skips, first to last.
     skipped: Vec<(String, String)>,
+    analysis: Analysis,
     sha256: String,
 }
 
@@ -225,6 +348,7 @@ impl Draft {
             at: Vec::new(),
             addresses: Vec::new(),
             skipped: Vec::new(),
+            analysis: Analysis::default(),
             sha256: String::new(),
         };
         // The line expected next in continuous verse.
@@ -304,8 +428,16 @@ impl Draft {
                         .rev()
                         .take_while(|b| b.section_id == section_id)
                         .count();
+                    let block_id = format!("{section_id}.p{count:03}");
+                    draft.analysis.add(&block_id, &unit.lines, &work.analyses).map_err(
+                        |analysis| GlossaError::NoAnalysis {
+                            path: path.clone(),
+                            row: row.id.clone(),
+                            analysis,
+                        },
+                    )?;
                     draft.blocks.push(Block {
-                        id: format!("{section_id}.p{count:03}"),
+                        id: block_id,
                         ord,
                         section_id,
                         kind: match unit.kind.as_str() {
@@ -425,6 +557,7 @@ impl Draft {
                     source_format: SourceFormat::Glossa,
                     source_sha256: self.sha256,
                     block_count: self.blocks.len() as u32,
+                    word_count: Some(self.analysis.count).filter(|count| *count > 0),
                     places: Some(places),
                     outline: self.outline,
                     details_from: BTreeMap::new(),
@@ -432,6 +565,7 @@ impl Draft {
                 blocks: self.blocks,
             },
             places: rows,
+            words: self.analysis.into_rows(),
         })
     }
 
@@ -623,11 +757,14 @@ mod tests {
     fn verse_numbers_follow_the_work_even_where_a_version_counts_differently() {
         let glossa = std::env::temp_dir().join(format!("pinax-glossa-{}", std::process::id()));
         let _ = fs::remove_dir_all(&glossa);
-        let word = |w: &str| format!(r#"[["{w}",[1]],"."]"#);
+        let word = |w: &str| format!(r#"[["{w}",[0]],"."]"#);
         let row = |id: &str, side: &str, text: &str| {
             format!(r#"{{"id":"{id}","sides":{{"{side}":[{{"key":"k","kind":"prose","lines":[{}]}}]}}}}"#, word(text))
         };
-        let work = |rows: &[String]| format!(r#"{{"slug":"mark","rows":[{}]}}"#, rows.join(","));
+        let work = |rows: &[String]| {
+            let rows = rows.join(",");
+            format!(r#"{{"slug":"mark","rows":[{rows}],"analyses":[["a","X","e"]]}}"#)
+        };
         write(
             &glossa,
             "generated/greek/data/works/mark.json",
@@ -678,6 +815,50 @@ mod tests {
         assert_eq!(shown(3).as_deref(), Some("c d."));
         assert_eq!(shown(4), None);
         let _ = fs::remove_dir_all(&glossa);
+    }
+
+    #[test]
+    fn words_keep_their_place_and_share_their_readings() {
+        let lines: Vec<GlossaLine> = serde_json::from_str(
+            r#"[
+                [["ὣς",[0]]," ",["ἔφατʼ",[1]],"· "],
+                "—",
+                ["(",["eratque",[2,3]],") ",["x",[]]," ",["ὣς",[0],1]," ",["y",[],0,"here"]]
+            ]"#,
+        )
+        .unwrap();
+        let analyses: Vec<GlossaAnalysis> = serde_json::from_str(
+            r#"[["ὡς","ADV","e"],["φημί","VERB","a"],["sum","AUX","e","erat"],["-que","CCONJ","e","que"]]"#,
+        )
+        .unwrap();
+        assert_eq!(Analysis::default().add("p1", &lines, &analyses[..3]), Err(3));
+        let mut analysis = Analysis::default();
+        analysis.add("p1", &lines, &analyses).unwrap();
+        // Another file of the version lists the same reading under another number.
+        analysis.add("p2", &lines[..1], &[1, 0].map(|n| analyses[n].clone())).unwrap();
+        assert_eq!(analysis.count, 7);
+
+        let text = lines.iter().map(GlossaLine::text).collect::<Vec<_>>().join("\n");
+        let rows = analysis.into_rows();
+        let (readings, blocks) = rows.split_at(4);
+        assert_eq!(
+            serde_json::to_value(&readings[1..3]).unwrap(),
+            serde_json::json!([
+                { "lemma": "φημί", "morph": "VERB", "basis": "elsewhere" },
+                { "lemma": "sum", "morph": "AUX", "part": "erat" },
+            ])
+        );
+        let [WordRow::Block { words, glosses, .. }, WordRow::Block { words: swapped, .. }] = blocks
+        else {
+            panic!("two blocks have words: {blocks:?}");
+        };
+        assert_eq!(swapped.iter().map(|(.., readings)| readings[0]).collect::<Vec<_>>(), [1, 0]);
+        let found: Vec<_> =
+            words.iter().map(|(start, end, readings)| (&text[*start..*end], &readings[..])).collect();
+        let expected: [(&str, &[u32]); 5] =
+            [("ὣς", &[0]), ("ἔφατʼ", &[1]), ("eratque", &[2, 3]), ("ὣς", &[0]), ("y", &[])];
+        assert_eq!(found, expected);
+        assert_eq!(glosses, &[(words[4].0, "here".to_owned())]);
     }
 
     #[test]

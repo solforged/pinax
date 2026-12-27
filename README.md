@@ -32,6 +32,8 @@ bun run --cwd web test
 bun run --cwd web build
 # A work with several versions, from texts built by Glossa (see recipes/).
 cargo run -p pinax -- --library .local/library ingest-glossa recipes/iliad.json --glossa ~/src/glossa
+# The dictionaries for its languages, so that a tap on a word says what it is and means (docs/spec.md §3.9).
+bun recipes/glossa-lexicon.ts recipes/iliad.json --library .local/library --glossa ~/src/glossa
 # Another translation of a book you have: same --work-id, new --edition-id. If the work has numbering,
 # --align-via lines the new version up by comparing it with one in the same language that is placed.
 cargo run -p pinax -- --library .local/library ingest butler.epub --work-id iliad --edition-id butler-1898 --translator "Samuel Butler" --published 1898 --align-via murray-1924

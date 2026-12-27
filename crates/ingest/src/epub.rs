@@ -647,6 +647,7 @@ fn read_epub<R: Read + Seek>(
         source_format: SourceFormat::Epub,
         source_sha256,
         block_count: blocks.len() as u32,
+        word_count: None,
         places: None,
         outline,
         details_from: BTreeMap::new(),

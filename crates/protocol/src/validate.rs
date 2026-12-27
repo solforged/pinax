@@ -108,11 +108,22 @@ pub fn validate_library(library: &LibraryState) -> ValidationReport {
         let read = library.works.with(&record.work_id, |work| {
             for version in work.versions() {
                 validate_doc(&version.doc, &mut report);
+                let manifest = &version.doc.manifest;
+                if manifest.word_count.is_some() && library.works.fetch_words(version).is_none() {
+                    let scope = format!("doc:{}/{}", manifest.work_id, manifest.edition_id);
+                    report.error(scope, library.works.take_problem().unwrap_or_default());
+                }
             }
         });
         if read.is_none() {
             let problem = library.works.take_problem().unwrap_or_default();
             report.error(format!("doc:{}", record.work_id), problem);
+        }
+    }
+
+    for language in library.lexicons.languages() {
+        if let Err(problem) = library.lexicons.get(language) {
+            report.error(format!("lexicon:{language}"), problem);
         }
     }
 

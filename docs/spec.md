@@ -23,6 +23,7 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
         doc.json          # DocManifest (schema: 1)
         blocks.jsonl      # Ordered Block records
         places.jsonl      # Optional PlaceRow records: where work addresses fall in the text
+        words.jsonl       # Optional WordRow records: how each word is to be read (§3.8)
         assets/           # Optional figures or PDF page facsimiles
   overlays/
     <overlay_id>/
@@ -34,6 +35,12 @@ Pinax defines a runtime- and UI-agnostic protocol for representing immutable can
       perspectives.jsonl  # Perspective records
       sheets/           # Perspectives written by hand (<name>.md)
       bodies/           # Optional Markdown bodies (<slug>.md)
+  lexicons/
+    <language>/         # What holds for a whole language (§3.9)
+      lexicon.json      # LexiconManifest (schema: 1)
+      glosses.jsonl     # Optional: the usual meaning of a word in short
+      forms.jsonl       # Optional: what an analysis is called in words
+      <dictionary_id>.jsonl  # Entries of one dictionary, by lemma
   events/
     <host>-YYYY-MM.jsonl  # Append-only per-host UserEvent log (schema: 1)
   removed/
@@ -84,6 +91,7 @@ A block ordinal in a request or a reply counts blocks of the version shown. The 
 | `source_format` | `string` | Yes | `epub`, `pdf`, `markdown`, `tei`, `plain`, or `glossa` |
 | `source_sha256` | `string` | Yes | SHA-256 hex digest of the ingested source artifact |
 | `block_count` | `u32` | Yes | Number of blocks, so a library can be listed without reading its texts |
+| `word_count` | `u32?` | No | Number of words that `words.jsonl` analyzes. Without it, that file is not read (§3.8) |
 | `places` | `PlacesInfo?` | No | How `places.jsonl` was made; required when that file exists (§3.4) |
 | `outline` | `OutlineEntry[]` | Yes | Ordered section tree entries (`id`, `level`, `label`, `title`, `start_ord`, `authors?`). `authors` names who wrote a section, where the authors of the work did not all write all of it, and need not be among them. Without it, a section is by the authors of the work |
 | `details_from` | `map` | No | As in `work.json` |
@@ -186,6 +194,41 @@ Replacing the text of a version is an explicit act. The version keeps its `editi
 Removing a work or a version moves its directory to `removed/<removal_id>/`, with the `editorial` overlays that came with it, and putting it back moves them home. A version goes back only while its work and the version it was lined up with are in the library. If it has another text by then, that one is set aside in turn. The reader's events and the codex stay, so notes on a removed text are still listed, without a place. A version that others are lined up with, by `base` or `via`, cannot be removed before them.
 
 An ingestor must account for all the text in its source. It reports what it left out on purpose (title page, contents, page numbers), and must refuse to write a document when any file is unreadable or text it cannot place exceeds 0.5% of what it kept.
+
+### 3.8 `words.jsonl` (`WordRow`)
+
+How the words of a version are to be read: the dictionary form of each, and its grammar. It is part of the version, since it counts bytes of that text, and is written, removed and put back with it. A version without it can be read like any other. A new text for the version (§3.7) begins without one.
+
+Each line is one of:
+
+- A **reading**, `{ "lemma": "εἰμί", "morph": "AUX Mood=Ind|Number=Sing|Person=3|Tense=Past" }`. Readings are numbered from zero in the order of their lines, and words read alike share one.
+- The **words of a block**, `{ "block": "<block_id>", "words": [[0, 5, [12]], [7, 14, [3, 4]]] }`: for each word its start and end in bytes, and the numbers of its readings. Words are in the order of the text and do not overlap. A block has one such line at most, and what stands between its words, or is left out, is not analyzed.
+
+| Field of a reading | Type | Required | Description |
+| --- | --- | --- | --- |
+| `lemma` | `string` | Yes | The form that dictionaries list the word under, spelled as in the lexicon of the language (§3.9) |
+| `morph` | `string` | Yes | Universal Dependencies: the word class (UPOS), then a space and the features (FEATS) if there are any |
+| `part` | `string?` | No | What this reading accounts for of a written word that joins several |
+| `basis` | `enum` | No | What it rests on: `edition` (the default: made for this very word), `elsewhere` (the same form is read so in another place), `dictionary` (one lists the form), or `name` (it looks like a name from an index) |
+
+Where the readings of a word have a `part`, they are the words it joins, in order: the Latin `eratque` is `erat` and `que`. Otherwise several readings are alternatives, the likeliest first, and a reader shows them all. A reader says so when a reading has another `basis` than `edition`, since it is then a guess from the form.
+
+A line for a block may also have `glosses`, `[[7, "in vain"]]`: what a word means in this one place, by the byte it starts at. It comes before the usual meaning of the word.
+
+The words of a translation for the reader need no analysis. That a word is *about* someone or something is said by an anchor (§5.6), never here.
+
+### 3.9 `lexicons/<language>/`
+
+What holds for a language and not for one text. `<language>` is the `language` of the versions it serves (§3.2), and every work in it shares the lexicon.
+
+- **`lexicon.json`** (`LexiconManifest`): `schema`, `language`, `name`, and `dictionaries`, a list of `{ id, title, credits?, license? }` with the most fitting first. A reader shows the credits with every entry.
+- **`glosses.jsonl`**: `{ "lemma", "class", "gloss" }`, the usual meaning of a word in a line of plain text, for one word class.
+- **`forms.jsonl`**: `{ "morph", "pos", "form", "props" }`, what grammars of the language call an analysis: `NOUN Case=Acc|Gender=Fem|Number=Sing` is a "noun", "accusative singular", and "feminine". So a reader needs to know no grammar, and Greek has an aorist where Gothic has a past.
+- **`<dictionary_id>.jsonl`**: `{ "lemma", "articles" }`, each article with its `head` as printed and `sections`. A section may have a `label`, a `grammar` note, `senses` (`{ marker?, gloss, examples? }`), `text` that is not divided into senses, and the word `classes` it is about.
+
+A lemma is looked up exactly as it is written. Dictionaries and texts seldom spell alike, so whoever writes a lexicon matches them, and files each entry under the lemmas that the texts have. A reader never folds or guesses spellings. The texts of a dictionary are CommonMark, with no HTML.
+
+Words spelled alike share an entry. When some section names the word class of the reading, sections that name only others are about another word, and are shown apart (`is_other`).
 
 ## 4. Dual-key standoff anchors
 
@@ -502,6 +545,7 @@ Each of these takes an optional `edition_id`, the version being read; without on
   - Whatever was anchored in another version appears at the matching passage (§4).
 - `resolve_passage(work_id, locator, window)` → `PassageView` returning the target block plus `window` surrounding blocks before and after.
 - `open_work(work_id, …)` → `DocView`: a section to read, alone or beside other versions (§3.5).
+- `look_up_word(work_id, edition_id, block_id, offset)` → `WordView`: the word at a byte of a block, or the one that ends there, with its `readings` (§3.8). Each has its lemma, the forms it may be in words, its usual meaning, and what each dictionary of the language says (§3.9). It needs no horizon, since a lexicon says nothing of the work.
 
 Text search (`search_work`) follows the same horizon: at a reading cursor, blocks past `ord` are reported only as a count (`later_blocks`), never quoted or located.
 
@@ -526,6 +570,7 @@ A library is meant to grow to thousands of works, so the files are laid out to l
 - **Loading the library** reads `work.json`, `doc.json`, the overlays, and the events. It also reads each text that has anchors, to fit them (§4), one at a time and without keeping it. A text without anchors is not read, so a fault in one shows when it is opened or validated.
 - **Listing the library** needs no text, except that of a work the reader has begun, to say how far.
 - **Opening a work** reads all its versions and may keep them.
+- **Looking up a word** reads the `words.jsonl` of that version, and the lexicon of its language, the first time. Neither is read to open or search a text.
 - **Recording an event** appends one line, then folds in that event. It never reads the library again.
 - **Reading a file that has changed** since the library was loaded means loading the library again before answering, because anchors were fitted to the text as it was.
 - **Searching every text**, or finding a name in all of them, may use an index. An index is derived: deleting it loses nothing, and it is rebuilt from the files.
@@ -558,3 +603,6 @@ A work fails validation if any of the following hold:
 9. `block_count` differs from the number of blocks.
 10. `places.jsonl` names a missing block, has an offset out of bounds, off a character boundary, or not increasing, has an address without one value per level or the same address twice, or exists without `places` in `doc.json`.
 11. A work without `levels` has a place whose address is not a block id of the base version, or an aligned version's `via` is not a version of the work.
+12. `words.jsonl` names a missing block or the same one twice, has a word that is empty, out of bounds, off a character boundary or before the end of the last one, numbers a reading that is not there, explains a word where none starts, or has another number of words than `word_count`.
+
+A lexicon fails validation if its `language` differs from its directory name, a dictionary it lists has no file, or a file has two lines for one lemma, for one `lemma` and `class`, or for one `morph`.

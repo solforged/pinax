@@ -410,16 +410,18 @@ fn ingest_glossa(
     glossa: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let recipe = read_recipe(recipe)?;
-    for GlossaVersion { doc, places } in import_glossa(glossa, &recipe)? {
-        let dir = store.write_version(&recipe.work, &doc, &places)?;
+    for GlossaVersion { doc, places, words } in import_glossa(glossa, &recipe)? {
+        let dir = store.write_version_with_words(&recipe.work, &doc, &places, words)?;
         println!(
-            "ingested '{}' -> {} ({} blocks)",
+            "ingested '{}' -> {} ({} blocks, {} words analyzed)",
             doc.manifest.title,
             dir.display(),
-            doc.blocks.len()
+            doc.blocks.len(),
+            doc.manifest.word_count.unwrap_or(0)
         );
     }
-    println!("  left in Glossa: word analyses, introductions");
+    println!("  left in Glossa: introductions, inflection tables, marks on words an editor supplied");
+    println!("  for the dictionaries, run recipes/glossa-lexicon.ts with the same recipe");
     Ok(())
 }
 

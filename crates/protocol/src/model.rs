@@ -442,6 +442,9 @@ pub struct DocManifest {
     pub source_sha256: String,
     /// Lets a library be listed without reading its texts.
     pub block_count: u32,
+    /// How many of its words `words.jsonl` analyzes, when there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_count: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub places: Option<PlacesInfo>,
     #[serde(default)]
@@ -1220,6 +1223,7 @@ pub struct UnreadEvent {
 #[derive(Clone, Debug, Default)]
 pub struct LibraryState {
     pub works: Works,
+    pub lexicons: crate::lexicon::Lexicons,
     pub overlays: BTreeMap<String, OverlayBundle>,
     pub events: Vec<UserEvent>,
     pub unread_events: Vec<UnreadEvent>,

@@ -5,6 +5,9 @@ use crate::interop::{
     parse_okf_page, render_promoted_okf_page,
 };
 use crate::entries::{edit_entries, leave_out_removed};
+use crate::lexicon::{
+    Lexicon, LexiconError, LexiconManifest, Lexicons, TextWords, WordError, WordRow,
+};
 use crate::matches::link_confirmed_names;
 use crate::model::{
     Block, CanonicalDoc, DocManifest, Edge, LibraryState, Node, OverlayBundle, OverlayKind,
@@ -23,6 +26,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 use thiserror::Error;
 
@@ -57,8 +61,20 @@ pub enum StoreError {
         #[source]
         source: WorkError,
     },
-    #[error("{0} holds a work or version under another name than its directory")]
+    #[error("{0} holds a work, version or lexicon under another name than its directory")]
     WrongDirectory(PathBuf),
+    #[error("words of {dir}: {source}")]
+    Words {
+        dir: PathBuf,
+        #[source]
+        source: WordError,
+    },
+    #[error("{dir}: {source}")]
+    Lexicon {
+        dir: PathBuf,
+        #[source]
+        source: LexiconError,
+    },
     #[error("{0}")]
     Unreadable(String),
     #[error(
@@ -151,6 +167,7 @@ impl LibraryStore {
         // 1. List the works under docs/<dir>/
         let mut state = LibraryState {
             works: list_works(self.library_root.join("docs"))?,
+            lexicons: list_lexicons(self.library_root.join("lexicons"))?,
             files,
             ..LibraryState::default()
         };
@@ -215,6 +232,9 @@ impl LibraryStore {
                 paths.extend(work_files(&work)?);
             }
         }
+        for lexicon in entries_of(&self.library_root.join("lexicons"))? {
+            paths.extend(entries_of(&lexicon)?);
+        }
         for overlay in entries_of(&self.library_root.join("overlays"))? {
             paths.extend(entries_of(&overlay)?);
             paths.extend(entries_of(&overlay.join("bodies"))?);
@@ -269,6 +289,27 @@ impl LibraryStore {
         Ok(dir)
     }
 
+    /// Writes a version as `write_version` does, with the analysis of its words if it has any.
+    /// Writes nothing if the words do not fit the text.
+    pub fn write_version_with_words(
+        &self,
+        record: &WorkRecord,
+        doc: &CanonicalDoc,
+        places: &[PlaceRow],
+        words: Vec<WordRow>,
+    ) -> Result<PathBuf, StoreError> {
+        if words.is_empty() {
+            return self.write_version(record, doc, places);
+        }
+        TextWords::new(words.clone(), doc).map_err(|source| StoreError::Words {
+            dir: Path::new(&record.work_id).join(&doc.manifest.edition_id),
+            source,
+        })?;
+        let dir = self.write_version(record, doc, places)?;
+        write_jsonl(&dir.join(WORDS_FILE), &words)?;
+        Ok(dir)
+    }
+
     /// Writes texts of one work with their places, over any the versions had. The whole work is
     /// checked first, and `record` is written for one the library does not have.
     fn write_texts(&self, record: &WorkRecord, texts: &[Text]) -> Result<(), StoreError> {
@@ -300,11 +341,11 @@ impl LibraryStore {
             let places_path = dir.join("places.jsonl");
             if !places.is_empty() {
                 write_jsonl(&places_path, places)?;
-            } else if places_path.exists() {
-                fs::remove_file(&places_path).map_err(|source| StoreError::Io {
-                    path: places_path,
-                    source,
-                })?;
+            } else {
+                remove_if_there(places_path)?;
+            }
+            if doc.manifest.word_count.is_none() {
+                remove_if_there(dir.join(WORDS_FILE))?;
             }
             write_json(&dir.join("doc.json"), &doc.manifest)?;
         }
@@ -477,13 +518,19 @@ impl LibraryStore {
         self.move_back(&aside, vec![work])
     }
 
-    /// Moves the footnotes of a removed version back, and drops its text, which `swap_text` has
-    /// written to the library.
+    /// Moves the footnotes of a removed version back, with the analysis of its words, and drops
+    /// its text, which `swap_text` has written to the library.
     pub fn put_back_notes(&self, book: &RemovedBook) -> Result<(), StoreError> {
-        self.move_back(&self.library_root.join("removed").join(&book.id), Vec::new())
+        let aside = self.library_root.join("removed").join(&book.id);
+        let mut words = Vec::new();
+        for version in dirs_of(&aside.join("docs").join(&book.work_id))? {
+            words.extend(Some(version.join(WORDS_FILE)).filter(|path| path.exists()));
+        }
+        self.move_back(&aside, words)
     }
 
-    /// Returns `texts` and all footnotes from the folder of a removal, and deletes it.
+    /// Returns `texts`, files or folders, and all footnotes from the folder of a removal, and
+    /// deletes it.
     fn move_back(&self, aside: &Path, mut texts: Vec<PathBuf>) -> Result<(), StoreError> {
         texts.extend(dirs_of(&aside.join("overlays"))?);
         let moves: Vec<_> = texts
@@ -681,15 +728,23 @@ fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
             }
         }
     }
-    let mut works = Works::reading_with(move |work_id| {
+    // Anchors were fitted to the files as they were, and words belong to the text as it was.
+    let unchanged = Arc::new(move |work_id: &str| {
         let dir = docs_dir.join(work_id);
-        // Anchors were fitted to the files as they were.
         let now = work_files(&dir).and_then(stamp);
         if now.ok().as_ref() != stamps.get(work_id) {
             return Err(format!("{} has changed since it was loaded", dir.display()));
         }
-        load_work(&dir).map_err(|err| err.to_string())
+        Ok(dir)
     });
+    let has_words = unchanged.clone();
+    let mut works = Works::reading_with(
+        move |work_id| load_work(&unchanged(work_id)?).map_err(|err| err.to_string()),
+        move |work_id, edition_id| {
+            let path = has_words(work_id)?.join(edition_id).join(WORDS_FILE);
+            read_jsonl(&path).map_err(|err| err.to_string())
+        },
+    );
     for (dir, record, versions) in listed {
         let manifests = versions.into_iter().map(|(_, manifest)| manifest).collect();
         works
@@ -699,14 +754,50 @@ fn list_works(docs_dir: PathBuf) -> Result<Works, StoreError> {
     Ok(works)
 }
 
+/// Lists the languages under `lexicons/`, without reading what is known of them.
+fn list_lexicons(root: PathBuf) -> Result<Lexicons, StoreError> {
+    let languages: Vec<String> = dirs_of(&root)?
+        .iter()
+        .filter_map(|dir| Some(dir.file_name()?.to_str()?.to_owned()))
+        .collect();
+    Ok(Lexicons::reading_with(languages, move |language| {
+        load_lexicon(&root.join(language)).map_err(|err| err.to_string())
+    }))
+}
+
+fn load_lexicon(dir: &Path) -> Result<Lexicon, StoreError> {
+    let manifest: LexiconManifest = read_json(&dir.join("lexicon.json"))?;
+    if dir.file_name().is_none_or(|name| name != manifest.language.as_str()) {
+        return Err(StoreError::WrongDirectory(dir.to_path_buf()));
+    }
+    let mut dictionaries = Vec::with_capacity(manifest.dictionaries.len());
+    for info in manifest.dictionaries {
+        let entries = read_jsonl(&dir.join(format!("{}.jsonl", info.id)))?;
+        dictionaries.push((info, entries));
+    }
+    Lexicon::new(
+        read_jsonl_optional(&dir.join("glosses.jsonl"))?,
+        read_jsonl_optional(&dir.join("forms.jsonl"))?,
+        dictionaries,
+    )
+    .map_err(|source| StoreError::Lexicon {
+        dir: dir.to_path_buf(),
+        source,
+    })
+}
+
 /// The size and time of each file, which tell whether any has been written since.
 pub type FileStamps = Vec<(PathBuf, u64, SystemTime)>;
+
+/// Holds the analysis of a version's words, beside its text.
+const WORDS_FILE: &str = "words.jsonl";
 
 fn work_files(dir: &Path) -> Result<Vec<PathBuf>, StoreError> {
     let mut files = vec![dir.join("work.json")];
     for version in sorted_dir_entries(dir)? {
         if version.is_dir() {
-            files.extend(["doc.json", "blocks.jsonl", "places.jsonl"].map(|f| version.join(f)));
+            let names = ["doc.json", "blocks.jsonl", "places.jsonl", WORDS_FILE];
+            files.extend(names.map(|name| version.join(name)));
         }
     }
     Ok(files)
@@ -767,6 +858,15 @@ fn read_text(dir: &Path, manifest: DocManifest) -> Result<Text, StoreError> {
     let blocks = read_jsonl(&dir.join("blocks.jsonl"))?;
     let places = read_jsonl_optional(&dir.join("places.jsonl"))?;
     Ok((CanonicalDoc { manifest, blocks }, places))
+}
+
+fn remove_if_there(path: PathBuf) -> Result<(), StoreError> {
+    match fs::remove_file(&path) {
+        Err(source) if source.kind() != io::ErrorKind::NotFound => {
+            Err(StoreError::Io { path, source })
+        }
+        _ => Ok(()),
+    }
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), StoreError> {

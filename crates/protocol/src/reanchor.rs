@@ -604,6 +604,7 @@ mod tests {
                 source_format: SourceFormat::Plain,
                 source_sha256: "deadbeef".into(),
                 block_count: blocks.len() as u32,
+                word_count: None,
                 places: None,
                 outline: vec![],
                 details_from: BTreeMap::new(),

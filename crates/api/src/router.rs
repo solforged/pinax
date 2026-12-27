@@ -10,7 +10,8 @@ use pinax_protocol::{
     check_answers, check_changes, check_differences, check_note_change,
     check_section_changes, describe_entry, describe_work, entry_as_corrected, find_in_library,
     link_confirmed_names, list_entries, list_notes, list_people, list_ties, look_around_author,
-    open_work, quotations_of, quote_for_sheet, read_entry_change, read_new_person, read_words,
+    look_up_word, open_work, quotations_of, quote_for_sheet, read_entry_change, read_new_person,
+    read_words,
     resolve_codex, resolve_hover, resolve_library_overview, resolve_node,
     resolve_node_at_marks, resolve_passage, resolve_rail, resolve_reading_position,
     resolve_work_links, review_entry, search_work, validate_library,
@@ -415,6 +416,19 @@ fn dispatch_api(
             };
             let cards = resolve_hover(library, doc, edition, block, offset, &horizon);
             ApiResponse::json(200, &cards)
+        }
+        ("GET", "/api/v1/word") => {
+            let (Some(work), Some(block)) = (query.get("work"), query.get("block")) else {
+                return ApiResponse::error(400, "missing 'work' or 'block' query parameter");
+            };
+            let Some(offset) = query.get("offset").and_then(|s| s.parse::<usize>().ok()) else {
+                return ApiResponse::error(400, "missing or invalid 'offset' query parameter");
+            };
+            match look_up_word(library, work, edition, block, offset) {
+                // Nothing, where there is no analyzed word, is an answer too.
+                Ok(word) => ApiResponse::json(200, &word),
+                Err(problem) => ApiResponse::error(500, problem),
+            }
         }
         ("GET", p) if p.starts_with("/api/v1/nodes/") => {
             let raw_id = percent_decode(&p["/api/v1/nodes/".len()..]);
