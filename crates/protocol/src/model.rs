@@ -840,6 +840,9 @@ pub struct SpanAnchor {
     pub anchor: DualKeyAnchor,
     pub target: NodeId,
     pub role: AnchorRole,
+    /// For a footnote whose mark the text does not print: what to show for it, after the span.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<f32>,
     pub provenance: Provenance,

@@ -1060,6 +1060,8 @@ pub struct BlockSpanView {
     pub end_utf16: usize,
     pub target: NodeId,
     pub role: AnchorRole,
+    /// Shown after the span, for a footnote whose mark the text does not print.
+    pub mark: Option<String>,
     pub provenance: Provenance,
     pub curated_wiki: bool,
 }
@@ -1594,6 +1596,7 @@ fn text_view(
                     end_utf16,
                     target: span.target.clone(),
                     role: span.role,
+                    mark: span.mark.clone(),
                     provenance: effective_prov,
                     curated_wiki,
                 });

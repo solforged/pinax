@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { renderProtocolMarkdown } from "../src/markdown";
+import { plainText, renderProtocolMarkdown } from "../src/markdown";
 
 /** The text with its emphasis, and without what makes a link one. */
 function emphasis(md: string): string {
@@ -10,6 +10,8 @@ test("signs with a backslash are part of the text", () => {
   expect(emphasis("\\*katils, *a \\* b*, \\[sic\\](x) \\<b>")).toBe(
     "*katils, <em>a * b</em>, [sic](x) &lt;b&gt;",
   );
+  expect(emphasis("one\\\ntwo\nthree")).toBe("one<br/>two\nthree");
+  expect(plainText("\\[sic\\] *a \\* b*\\\n[c](node:x)")).toBe("[sic] a * b\nc");
 });
 
 test("emphasis can be in the words of a link, or go around one", () => {

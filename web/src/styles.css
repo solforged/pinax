@@ -3442,6 +3442,16 @@ label.version-choice:has(:disabled) {
   text-decoration: none;
 }
 
+.anchor-span.role-fn.is-superior {
+  font-family: inherit;
+  font-size: 1em;
+  vertical-align: baseline;
+}
+
+.note-mark::after {
+  content: attr(data-mark);
+}
+
 .kind-blockquote .block-text {
   padding-left: 1.1rem;
   border-left: 2px solid var(--rule);

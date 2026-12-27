@@ -317,6 +317,8 @@ export interface BlockSpanView {
   end_utf16: number;
   target: string;
   role: string;
+  /** Shown after the span, for a footnote whose mark the text does not print. */
+  mark: string | null;
   provenance: Provenance;
   curated_wiki: boolean;
 }

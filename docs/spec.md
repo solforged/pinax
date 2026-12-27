@@ -335,7 +335,9 @@ Card summaries and Markdown bodies use standard CommonMark links `[surface](uri)
 ### 5.6 `edges.jsonl` and `anchors.jsonl`
 
 - `Edge`: `{ from, to, kind, provenance }` where `kind` is `mentions | cites | contrasts_with | influences | contemporary_with | part_of | member_of`.
-- `SpanAnchor`: `{ id, anchor, target, role, confidence?, provenance }` where `role` is `mention | citation | footnote_ref | theme_span`.
+- `SpanAnchor`: `{ id, anchor, target, role, mark?, confidence?, provenance }` where `role` is `mention | citation | footnote_ref | theme_span`.
+
+A `footnote_ref` is tied to the mark that the text prints. Where the text prints none, it is tied to the last word of the block, and `mark` is what a client shows after that word. The mark is not part of the text: it is never selected, quoted or counted in an offset.
 
 ### 5.7 `quotes.jsonl` (`Quotation`)
 

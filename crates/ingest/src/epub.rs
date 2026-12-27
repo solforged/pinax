@@ -789,6 +789,7 @@ fn build_notes_overlay(
             },
             target: node_id,
             role: AnchorRole::FootnoteRef,
+            mark: None,
             confidence: Some(1.0),
             provenance: Provenance::Grounded,
         });

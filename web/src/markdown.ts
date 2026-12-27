@@ -16,8 +16,9 @@ export function escapeHtml(input: string): string {
 export function renderProtocolMarkdown(md: string): string {
   // Signs with a backslash are part of the text, and wait outside it so that they mark nothing.
   const signs: string[] = [];
-  const marked = md.replace(/\\([\\*_`[\]<>#])/g, (_, sign: string) => {
-    signs.push(escapeHtml(sign));
+  const marked = md.replace(/\\([\\*_`[\]<>#\n])/g, (_, sign: string) => {
+    // One at the end of a line keeps the break.
+    signs.push(sign === "\n" ? "<br/>" : escapeHtml(sign));
     return `\x01${signs.length - 1}\x01`;
   });
   // Emphasis can be in the words of a link or go around one, so links wait there too.
@@ -96,7 +97,9 @@ export function renderMarkdownBlocks(md: string): string {
 
 /** The words alone, for a line that has no room for links. */
 export function plainText(md: string): string {
-  return md.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*+/g, "");
+  return md
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\\([\\*_`[\]<>#\n])|\*+/g, (_, sign?: string) => sign ?? "");
 }
 
 export function renderSnippet(parts: Snippet): string {

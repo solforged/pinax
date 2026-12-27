@@ -56,6 +56,9 @@ const ADDRESS_COLUMN_PX = 56;
 /** How far beside a word a press still means it, since fingers are not exact. */
 const PRESS_MARGIN_PX = 6;
 
+/** Figures that stand above the line by themselves. */
+const SUPERIOR_FIGURES = /^[⁰¹²³⁴-⁹]+$/;
+
 const utf8Encoder = new TextEncoder();
 
 function utf16ToUtf8ByteOffset(text: string, utf16Idx: number): number {
@@ -88,9 +91,11 @@ function renderBlockText(
   const lineStarts = new Set(
     block.kind === "verse" ? [...block.text.matchAll(/\n/g)].map((m) => m.index + 1) : [],
   );
+  const unprinted = spans.filter((sp) => sp.mark && start < sp.end_utf16 && sp.end_utf16 <= end);
   const activeSpans: BlockSpanView[] = [];
   let lastEnd = 0;
   for (const sp of spans) {
+    if (sp.mark) continue;
     if (sp.start_utf16 < lastEnd || sp.end_utf16 > len || sp.start_utf16 >= sp.end_utf16) continue;
     activeSpans.push(sp);
     lastEnd = sp.end_utf16;
@@ -103,7 +108,7 @@ function renderBlockText(
     }))
     .filter((r) => r.start < r.end && r.end <= len);
 
-  const cuts = new Set<number>([start, end, ...lineStarts]);
+  const cuts = new Set<number>([start, end, ...lineStarts, ...unprinted.map((sp) => sp.end_utf16)]);
   for (const sp of activeSpans) {
     cuts.add(sp.start_utf16);
     cuts.add(sp.end_utf16);
@@ -161,11 +166,17 @@ function renderBlockText(
     const span = activeSpans.find((sp) => sp.start_utf16 <= a && sp.end_utf16 >= b);
     if (span) {
       const provClass = span.curated_wiki ? "prov-curated" : `prov-${span.provenance}`;
-      const roleClass = span.role === "footnote_ref" ? " role-fn" : "";
+      const isSuperior = SUPERIOR_FIGURES.test(block.text.slice(a, b));
+      const roleClass = span.role === "footnote_ref" ? ` role-fn${isSuperior ? " is-superior" : ""}` : "";
       piece = `<span class="anchor-span ${provClass}${roleClass}" tabindex="0" data-node-id="${escapeHtml(span.target)}" data-block-id="${escapeHtml(block.id)}" data-offset-byte="${span.start_byte}">${piece}</span>`;
     }
 
     out += piece;
+    // Their marks are drawn by the style sheet, so that the page has the letters of the text alone.
+    for (const { mark, target, provenance, start_byte, end_utf16 } of unprinted) {
+      if (end_utf16 !== b) continue;
+      out += `<span class="anchor-span prov-${provenance} role-fn note-mark" role="button" tabindex="0" aria-label="Note ${escapeHtml(mark!)}" data-mark="${escapeHtml(mark!)}" data-node-id="${escapeHtml(target)}" data-block-id="${escapeHtml(block.id)}" data-offset-byte="${start_byte}"></span>`;
+    }
   }
 
   return block.kind === "verse" ? `<span class="line">${out}</span>` : out;

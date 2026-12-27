@@ -558,6 +558,41 @@ test("a word of an analyzed text says what it is and what it means", async () =>
   expect(await marked()).toEqual([]);
 });
 
+test("a note whose mark the text does not print shows one after its word", async () => {
+  await using pinax = await Pinax.open(`#read/${THESES}`, {
+    prepare: async (library) => {
+      const write = (file: string, row: object): Promise<number> =>
+        Bun.write(join(library, "overlays/theses-notes", file), `${JSON.stringify(row)}\n`);
+      const provenance = "generated";
+      const target = `work:${THESES}/note-1`;
+      const text = "The philosophers have only interpreted the world, in various ways; the point is to change it.";
+      await write("overlay.json", {
+        schema: 1, overlay_id: "theses-notes", kind: "editorial", target_works: [THESES], provenance, status: "draft",
+      });
+      await write("nodes.jsonl", {
+        id: target, kind: "passage", label: "Note 1", summary: "The *last* thesis.\n\nIt is on his grave.", provenance, status: "draft",
+      });
+      await write("anchors.jsonl", {
+        id: "fn-ref-1", target, role: "footnote_ref", mark: "1", provenance,
+        anchor: {
+          doc_id: THESES, edition_id: "public-domain-1845", block_id: "th11",
+          start: text.length - 3, end: text.length, quote: { exact: "it.", prefix: "to change ", suffix: "" },
+        },
+      });
+    },
+  });
+  const mark = '[data-block-id="th11"] .note-mark';
+  await pinax.click(mark);
+  await pinax.see(".tooltip-card", "The last thesis. It is on his grave.");
+  const [shown, text] = await pinax.ask((mark) => {
+    const el = document.querySelector(mark)!;
+    return [getComputedStyle(el, "::after").content, el.closest(".doc-block")!.querySelector(".block-text")!.textContent];
+  }, mark);
+  // What is drawn is not in the words that a selection counts.
+  expect(shown).toBe('"1"');
+  expect(text?.trim()).toEndWith("to change it.");
+});
+
 test("every page fits the window it is in", async () => {
   const pages: [hash: string, selector: string, words: string][] = [
     ["#library", ".catalogue", "Theses on Feuerbach"],

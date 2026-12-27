@@ -262,6 +262,7 @@ pub fn link_confirmed_names(library: &mut LibraryState) {
                     anchor: doc.anchor_at(mention.block, mention.start, mention.end),
                     target: id.clone(),
                     role: AnchorRole::Mention,
+                    mark: None,
                     confidence: None,
                     provenance: Provenance::Grounded,
                 });
