@@ -579,6 +579,9 @@ def build_letter_to_father(docs_root: Path) -> None:
 # 3. Doctoral Dissertation (1841)
 # ---------------------------------------------------------------------------
 def build_dissertation(docs_root: Path) -> None:
+    # build_expanded imports this module.
+    from build_expanded import add_zeno_notes, link_marked_notes, zeno_page
+
     work_id = "marx-doctoral-dissertation-1841"
     de_dir = RAW / work_id / "de"
     en_dir = RAW / work_id / "en"
@@ -652,8 +655,7 @@ def build_dissertation(docs_root: Path) -> None:
         if not matches:
             de_doc.add_missing(addr, addr)
             continue
-        soup = read_html(matches[0], "iso-8859-1")
-        main = soup.find("div", class_="zenoCOMain") or soup.find("body") or soup
+        main, notes = zeno_page(matches[0])
         title = de_titles.get(addr, sec_id)
         de_doc.add_section(sec_id, 1, label, title)
         first_blk = de_doc.add_block(f"{sec_id}.h", sec_id, "heading", title, cite=f"Diss. {label}")
@@ -675,7 +677,9 @@ def build_dissertation(docs_root: Path) -> None:
                 p_n += 1
                 kind = "blockquote" if el.name == "blockquote" else ("footnote" if addr == "15" else "paragraph")
                 de_doc.add_block(f"{sec_id}.p{p_n:03d}", sec_id, kind, txt, marks, page_milestone=ms)
+        add_zeno_notes(de_doc, sec_id, notes)
     de_doc.write(docs_root)
+    link_marked_notes(docs_root, de_doc)
 
     # English (MIA)
     en_files = [en_dir / fn for _, _, _, _, fn, _ in sections if (en_dir / fn).exists()]

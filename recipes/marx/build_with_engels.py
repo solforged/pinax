@@ -41,7 +41,7 @@ from urllib.parse import unquote_plus
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from build_expanded import is_note, link_notes
+from build_expanded import link_marked_notes, note_block_id, zeno_page
 from build_library import (
     LIB,
     RAW,
@@ -128,14 +128,6 @@ def join_rich(parts: list[tuple[str, list[dict]]]) -> tuple[str, list[dict]]:
     return text, marks
 
 
-def note_block_id(section_id: str, label: str) -> str:
-    """The first block of a note, by its mark: `.n1` for note 1, and `.na1` for A1, or for A where
-    the variants have letters alone."""
-    if label[0].isalpha():
-        return f"{section_id}.na{label[1:] or ord(label.upper()) - 64}"
-    return f"{section_id}.n{label}"
-
-
 Paragraphs = list[tuple[str, list[dict]]]
 
 
@@ -170,22 +162,6 @@ def add_notes_part(doc: DocBuilder, title: str, groups: list[NoteGroup]) -> None
                     doc.add_block(first, sec_id, "footnote", text, marks)
 
 
-def link_marked_notes(docs_root: Path, doc: DocBuilder) -> None:
-    """Opens each note from the superscripts that mark it in the text."""
-    notes = {block["id"] for block in doc.blocks if is_note(block)}
-    note_id = lambda label, block: note_block_id(f"notes-{block['section_id']}", label)
-    marks = []
-    for block in doc.blocks:
-        if is_note(block):
-            continue
-        text = block["text"].encode()
-        for mark in block.get("inline_marks", []):
-            label = text[mark["start"]:mark["end"]].decode()
-            if mark["kind"] == "superscript" and note_id(label, block) in notes:
-                marks.append((label, block, mark["start"], mark["end"]))
-    link_notes(docs_root, doc, marks, note_id)
-
-
 # ---------------------------------------------------------------------------
 # Zeno.org: one section a page, with its notes at its foot
 # ---------------------------------------------------------------------------
@@ -205,24 +181,6 @@ def zeno_pages(directory: Path) -> list[tuple[Path, list[str]]]:
             continue
         pages.append((path, parts))
     return pages
-
-
-def zeno_page(path: Path) -> tuple[Tag, dict[str, list[Tag]]]:
-    """The text of a Zeno.org page, with each mark of a note made a superscript, and the notes at its
-    foot by their marks: `1` for the authors', `A1` for how another text reads."""
-    soup = read_html(path, "iso-8859-1")
-    main = soup.find("div", class_="zenoCOMain")
-    notes: dict[str, list[Tag]] = {}
-    for table in main.find_all("div", class_="zenoTXFnTable"):
-        for row in table.find_all("tr"):
-            label_cell, note_cell = row.find_all("td")
-            notes[label_cell.get_text(strip=True)] = note_cell.find_all("p") or [note_cell]
-        table.extract()
-    for ref in main.find_all("a", class_="zenoTXFnRef"):
-        mark = soup.new_tag("sup")
-        mark.string = ref.get_text(strip=True)
-        ref.replace_with(mark)
-    return main, notes
 
 
 def add_zeno_page(doc: DocBuilder, path: Path, parts: list[str], sec: Section) -> NoteGroup:
@@ -690,7 +648,7 @@ def build_manifesto(docs_root: Path) -> None:
                     credits="MEW Band 4 via Zeno.org")
     build_zeno(de, pages, manifesto_de_section, "Fußnoten und Textvarianten")
     de.write(docs_root)
-    link_marked_notes(docs_root, de)
+    link_marked_notes(docs_root, de, "notes-")
 
     en_paths = [RAW / MANIFESTO / "en" / f for f in ["preface.htm", "ch01.htm", "ch02.htm", "ch03.htm", "ch04.htm"]]
     en = DocBuilder(MANIFESTO, en_id, "Manifesto of the Communist Party", "en", "plain", sha256_files(en_paths),
@@ -703,7 +661,7 @@ def build_manifesto(docs_root: Path) -> None:
     build_mia(en, en_paths, manifesto_en_section, keep_note=lambda target: target.startswith("a"),
               drop_classes=("inote", "context"), insertions=("[ Reprint of the 1882 Russian Edition ]",))
     en.write(docs_root)
-    link_marked_notes(docs_root, en)
+    link_marked_notes(docs_root, en, "notes-")
     # The preface of 1890 quotes that of 1882 whole, which the English leaves out.
     in_1890 = [b for b in de.blocks if b["section_id"] == "preface-1890"]
     start = next(i for i, b in enumerate(in_1890) if b["text"].startswith("»Die erste russische Ausgabe"))
@@ -778,7 +736,7 @@ def build_ideology(docs_root: Path) -> None:
                     credits="MEW Band 3 via Zeno.org")
     build_zeno(de, pages, ideology_de_section, "Fußnoten")
     de.write(docs_root)
-    link_marked_notes(docs_root, de)
+    link_marked_notes(docs_root, de, "notes-")
 
     files = ["preface.htm", "ch01a.htm", "ch01b.htm", "ch01c.htm", "ch01d.htm", "ch02.htm",
              "ch03a.htm", "ch03o.htm", "ch03p.htm", "ch04a.htm", "ch04e.htm"]
@@ -791,7 +749,7 @@ def build_ideology(docs_root: Path) -> None:
     # word of its own before them, and MEW among its notes.
     crossed_out = build_mia(en, en_paths, ideology_en_section)
     en.write(docs_root)
-    link_marked_notes(docs_root, en)
+    link_marked_notes(docs_root, en, "notes-")
     # The Feuerbach chapter is arranged otherwise in the English, as Progress printed it in 1968.
     align(IDEOLOGY, en_id, de_id, apparatus=set(crossed_out), reordered=("chapter-1-1",))
 

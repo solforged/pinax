@@ -49,12 +49,47 @@ def zeno_table(pre: Tag) -> tuple[str, list[dict]]:
     return f"{table}\n{text}", [m | {"start": m["start"] + before, "end": m["end"] + before} for m in marks]
 
 
-def parse_zeno_page(doc: DocBuilder, path: Path, sec_id: str, skip_titles: set[str] | None = None, whole: bool = False) -> int:
-    """Append paragraphs/headings from one Zeno.org HTML page into doc. Returns number of blocks added.
-    `whole` adds the tables, of which only those of Capital are known, and the signatures. Their
-    ids leave those of the paragraphs as they are."""
+def zeno_page(path: Path) -> tuple[Tag, dict[str, list[Tag]]]:
+    """The text of a Zeno.org page, with each mark of a note made a superscript, and the notes at its
+    foot by their marks: `1` for the authors', `A1` for how another text reads."""
     soup = read_html(path, "iso-8859-1")
     main = soup.find("div", class_="zenoCOMain") or soup.find("body") or soup
+    notes: dict[str, list[Tag]] = {}
+    for table in main.find_all("div", class_="zenoTXFnTable"):
+        for row in table.find_all("tr"):
+            label_cell, note_cell = row.find_all("td")
+            notes[label_cell.get_text(strip=True)] = note_cell.find_all("p") or [note_cell]
+        table.extract()
+    for ref in main.find_all("a", class_="zenoTXFnRef"):
+        mark = soup.new_tag("sup")
+        mark.string = ref.get_text(strip=True)
+        ref.replace_with(mark)
+    return main, notes
+
+
+def note_block_id(section_id: str, label: str) -> str:
+    """The first block of a note, by its mark: `.n1` for note 1, and `.na1` for A1, or for A where
+    the variants have letters alone."""
+    if label[0].isalpha():
+        return f"{section_id}.na{label[1:] or ord(label.upper()) - 64}"
+    return f"{section_id}.n{label}"
+
+
+def add_zeno_notes(doc: DocBuilder, sec_id: str, notes: dict[str, list[Tag]]) -> None:
+    """Adds the notes at the foot of a Zeno.org page to its section, after its text."""
+    for label, cells in notes.items():
+        for cell in cells:
+            text, marks, _ = extract_rich_text(cell)
+            if text:
+                doc.add_block(note_block_id(sec_id, label), sec_id, "footnote", text, marks)
+
+
+def parse_zeno_page(doc: DocBuilder, path: Path, sec_id: str, skip_titles: set[str] | None = None, whole: bool = False) -> int:
+    """Append paragraphs/headings from one Zeno.org HTML page into doc, and the notes at its foot
+    after them. Returns number of paragraphs and headings added.
+    `whole` adds the tables, of which only those of Capital are known, and the signatures. Their
+    ids leave those of the paragraphs as they are."""
+    main, notes = zeno_page(path)
     added = 0
     skip = {t.lower() for t in (skip_titles or set())}
     tables = signatures = 0
@@ -67,6 +102,13 @@ def parse_zeno_page(doc: DocBuilder, path: Path, sec_id: str, skip_titles: set[s
             continue
         txt, marks, ms = extract_rich_text(el)
         if not txt or txt.lower() in skip:
+            continue
+        if txt in notes and doc.blocks:
+            # A mark on a line of its own belongs to the title above it.
+            last = doc.blocks[-1]
+            start = len(last["text"].encode())
+            last["text"] += txt
+            last.setdefault("inline_marks", []).append({"kind": "superscript", "start": start, "end": start + len(txt.encode())})
             continue
         if txt.lower() in ("karl marx", "friedrich engels", "karl marx, friedrich engels"):
             if whole:
@@ -87,6 +129,7 @@ def parse_zeno_page(doc: DocBuilder, path: Path, sec_id: str, skip_titles: set[s
         else:
             kind = "blockquote" if el.name == "blockquote" else "paragraph"
             doc.add_block(f"{sec_id}.p{added:03d}", sec_id, kind, txt, marks, page_milestone=ms)
+    add_zeno_notes(doc, sec_id, notes)
     return added
 
 
@@ -147,6 +190,7 @@ def build_wood_theft(docs_root: Path) -> None:
     de.add_block("article.h", "article", "heading", "Debatten über das Holzdiebstahlsgesetz")
     parse_zeno_page(de, de_p, "article")
     de.write(docs_root)
+    link_marked_notes(docs_root, de)
 
     en = DocBuilder(wid, "mecw-en", "Proceedings of the Sixth Rhine Province Assembly: Debates on the Law on Thefts of Wood", "en", "plain", sha256_files([en_p]),
                     first_printed="1842", published="1975 (MECW Vol. 1; written Oct 1842)", credits="Marxists Internet Archive")
@@ -385,8 +429,9 @@ def build_wage_labour(docs_root: Path) -> None:
                     first_printed="1849", published="1849 (Neue Rheinische Zeitung; MEW Bd. 6)", license="Public domain", credits="MEW Band 6 via Zeno.org")
     de.add_section("text", 1, "1", "Lohnarbeit und Kapital")
     de.add_block("text.h", "text", "heading", "Lohnarbeit und Kapital")
-    parse_zeno_page(de, de_p, "text")
+    parse_zeno_page(de, de_p, "text", {"Lohnarbeit und Kapital"})
     de.write(docs_root)
+    link_marked_notes(docs_root, de)
 
     en = DocBuilder(wid, "engels-1891-en", "Wage Labour and Capital", "en", "plain", sha256_files(en_files),
                     contributors=[{"name": "Friedrich Engels", "role": "editor"}],
@@ -499,6 +544,7 @@ def build_grundrisse(docs_root: Path) -> None:
         parse_zeno_page(de, p, "intro-1857")
     de.add_missing("2", "3")
     de.write(docs_root)
+    link_marked_notes(docs_root, de)
 
 
 # ---------------------------------------------------------------------------
@@ -672,6 +718,23 @@ def mia_marks(blocks: list[dict]) -> list[tuple[str, dict, int, int]]:
         if not is_note(block)
         for m in re.finditer(rb"\[(\d+[a-z]?)\]", block["text"].encode())
     ]
+
+
+def link_marked_notes(docs_root: Path, doc: DocBuilder, notes_prefix: str = "") -> None:
+    """Opens each note from the superscripts that mark it in the text. The notes of a section are
+    in the section of its id after `notes_prefix`."""
+    notes = {block["id"] for block in doc.blocks if is_note(block)}
+    note_id = lambda label, block: note_block_id(notes_prefix + block["section_id"], label)
+    marks = []
+    for block in doc.blocks:
+        if is_note(block):
+            continue
+        text = block["text"].encode()
+        for mark in block.get("inline_marks", []):
+            label = text[mark["start"]:mark["end"]].decode()
+            if mark["kind"] == "superscript" and note_id(label, block) in notes:
+                marks.append((label, block, mark["start"], mark["end"]))
+    link_notes(docs_root, doc, marks, note_id)
 
 
 def link_notes(docs_root: Path, doc: DocBuilder, marks: list[tuple[str, dict, int, int]], note_id) -> None:
