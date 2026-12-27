@@ -303,6 +303,8 @@ export interface DocManifest {
   source_format: string;
   source_sha256: string;
   block_count: number;
+  /** How many of its words can be looked up; none when it is not there. */
+  word_count?: number;
   places?: PlacesInfo;
   outline: OutlineEntry[];
 }
@@ -938,6 +940,46 @@ export interface PassageView {
   title: string;
   target_block_id: string;
   blocks: Block[];
+}
+
+/** A word of a text, as the reader looks it up. */
+export interface WordView {
+  text: string;
+  language: string;
+  start_utf16: number;
+  end_utf16: number;
+  /** What it means in this place, where that is known. */
+  gloss: string | null;
+  /** Those with a `part` are the words it joins, in order. Any others are alternatives. */
+  readings: ReadingView[];
+}
+
+export interface ReadingView {
+  lemma: string;
+  part: string | null;
+  /** Anything but `edition` is a guess from the form. */
+  basis: "edition" | "elsewhere" | "dictionary" | "name";
+  gloss: string | null;
+  forms: { pos: string; form: string; props: string[] }[];
+  dictionaries: DictionaryView[];
+}
+
+export interface DictionaryView {
+  id: string;
+  title: string;
+  credits?: string;
+  license?: string;
+  articles: { head: string; sections: ArticleSection[] }[];
+}
+
+/** All texts but the label are Markdown. */
+export interface ArticleSection {
+  label?: string;
+  grammar?: string;
+  senses?: { marker?: string; gloss: string; examples?: string[] }[];
+  text?: string;
+  /** Whether it is about another word that is spelled alike. */
+  is_other: boolean;
 }
 
 export interface RailEvent {

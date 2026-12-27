@@ -485,6 +485,79 @@ test("a long library keeps the reader's place, and leads to a book far down in i
   await pinax.see(".catalogue", "Volume 399");
 });
 
+test("a word of an analyzed text says what it is and what it means", async () => {
+  await using pinax = await Pinax.open(`#read/${THESES}@public-domain-1845+original-1845`, {
+    prepare: async (library) => {
+      const write = (path: string, rows: object[]): Promise<number> =>
+        Bun.write(join(library, path), rows.map((row) => `${JSON.stringify(row)}\n`).join(""));
+      const version = `docs/${THESES}/original-1845`;
+      const manifest = await Bun.file(join(library, version, "doc.json")).json();
+      await write(`${version}/doc.json`, [{ ...manifest, word_count: 3 }]);
+      const text = "Die Philosophen haben die Welt nur verschieden interpretiert; es kömmt drauf an, sie zu verändern.";
+      const word = (written: string, readings: number[]): [number, number, number[]] => {
+        const start = Buffer.byteLength(text.slice(0, text.indexOf(written)));
+        return [start, start + Buffer.byteLength(written), readings];
+      };
+      await write(`${version}/words.jsonl`, [
+        { lemma: "Welt", morph: "NOUN Case=Acc" },
+        { lemma: "Welt", morph: "NOUN Case=Nom" },
+        { lemma: "da", morph: "ADV", part: "dr" },
+        { lemma: "auf", morph: "ADP", part: "auf" },
+        { lemma: "verändern", morph: "VERB VerbForm=Inf", basis: "elsewhere" },
+        {
+          block: "de.p3",
+          words: [word("Welt", [0, 1]), word("drauf", [2, 3]), word("verändern", [4])],
+          glosses: [[word("Welt", [])[0], "society"]],
+        },
+      ]);
+      const dictionaries = [{ id: "test", title: "Test dictionary", credits: "By hand" }];
+      await write("lexicons/de/lexicon.json", [
+        { schema: 1, language: "de", name: "German", dictionaries },
+      ]);
+      await write("lexicons/de/glosses.jsonl", [{ lemma: "Welt", class: "NOUN", gloss: "world" }]);
+      await write("lexicons/de/forms.jsonl", [
+        { morph: "NOUN Case=Acc", pos: "noun", form: "accusative", props: ["feminine"] },
+        { morph: "NOUN Case=Nom", pos: "noun", form: "nominative", props: ["feminine"] },
+      ]);
+      const sections = [
+        { classes: ["VERB"], senses: [{ marker: "1.", gloss: "to *change*", examples: ["\\*andern"] }] },
+        { classes: ["NOUN"], senses: [{ gloss: "alteration" }] },
+      ];
+      await write("lexicons/de/test.jsonl", [
+        { lemma: "verändern", articles: [{ head: "verändern", sections }] },
+      ]);
+    },
+  });
+  const text = '.doc-block[data-block-id="de.p3"] .block-text';
+  const card = ".tt-word-card";
+  await pinax.see(text, "Philosophen");
+
+  await pinax.tap(text, "Welt");
+  await pinax.see(card, "Here: society");
+  await pinax.see(card, "noun, accusative, feminine; or noun, nominative, feminine world");
+  await pinax.see(card, "Not in the dictionaries here");
+
+  // The first press closes that card, and opens the next one.
+  await pinax.tap(text, "drauf");
+  await pinax.see(card, "dr ← da ADV");
+  await pinax.see(card, "auf ADP");
+  expect(await pinax.text(card)).not.toContain("society");
+
+  await pinax.tap(text, "verändern");
+  await pinax.see(card, "A guess: the same form is read so elsewhere");
+  await pinax.see(card, "1. to change *andern");
+  await pinax.see(card, "Other words spelled this way By hand");
+  expect(await pinax.text(card)).not.toContain("alteration");
+
+  // The word is marked for as long as its card is open.
+  const marked = (): Promise<string[]> =>
+    pinax.ask(() => [...(CSS.highlights.get("looked-up") ?? [])].map(String));
+  expect(await marked()).toEqual(["verändern"]);
+  await pinax.press("Escape");
+  expect(await pinax.text(card)).toBe("");
+  expect(await marked()).toEqual([]);
+});
+
 test("every page fits the window it is in", async () => {
   const pages: [hash: string, selector: string, words: string][] = [
     ["#library", ".catalogue", "Theses on Feuerbach"],

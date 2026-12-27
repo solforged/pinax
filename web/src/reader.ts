@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { type PassageLink, wirePassageLinks } from "./links";
 import { escapeHtml } from "./markdown";
 import { describeUse, isAboutRow, linkToQuote, quoteColumns, shortName } from "./quotes";
@@ -11,6 +12,7 @@ import type {
   InlineMarkView,
   QuotedView,
   TextView,
+  WordView,
 } from "./types";
 import { canAddVersion, versionDetails, versionName } from "./versions";
 
@@ -50,6 +52,9 @@ const END_ON_SCREEN_MS = 3000;
 /** Columns narrower than this are hard to read, so the versions go below each other instead. */
 const MIN_COLUMN_PX = 160;
 const ADDRESS_COLUMN_PX = 56;
+
+/** How far beside a word a press still means it, since fingers are not exact. */
+const PRESS_MARGIN_PX = 6;
 
 const utf8Encoder = new TextEncoder();
 
@@ -400,6 +405,56 @@ function locatorOf(text: TextView, blockId: string): string {
   return blockId;
 }
 
+/** Where a point of the page is in the text of its block. */
+function offsetInBlock(blockEl: HTMLElement, node: Node, offset: number): number {
+  const before = document.createRange();
+  before.selectNodeContents(blockEl.querySelector(".block-text")!);
+  before.setEnd(node, offset);
+  return Number(blockEl.dataset.start) + before.toString().length;
+}
+
+/** The place between two letters that is nearest to where the reader pressed. */
+function caretAt({ clientX, clientY }: MouseEvent): { node: Node; offset: number } | null {
+  if ("caretPositionFromPoint" in document) {
+    const caret = document.caretPositionFromPoint(clientX, clientY);
+    return caret && { node: caret.offsetNode, offset: caret.offset };
+  }
+  // Safari has only had the older way for long.
+  const range = (document as Document).caretRangeFromPoint(clientX, clientY);
+  return range && { node: range.startContainer, offset: range.startOffset };
+}
+
+/** The word on the page, if the reader pressed on it and not in the space beside a line. */
+function pressedWord(blockEl: HTMLElement, word: WordView, press: MouseEvent): Range | null {
+  const range = document.createRange();
+  const texts = document.createTreeWalker(
+    blockEl.querySelector(".block-text")!,
+    NodeFilter.SHOW_TEXT,
+  );
+  let from = Number(blockEl.dataset.start);
+  let isStarted = false;
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const to = from + node.textContent!.length;
+    if (!isStarted && word.start_utf16 < to) {
+      range.setStart(node, word.start_utf16 - from);
+      isStarted = true;
+    }
+    if (isStarted && word.end_utf16 <= to) {
+      range.setEnd(node, word.end_utf16 - from);
+      const isPressed = [...range.getClientRects()].some(
+        (box) =>
+          press.clientX >= box.left - PRESS_MARGIN_PX &&
+          press.clientX <= box.right + PRESS_MARGIN_PX &&
+          press.clientY >= box.top - PRESS_MARGIN_PX &&
+          press.clientY <= box.bottom + PRESS_MARGIN_PX,
+      );
+      return isPressed ? range : null;
+    }
+    from = to;
+  }
+  return null;
+}
+
 export function renderDocument(
   container: HTMLElement,
   doc: DocView,
@@ -486,13 +541,9 @@ export function renderDocument(
 
     const text = textOf(startBlockEl);
     const block = text.blocks.find((b) => b.id === startBlockEl.dataset.blockId);
-    const textHost = startBlockEl.querySelector(".block-text");
-    if (!block || !textHost) return;
+    if (!block) return;
 
-    const preRange = document.createRange();
-    preRange.selectNodeContents(textHost);
-    preRange.setEnd(range.startContainer, range.startOffset);
-    const startUtf16 = Number(startBlockEl.dataset.start) + preRange.toString().length;
+    const startUtf16 = offsetInBlock(startBlockEl, range.startContainer, range.startOffset);
     const exact = range.toString();
     if (!exact.trim()) return;
     const endUtf16 = startUtf16 + exact.length;
@@ -508,6 +559,29 @@ export function renderDocument(
     });
   };
   container.addEventListener("mouseup", onMouseUp);
+
+  const onPress = (ev: MouseEvent): void => {
+    const pressed = ev.target as HTMLElement;
+    const blockEl = pressed.closest(".block-text")?.closest<HTMLElement>(".doc-block");
+    // Selecting words to highlight ends in a click too.
+    if (!blockEl || pressed.closest("a, button") || !window.getSelection()?.isCollapsed) return;
+    const { manifest, blocks } = textOf(blockEl);
+    const block = blocks.find((b) => b.id === blockEl.dataset.blockId);
+    const caret = caretAt(ev);
+    if (!manifest.word_count || !block || !caret || !blockEl.contains(caret.node)) return;
+    const offset = offsetInBlock(blockEl, caret.node, caret.offset);
+    void cb.tooltips.openWord(
+      api.lookUpWord(
+        manifest.work_id,
+        manifest.edition_id,
+        block.id,
+        utf16ToUtf8ByteOffset(block.text, offset),
+      ),
+      (word) => pressedWord(blockEl, word, ev),
+      blockEl,
+    );
+  };
+  container.addEventListener("click", onPress);
 
   // One element per piece, in reading order; a block cut into pieces has several.
   const leading = [...container.querySelectorAll<HTMLElement>(".doc-block[data-ord]")];
@@ -552,5 +626,6 @@ export function renderDocument(
     stopLayout?.();
     observer.disconnect();
     container.removeEventListener("mouseup", onMouseUp);
+    container.removeEventListener("click", onPress);
   };
 }

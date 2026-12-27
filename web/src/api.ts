@@ -39,6 +39,7 @@ import type {
   VersionId,
   WikidataItem,
   Words,
+  WordView,
   WorkLinks,
 } from "./types";
 
@@ -250,6 +251,17 @@ export const api = {
     const params = new URLSearchParams({ work: workId, locator, window: "0" });
     if (edition) params.set("edition", edition);
     return fetchJson(`/api/v1/passage?${params.toString()}`);
+  },
+
+  /** What is known of the word at a byte of a block; null where there is none. */
+  lookUpWord(
+    work: string,
+    edition: string,
+    block: string,
+    offset: number,
+  ): Promise<WordView | null> {
+    const params = new URLSearchParams({ work, edition, block, offset: String(offset) });
+    return fetchJson(`/api/v1/word?${params.toString()}`);
   },
 
   /** Selected words as Markdown for a sheet. Fails, saying why, if a sheet could not find them. */

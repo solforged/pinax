@@ -99,6 +99,28 @@ export class Pinax implements AsyncDisposable {
     await this.view.click(selector, { timeout: PATIENCE_MS });
   }
 
+  /** Presses on a word of the text a selector finds, where it stands on the page. */
+  async tap(selector: string, word: string): Promise<void> {
+    const [x, y] = await this.ask(
+      (wanted, word) => {
+        const host = document.querySelector(wanted)!;
+        host.scrollIntoView({ block: "center", behavior: "instant" });
+        const texts = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+        let node = texts.nextNode();
+        while (node && !node.textContent!.includes(word)) node = texts.nextNode();
+        const at = node!.textContent!.indexOf(word);
+        const range = document.createRange();
+        range.setStart(node!, at);
+        range.setEnd(node!, at + word.length);
+        const box = range.getClientRects()[0]!;
+        return [box.x + box.width / 2, box.y + box.height / 2] as const;
+      },
+      selector,
+      word,
+    );
+    await this.view.click(x, y);
+  }
+
   /** Empties the field a selector finds, and types into it. */
   async fill(selector: string, text: string): Promise<void> {
     await this.click(selector);

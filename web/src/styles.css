@@ -4577,6 +4577,71 @@ b.rail-card-title {
   color: var(--lapis);
 }
 
+::highlight(looked-up) {
+  background-color: var(--lapis-soft);
+}
+
+.tooltip-card.tt-word-card {
+  border-top-color: var(--lapis);
+}
+
+.tt-reading {
+  margin-top: 0.6rem;
+}
+
+.tt-reading + .tt-reading {
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--rule);
+}
+
+.tt-lemma {
+  margin: 0;
+  font-weight: 700;
+}
+
+.tt-forms,
+.tt-guess,
+.tt-credits {
+  margin: 0.1rem 0 0;
+  font-family: var(--ui);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.tt-guess {
+  color: var(--draft);
+}
+
+.tt-dictionary,
+.tt-others {
+  margin-top: 0.5rem;
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.tt-dictionary summary,
+.tt-others summary {
+  font-family: var(--ui);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--lapis);
+  cursor: pointer;
+}
+
+.tt-dictionary p {
+  margin: 0.3rem 0 0;
+}
+
+.tt-dictionary .tt-grammar {
+  color: var(--ink-muted);
+}
+
+.tt-dictionary .tt-example {
+  margin-left: 0.9rem;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
 .proto-link {
   font: inherit;
   background: none;

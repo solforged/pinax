@@ -14,16 +14,21 @@ export function escapeHtml(input: string): string {
  * interactive HTML spans so nested PoE2 tooltips can spawn child cards recursively.
  */
 export function renderProtocolMarkdown(md: string): string {
-  // Emphasis can be in the words of a link or go around one, so links wait outside the text.
+  // Signs with a backslash are part of the text, and wait outside it so that they mark nothing.
+  const signs: string[] = [];
+  const marked = md.replace(/\\([\\*_`[\]<>#])/g, (_, sign: string) => {
+    signs.push(escapeHtml(sign));
+    return `\x01${signs.length - 1}\x01`;
+  });
+  // Emphasis can be in the words of a link or go around one, so links wait there too.
   const links: string[] = [];
-  const text = md.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, surface: string, uri: string) => {
+  const text = marked.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, surface: string, uri: string) => {
     links.push(renderLink(formatInlineEmphasis(escapeHtml(surface)), uri.trim()));
     return `\0${links.length - 1}\0`;
   });
-  return formatInlineEmphasis(escapeHtml(text)).replace(
-    /\0(\d+)\0/g,
-    (_, i: string) => links[Number(i)]!,
-  );
+  return formatInlineEmphasis(escapeHtml(text))
+    .replace(/\0(\d+)\0/g, (_, i: string) => links[Number(i)]!)
+    .replace(/\x01(\d+)\x01/g, (_, i: string) => signs[Number(i)]!);
 }
 
 function renderLink(surface: string, uri: string): string {

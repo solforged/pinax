@@ -2,15 +2,19 @@ import { api } from "./api";
 import { hrefOfEntry } from "./links";
 import { escapeHtml, plainText, renderMarkdownBlocks, renderProtocolMarkdown } from "./markdown";
 import { isTabbed, renderTable } from "./tables";
-import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard } from "./types";
+import type { HorizonParam, MnemeCardKind, PassageView, ResolvedCard, WordView } from "./types";
+import { renderWord } from "./words";
 
 interface TooltipEntry {
   depth: number;
   el: HTMLElement;
   pinned: boolean;
-  kind: "node" | "passage";
+  kind: "node" | "passage" | "word";
   key: string;
 }
+
+/** Marks the word that is looked up, without adding anything to the text. */
+const LOOKED_UP = "looked-up";
 
 export interface TooltipCallbacks {
   getContext: () => { docId: string | null; docTitle: string; horizon: HorizonParam };
@@ -41,6 +45,8 @@ export class TooltipStack {
   private stack: TooltipEntry[] = [];
   private closeTimer: number | null = null;
   private openTimer: number | null = null;
+  /** Counts what was asked, so that a late answer does not open over a later one. */
+  private asked = 0;
   private callbacks: TooltipCallbacks;
 
   constructor(layer: HTMLElement, callbacks: TooltipCallbacks) {
@@ -107,15 +113,45 @@ export class TooltipStack {
   clearAll(): void {
     this.cancelClose();
     this.cancelOpen();
-    for (const entry of this.stack) entry.el.remove();
-    this.stack = [];
+    this.asked++;
+    this.truncateFrom(0);
   }
 
   private truncateFrom(depth: number): void {
     while (this.stack.length > depth) {
       const popped = this.stack.pop();
       popped?.el.remove();
+      if (popped?.kind === "word") CSS.highlights?.delete(LOOKED_UP);
     }
+  }
+
+  /**
+   * Opens what is known of a word. `find` says where it stands on the page, or gives nothing when
+   * the reader pressed beside it.
+   */
+  async openWord(
+    lookup: Promise<WordView | null>,
+    find: (word: WordView) => Range | null,
+    pressed: HTMLElement,
+  ): Promise<void> {
+    const asked = ++this.asked;
+    let word: WordView | null;
+    try {
+      word = await lookup;
+    } catch (err) {
+      if (asked === this.asked) this.renderErrorTooltip(String(err), pressed, 0);
+      return;
+    }
+    const range = word && find(word);
+    if (!word || !range || asked !== this.asked) return;
+
+    this.truncateFrom(0);
+    const el = document.createElement("aside");
+    el.className = "tooltip-card tt-word-card is-pinned";
+    el.innerHTML = renderWord(word);
+    el.querySelector(".tt-close")!.addEventListener("click", () => this.truncateFrom(0));
+    this.mountTooltip(el, range, 0, true, "word", word.text);
+    CSS.highlights?.set(LOOKED_UP, new Highlight(range));
   }
 
   async openNode(
@@ -441,10 +477,10 @@ export class TooltipStack {
 
   private mountTooltip(
     el: HTMLElement,
-    anchorEl: HTMLElement,
+    anchorEl: HTMLElement | Range,
     depth: number,
     pinned: boolean,
-    kind: "node" | "passage",
+    kind: TooltipEntry["kind"],
     key: string,
   ): void {
     el.addEventListener("mouseenter", () => this.cancelClose());
@@ -455,7 +491,7 @@ export class TooltipStack {
     this.stack.push({ depth, el, pinned, kind, key });
   }
 
-  private positionTooltip(el: HTMLElement, anchorEl: HTMLElement, depth: number): void {
+  private positionTooltip(el: HTMLElement, anchorEl: HTMLElement | Range, depth: number): void {
     const rect = anchorEl.getBoundingClientRect();
     const cardRect = el.getBoundingClientRect();
     const pad = 12;
@@ -473,7 +509,8 @@ export class TooltipStack {
       }
     } else {
       // Cascade nested child tooltips beside their parent card (PoE2 / CK3 style).
-      const parentCard = anchorEl.closest(".tooltip-card")?.getBoundingClientRect() ?? rect;
+      const card = anchorEl instanceof Range ? null : anchorEl.closest(".tooltip-card");
+      const parentCard = card?.getBoundingClientRect() ?? rect;
       left = parentCard.right + 10;
       top = Math.max(pad, rect.top - 16);
       if (left + cardRect.width > vw - pad) {
