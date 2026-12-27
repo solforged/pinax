@@ -20,6 +20,8 @@ const WORDS_GAIN: f32 = 14.0;
 /// Below this many words, what they gain counts for less.
 const ENOUGH_WORDS: f32 = 12.0;
 const HEADING_WITH_TEXT: f32 = 20.0;
+/// The notes of one version are seldom those of another, and never its text.
+const NOTE_WITH_TEXT: f32 = 20.0;
 /// How far a match may stray from an even pace through a chapter, in paragraphs.
 const MAX_STRAY: usize = 25;
 /// In a long stretch it may be one in this many of them. Chapters whose names are in two languages
@@ -178,6 +180,9 @@ struct Side<'a> {
     blocks: &'a [Block],
     /// Letters before each block, and in all.
     letters: Vec<f32>,
+    /// Letters outside the notes, which tell how long the text is beside the other version's.
+    /// One version may have many more notes than the other.
+    text_letters: f32,
     /// Words of each block, numbered from 0 within the stretch.
     words: Vec<Vec<usize>>,
     /// Those numbers, by the word's own.
@@ -187,9 +192,13 @@ struct Side<'a> {
 impl<'a> Side<'a> {
     fn new(blocks: &'a [Block], ids: &[Vec<u32>]) -> Self {
         let mut letters = vec![0.0];
-        let mut total = 0.0;
+        let (mut total, mut text_letters) = (0.0, 0.0);
         for block in blocks {
-            total += block.text.chars().count() as f32;
+            let count = block.text.chars().count() as f32;
+            total += count;
+            if block.kind != BlockKind::Footnote {
+                text_letters += count;
+            }
             letters.push(total);
         }
         let mut numbers: HashMap<u32, usize> = HashMap::new();
@@ -207,6 +216,7 @@ impl<'a> Side<'a> {
         Self {
             blocks,
             letters,
+            text_letters,
             words,
             numbers,
         }
@@ -222,6 +232,14 @@ impl<'a> Side<'a> {
 
     fn has_headings(&self, at: &Range<usize>) -> bool {
         self.blocks[at.clone()].iter().any(is_heading)
+    }
+
+    fn are_notes(&self, at: &Range<usize>) -> bool {
+        self.blocks[at.clone()].iter().all(|b| b.kind == BlockKind::Footnote)
+    }
+
+    fn has_notes(&self, at: &Range<usize>) -> bool {
+        self.blocks[at.clone()].iter().any(|b| b.kind == BlockKind::Footnote)
     }
 
     /// For each block, how surely it translates each word of `other`.
@@ -280,7 +298,7 @@ fn shapes() -> Vec<(usize, usize, f32)> {
 /// Finds the likeliest way to match every block of a stretch in order.
 fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
     let (n, m) = (known.blocks.len(), own.blocks.len());
-    let scale = own.letters[m].max(1.0) / known.letters[n].max(1.0);
+    let scale = own.text_letters.max(1.0) / known.text_letters.max(1.0);
     let has_words = !lexicon.by_known.is_empty();
     let known_translates = known.translates(own, &lexicon.by_known);
     let own_translates = own.translates(known, &lexicon.by_own);
@@ -292,6 +310,11 @@ fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
             || known.are_headings(&k) != own.are_headings(&o)
         {
             cost += HEADING_WITH_TEXT;
+        }
+        if known.has_notes(&k) != own.has_notes(&o)
+            || known.are_notes(&k) != own.are_notes(&o)
+        {
+            cost += NOTE_WITH_TEXT;
         }
         let (known_words, own_words) = (&known.words[k.clone()], &own.words[o.clone()]);
         let count = known_words.iter().chain(own_words).map(Vec::len).sum::<usize>() as f32;
@@ -455,6 +478,31 @@ mod tests {
         assert!(is_beside(river_and_candle, 8, 9) && is_beside(river_and_candle, 9, 10));
         let horse_and_river = &["# II", "Опять лошадь тут?", "Опять речка тут?"];
         assert!(is_beside(horse_and_river, 8, 8) && is_beside(horse_and_river, 9, 9));
+    }
+
+    #[test]
+    fn notes_of_one_version_are_not_taken_for_the_text_of_another() {
+        // A translator's notes at the end of a chapter, about as long as its paragraphs.
+        let (long, lang, note) = (LONG.repeat(2), LANG.repeat(2), format!("^ {LANG}"));
+        let found = found(
+            &[("c1", &["# I", LONG, &long, LONG, &long, LONG])],
+            &[("c1", &["# I", LANG, &lang, LANG, &lang, LANG, &note, &note, &note])],
+        );
+        for at in 1..6 {
+            assert!(found.contains(&(at..at + 1, at..at + 1)), "{found:?}");
+        }
+    }
+
+    #[test]
+    fn notes_that_one_version_adds_do_not_make_its_text_seem_longer() {
+        // Words too short to be told apart, so that lengths alone decide.
+        let (no, da) = ("No, no, no. ".repeat(12), "Да, да, да. ".repeat(12));
+        let note = format!("^ {}", da.repeat(2));
+        let found = found(
+            &[("c1", &["# I", &no.repeat(4), &no.repeat(4), &no.repeat(2), &no.repeat(11)])],
+            &[("c1", &["# I", &da.repeat(8), &da.repeat(13), &note, &note, &note])],
+        );
+        assert!(found.contains(&(1..3, 1..2)) && found.contains(&(3..5, 2..3)), "{found:?}");
     }
 
     #[test]
