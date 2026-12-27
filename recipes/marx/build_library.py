@@ -376,7 +376,7 @@ def write_work_record(
 
 def is_mia_boilerplate(el: Tag, text: str) -> bool:
     cls = set(el.get("class") or [])
-    if cls & {"title", "toplink", "information", "info", "footer", "skip", "next", "ref", "download", "an", "date_bio"}:
+    if cls & {"title", "toplink", "link", "information", "info", "footer", "skip", "next", "ref", "download", "an", "date_bio"}:
         return True
     low = text.lower()
     if low.startswith((
