@@ -98,7 +98,9 @@ fn place_paragraphs(known: &Version, target: &CanonicalDoc) -> Vec<PlaceRow> {
         let place = known.places.points_in(&(ord..ord + 1)).first()?;
         Some(place.address.clone())
     };
-    match_paragraphs(&known.doc.blocks, &target.blocks)
+    // A recipe may cut both versions into the same chapters, whose names are in two languages.
+    let levels = |doc: &CanonicalDoc| doc.manifest.outline.iter().map(|entry| entry.level).collect::<Vec<_>>();
+    match_paragraphs(&known.doc.blocks, &target.blocks, levels(&known.doc) == levels(target))
         .into_iter()
         .filter(|found| !found.known.is_empty())
         .filter_map(|found| {

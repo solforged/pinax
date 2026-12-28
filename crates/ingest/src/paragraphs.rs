@@ -25,7 +25,8 @@ const NOTE_WITH_TEXT: f32 = 20.0;
 /// How far a match may stray from an even pace through a chapter, in paragraphs.
 const MAX_STRAY: usize = 25;
 /// In a long stretch it may be one in this many of them. Chapters whose names are in two languages
-/// have no ids in common, and the whole book is then one stretch. *Zarathustra* needs one in 100.
+/// have no ids in common, and unless the two outlines are alike the whole book is then one stretch.
+/// *Zarathustra* needs one in 100.
 const LONG_STRAY: usize = 50;
 
 /// Words are told apart by this much of them, which leaves most endings out.
@@ -43,9 +44,10 @@ pub(crate) struct Match {
     pub own: Range<usize>,
 }
 
-/// Matches all blocks of two versions, in order.
-pub(crate) fn match_paragraphs(known: &[Block], own: &[Block]) -> Vec<Match> {
-    let stretches = shared_stretches(known, own);
+/// Matches all blocks of two versions, in order. `same_chapters` says that both are cut into the
+/// same chapters, in the same order, whatever they are called.
+pub(crate) fn match_paragraphs(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<Match> {
+    let stretches = shared_stretches(known, own, same_chapters);
     let (known_words, own_words) = (word_ids(known), word_ids(own));
     let match_all = |lexicon: &Lexicon| -> Vec<Match> {
         stretches
@@ -72,22 +74,28 @@ pub(crate) fn match_paragraphs(known: &[Block], own: &[Block]) -> Vec<Match> {
     match_all(&Lexicon::learn(&by_length, &known_words, &own_words))
 }
 
-/// Cuts both versions at the chapters they share. A preface only one of them has, or a chapter
-/// that one divides further, then stays within its own stretch.
-fn shared_stretches(known: &[Block], own: &[Block]) -> Vec<Match> {
+/// Cuts both versions at the chapters they share: at every one, by its place, where both have the
+/// same chapters, and otherwise at those with the same id. A preface only one of them has, or a
+/// chapter that one divides further, then stays within its own stretch.
+fn shared_stretches(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<Match> {
     let starts = |blocks: &[Block]| -> Vec<(String, usize)> {
         (0..blocks.len())
             .filter(|&i| i == 0 || blocks[i - 1].section_id != blocks[i].section_id)
             .map(|i| (blocks[i].section_id.clone(), i))
             .collect()
     };
-    let own_starts: HashMap<String, usize> = starts(own).into_iter().collect();
+    let (known_starts, own_starts) = (starts(known), starts(own));
     let mut cuts = vec![(0, 0)];
-    for (id, at) in starts(known) {
-        if let Some(&own_at) = own_starts.get(&id)
-            && own_at >= cuts[cuts.len() - 1].1
-        {
-            cuts.push((at, own_at));
+    if same_chapters && known_starts.len() == own_starts.len() {
+        cuts.extend(known_starts.iter().zip(&own_starts).map(|((_, at), (_, own_at))| (*at, *own_at)));
+    } else {
+        let own_starts: HashMap<&str, usize> = own_starts.iter().map(|(id, at)| (id.as_str(), *at)).collect();
+        for (id, at) in &known_starts {
+            if let Some(&own_at) = own_starts.get(id.as_str())
+                && own_at >= cuts[cuts.len() - 1].1
+            {
+                cuts.push((*at, own_at));
+            }
         }
     }
     cuts.push((known.len(), own.len()));
@@ -400,7 +408,7 @@ mod tests {
     }
 
     fn found(known: &[(&str, &[&str])], own: &[(&str, &[&str])]) -> Vec<(Range<usize>, Range<usize>)> {
-        match_paragraphs(&blocks(known), &blocks(own))
+        match_paragraphs(&blocks(known), &blocks(own), false)
             .into_iter()
             .map(|m| (m.known, m.own))
             .collect()
@@ -503,6 +511,26 @@ mod tests {
             &[("c1", &["# I", &da.repeat(8), &da.repeat(13), &note, &note, &note])],
         );
         assert!(found.contains(&(1..3, 1..2)) && found.contains(&(3..5, 2..3)), "{found:?}");
+    }
+
+    #[test]
+    fn chapters_named_in_two_languages_are_cut_apart_where_the_outlines_are_alike() {
+        let known = blocks(&[
+            ("einleitung", &["# Einleitung", LANG, LANG, LANG]),
+            ("erstes-kapitel", &["# Erstes Kapitel", LANG]),
+        ]);
+        let own = blocks(&[
+            ("introduction", &["# Introduction", LONG]),
+            ("chapter-1", &["# Chapter I", LONG, LONG, LONG]),
+        ]);
+        let stretches = |same_chapters| {
+            shared_stretches(&known, &own, same_chapters)
+                .into_iter()
+                .map(|m| (m.known, m.own))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(stretches(true), [(0..4, 0..2), (4..6, 2..6)]);
+        assert_eq!(stretches(false), [(0..6, 0..6)]);
     }
 
     #[test]
