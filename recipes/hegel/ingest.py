@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["lxml"]
+# dependencies = ["lxml", "pdfminer.six"]
 # ///
 """Puts works of Hegel into a library, in German and in a free English translation:
 
@@ -28,7 +28,10 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+import urllib.error
+import urllib.parse
 import zipfile
 from collections import Counter
 from collections.abc import Callable
@@ -39,9 +42,11 @@ from pathlib import Path
 
 from lxml import etree
 from lxml import html as lxml_html
+from pdfminer.high_level import extract_pages
+from pdfminer.layout import LTAnno, LTChar, LTTextLine
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nietzsche"))
-from sources import Block, Source, fetch, gutenberg, plain, read, tidy
+from sources import Block, Source, fetch, gutenberg, mark_notes, plain, read, tidy
 
 FOLDER = Path(__file__).resolve().parents[2] / ".local/hegel"
 AUTHOR = "Georg Wilhelm Friedrich Hegel"
@@ -824,6 +829,388 @@ def logic_english(chapters: list[list]) -> Source:
     return Source([block for block in blocks if block.text], texts, "Public domain in the USA", f"Internet Archive, archive.org/details/{items}")
 
 
+# What hegel-system.de marks a quotation with in the Zusätze where the print has guillemets.
+GANS_MISPRINTS = [
+    ("In magnis voluisse sat est<<", "»In magnis voluisse sat est«"),
+    ("physischer Tod. >", "physischer Tod."),
+    (">Du sollst nicht töten«", "»Du sollst nicht töten«"),
+    ("Die französische Republik bedarf", "»Die französische Republik bedarf"),
+    ("anerkannt zu werden braucht<<", "anerkannt zu werden braucht«"),
+]
+
+
+def gans_additions() -> tuple[dict[int, tuple[str, bool]], str]:
+    """The Zusätze that Gans's edition of 1833 adds from notes of the lectures, as hegel-system.de
+    gives them: by §, each with whether it stands before Hegel's remark. Then the one that is a note
+    to the preface. The site sets every sentence as a paragraph of its own, so those of a Zusatz are
+    put together again. It also gives page numbers, signs of its own, and footnotes of its editors
+    in the middle of the text, which are left out."""
+    additions: dict[int, list[str]] = {}
+    before_remark: set[int] = set()
+    preface_note: list[str] = []
+    section, part, in_note = 0, "", False
+    for number in range(1, 6):
+        data = fetch(f"https://hegel-system.de/de/recht{number}.htm", f"hegel-system/recht{number}.html", FOLDER)
+        article = parsed(data, "utf-8").find_class("article")[0]
+        for element in article.iter("h2", "p", "li"):
+            if element.xpath("ancestor::nav | ancestor::header") or element.tag == "li" and element.find("p") is not None:
+                continue
+            words = element.text_content()
+            if element.tag == "h2":
+                # A heading may begin with the last sentence before it.
+                words = element.text if element.find("a") is not None else ""
+            words = " ".join(re.sub(r"\(\(\d+\)\)", "", words or "").split())
+            for piece in re.split(r"(°\s*Fuß:?|Ende ?Fuß)", words):
+                if re.fullmatch(r"°\s*Fuß:?|Ende ?Fuß", piece):
+                    in_note = "Ende" not in piece
+                    continue
+                piece = " ".join(piece.replace("°", "").split())
+                if in_note:
+                    if not section and (preface_note or piece.startswith("Zusatz")):
+                        preface_note.append(piece)
+                    continue
+                if (found := re.match(r"§ ?(\d+)\b", piece)) and int(found[1]) == section + 1:
+                    section, part = section + 1, "text"
+                elif piece.startswith("Anm."):
+                    part = "remark"
+                    if section in additions:
+                        before_remark.add(section)
+                elif piece.startswith(("Zusatz", "Zus.", "zzz")):  # as §§ 21 and 107 mark them
+                    part = "addition"
+                    additions[section] = []
+                    piece = re.sub(r"^(Zusatz\.?|Zus\.|zzz)\s*(§ ?\d+)?\s*", "", piece)
+                if part == "addition" and piece:
+                    additions[section].append(piece)
+            if element.tag == "h2":
+                part = ""
+    joined = {section: " ".join(pieces) for section, pieces in additions.items()}
+    for wrong, right in GANS_MISPRINTS:
+        found = [section for section, text in joined.items() if wrong in text]
+        if len(found) != 1:
+            raise SystemExit(f"the Zusätze have no single “{wrong}” to set right")
+        joined[found[0]] = joined[found[0]].replace(wrong, right)
+    note = " ".join(preface_note).partition(" Dieser Zusatz, von Gans")[0]
+    if section != 360 or not note:
+        raise SystemExit(f"hegel-system.de gives {section} §§ and {len(note)} letters of the note to the preface")
+    return {section: (text, section in before_remark) for section, text in joined.items()}, note
+
+
+WAYBACK = "https://web.archive.org/web/2023id_/http://www.zeno.org"
+
+
+def archived(address: str, name: str) -> bytes:
+    """A page of Zeno.org as the Wayback Machine keeps it. The machine refuses for some minutes to
+    answer who has asked too fast, so the pages are asked for slowly, and again after a wait."""
+    is_new = not (FOLDER / name).exists()
+    for wait in (60, 120, 240, None):
+        try:
+            data = fetch(f"{WAYBACK}{address}", name, FOLDER)
+            break
+        except urllib.error.URLError as error:
+            if wait is None or not isinstance(error.reason, ConnectionRefusedError):
+                raise
+            print(f"the Wayback Machine refused; waiting {wait} seconds", flush=True)
+            time.sleep(wait)
+    if is_new:
+        time.sleep(5)
+    # It sends a page packed as it was stored.
+    return gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data
+
+
+def grundlinien() -> Source:
+    """The *Grundlinien* as the Werke of 1979 print them, one page of Zeno.org for each part of the
+    contents. Zeno has Hegel's paragraphs and his remarks on them, but leaves out the Zusätze, which
+    are put back after their §§. Zeno did not answer, so its pages are read from the copies in the
+    Wayback Machine."""
+    additions, preface_note = gans_additions()
+    pages: list = []
+    seen: set[str] = set()
+    top = "Grundlinien der Philosophie des Rechts"
+
+    def paragraph(name: str, text: str):
+        element = lxml_html.Element("p")
+        emphasis = etree.SubElement(element, "em")
+        emphasis.text = name
+        emphasis.tail = f" {text}"
+        return element
+
+    def arranged(page, name: str):
+        """A page with its heading from the contents, the number of each § at the start of its text,
+        and the Zusätze."""
+        for advertisement in page.find_class("zenoCOAdRight"):
+            advertisement.drop_tree()
+        page = mark_notes(page, len(pages))
+        for first in page.findall("p"):  # Zeno lost the number of § 296.
+            if first.text_content().lstrip().startswith("Daß aber die Leidenschaftslosigkeit"):
+                lost = lxml_html.Element("h6")
+                lost.text = "§ 296"
+                first.addprevious(lost)
+        starts = []  # the first paragraph of each §
+        # One number is set as a centered paragraph and not as a heading.
+        for heading in page.xpath('h2 | h3 | h4 | h5 | h6 | p[@class="zenoPC"]'):
+            if found := re.fullmatch(r"§ (\d+)", " ".join(heading.text_content().split())):
+                first = heading.getnext()
+                while first.tag != "p":
+                    first = first.getnext()
+                first.text = f"§ {found[1]}. {first.text or ''}"
+                starts.append((int(found[1]), first))
+            elif heading.tag == "p":
+                continue
+            heading.drop_tree()
+        if name == "Vorrede":
+            words = "darin behaupte und inwohne."
+            noted = [element for element in page.iter(etree.Element) if words in (element.tail or "")]
+            if len(noted) != 1:
+                raise SystemExit("the preface has no single place for the note that Gans added")
+            before, _, after = noted[0].tail.partition(words)
+            noted[0].tail = before + words
+            mark = lxml_html.Element("a", href="#gans")
+            mark.text, mark.tail = "*", after
+            noted[0].getparent().insert(noted[0].getparent().index(noted[0]) + 1, mark)
+            note = etree.SubElement(page, "div", {"class": "footnote", "id": "gans"})
+            note.append(paragraph("Zusatz.", preface_note.removeprefix("Zusatz ")))
+        footnotes = page.find_class("footnote")
+        for i, (section, first) in enumerate(starts):
+            if section not in additions:
+                continue
+            text, is_before_remark = additions.pop(section)
+            addition = paragraph("Zusatz.", text)
+            if is_before_remark:
+                first.addnext(addition)
+            elif i + 1 < len(starts):
+                starts[i + 1][1].addprevious(addition)
+            elif footnotes:
+                footnotes[0].addprevious(addition)
+            else:
+                page.append(addition)
+        if not name.startswith("["):
+            heading = lxml_html.Element("h2")
+            # One part has no name in the contents, only its number.
+            heading.text = "Dritter Abschnitt. Das Gute und das Gewissen" if name == "Dritter Abschnitt" else name.replace(":", ".")
+            page.insert(0, heading)
+        return page
+
+    def visit(address: str, name: str) -> None:
+        if address in seen:
+            return
+        seen.add(address)
+        page = parsed(archived(address, f"zeno/{name}.html"), "iso-8859-1").find_class("zenoCOMain")[0]
+        links = dict.fromkeys(page.xpath('.//div[@class="zenoTRNavBottom"]//a/@href'))
+        if name != top:  # the title page
+            pages.append(arranged(page, name.rpartition("/")[2]))
+        # The contents of a page list what is under it, at any depth.
+        for link in links:
+            if link.startswith(f"{address}/"):
+                visit(link, f"{name}/{urllib.parse.unquote_plus(link.rpartition('/')[2])}")
+
+    visit(f"/Philosophie/M/Hegel,+Georg+Wilhelm+Friedrich/{urllib.parse.quote_plus(top)}", top)
+    if additions:
+        raise SystemExit(f"no § for the Zusätze to {', '.join(map(str, additions))}")
+    credits = "Zeno.org, http://www.zeno.org – Henricus – Edition Deutsche Klassik GmbH, from the Wayback Machine; Zusätze from hegel-system.de, Kai Froeb"
+    return read(pages, "Private, non-commercial use", credits)
+
+
+# The Greek in Dyde's book comes out of the file as the Latin letters that its font draws over.
+DYDE_GREEK = {
+    "a": "α",
+    "b": "β",
+    "g": "γ",
+    "(cid:216)p(cid:210)krisij": "ὑπόκρισις",
+    "o(cid:131) polloi": "οἱ πολλοί",
+    "Gn(cid:238)qi seaut(cid:213)n": "Γνῶθι σεαυτόν",
+    "o(cid:217)k e(cid:132)dºj": "οὐκ εἰδώς",
+    "¢gno(cid:238)n": "ἀγνοῶν",
+    "¡mart(cid:133)a": "ἁμαρτία",
+}
+# What the file has wrong, mostly misread when the print was scanned to set it again. A scan of the
+# print of 1896 shows what stood there: archive.org/details/cu31924014578979.
+DYDE_MISREAD = {
+    "IdoÝ RÒodoj, „doÝ kai tõ p»dhma.": "Ἰδοὺ Ῥόδος, ἰδοὺ καὶ τὸ πήδημα.",
+    "Addition —": "Addition.—", "Avas": "was", "Bight and duty": "Right and duty", "Csecilius": "Caecilius",
+    "Eriesian": "Friesian", "Greek lif": "Greek life", "Grod": "God", "Grreek": "Greek", "Iaesio": "laesio",
+    "Job. v.": "Joh. v.", "Mensclien": "Menschen", "Prom this right": "From this right", "Teufel dieh": "Teufel dich",
+    "Tet it will": "Yet it will", "en4 has": "end has", "activity or thought": "activity of thought",
+    "arid is then": "and is then", "bat only": "but only", "bv": "by", "caine": "came", "carry it put": "carry it out",
+    "cf the state": "of the state", "competentice": "competentiae", "consitution": "constitution",
+    "contem, plate": "contemplate", "contraditions": "contradictions", "discoveries cro on": "discoveries go on",
+    "front the form": "from the form", "in so far as as": "in so far as", "indi viduals": "individuals",
+    "iu one": "in one", "law-hooks": "law-books", "lias": "has", "na,ture": "nature", "namelv": "namely",
+    "nave": "have", "necesity": "necessity", "need of of": "need of", "neverthless": "nevertheless",
+    "oxir": "our", "pprivate": "private", "ray substantive": "my substantive", "represent it as name": "represent it as mine",
+    "sensibilitv": "sensibility", "sternal objects": "external objects", "the Greeks He knew": "the Greeks. He knew",
+    "the cape in Roman law": "the case in Roman law", "theaccidents": "the accidents", "there is round": "there is found",
+    "tht": "the", "to be be killed": "to be killed", "trom": "from", "vet": "yet", "“ (§119)": "” (§119)",
+    "-presentation": "presentation",
+    # Words still hyphenated where a line ended in an earlier setting.
+    "ab-stract": "abstract", "circum-stances": "circumstances", "con-sidered": "considered",
+    "determinate-ness": "determinateness", "en-feeblement": "enfeeblement", "fea-tures": "features",
+    "in-determinateness": "indeterminateness", "indefi-niteness": "indefiniteness", "meta-physic": "metaphysic",
+    "par-ticular": "particular", "phe-nomena": "phenomena", "pos-sibility": "possibility", "pre-sented": "presented",
+    "pro-prietas": "proprietas", "pro-prietates": "proprietates", "pub-lica": "publica", "re-stricted": "restricted",
+    "shameless-ness": "shamelessness", "system-atic": "systematic", "tem-porum": "temporum",
+    "under-stood": "understood",
+}  # fmt: skip
+# Compounds that the book breaks only at the end of a line.
+DYDE_COMPOUNDS = [
+    "half-uttered", "hurly-burly", "knights-errant", "non-ideality", "old-fashioned", "picture-thoughts",
+    "ready-to-hand", "state-organization", "well-organized", "wishy-washy",
+]  # fmt: skip
+
+
+def text_lines(element):
+    """The lines of a page of a PDF, however deep its boxes hold them."""
+    if isinstance(element, LTTextLine):
+        yield element
+    elif hasattr(element, "__iter__"):
+        for child in element:
+            yield from text_lines(child)
+
+
+def dyde_lines(data: bytes) -> list[tuple[float, float, str]]:
+    """The lines of the print from the tenth page of the file, where the translator's preface ends,
+    without the heads of the pages: how far each is set in, the size of its letters, and its words
+    with their emphasis and the numbers of the notes, which are set small and high. A line of a
+    heading has the size 0."""
+    lines = []
+    for number, page in enumerate(extract_pages(io.BytesIO(data), page_numbers=range(9, 281)), 9):
+        margin = 54 if number % 2 else 72
+        for line in sorted(text_lines(page), key=lambda line: (-round(line.y0), line.x0)):
+            if line.y0 > 580:  # the page number and the running head
+                continue
+            runs: list[tuple[str, str]] = []  # how the letters are set, and the letters
+            size, font = 0.0, ""
+            for char in line:
+                if isinstance(char, LTChar):
+                    size, font = max(size, round(char.size, 1)), font or char.fontname
+                    if char.size < 8 and char.y0 - line.y0 > 2:
+                        style = "note"
+                    elif "MSTT" in char.fontname:
+                        style = "greek"
+                    else:
+                        style = "em" if "Italic" in char.fontname else ""
+                elif not isinstance(char, LTAnno):
+                    continue
+                else:
+                    style = runs[-1][0] if runs else ""
+                if not runs or runs[-1][0] != style:
+                    runs.append((style, ""))
+                runs[-1] = (style, runs[-1][1] + char.get_text())
+            words = ""
+            for style, letters in runs:
+                if style == "greek":
+                    core = letters.strip()
+                    if core not in DYDE_GREEK:
+                        raise SystemExit(f"Dyde: unknown Greek {core!r}")
+                    letters = letters.replace(core, DYDE_GREEK[core])
+                escaped = html.escape(re.sub(r"\s+", " ", letters), quote=False)
+                if style == "note":
+                    words = words.rstrip("[ ") + f'<a href="#n{escaped.strip()}">{escaped.strip()}</a>'
+                elif style == "em":
+                    words += f"<em>{escaped}</em>"
+                else:
+                    words += escaped
+            # A space before the end of emphasis would hide the hyphen of a word cut there.
+            words = " ".join(words.replace(" </em>", "</em> ").split())
+            if words:
+                lines.append((line.x0 - margin, 0 if "Helvetica" in font else size, words))
+    return lines
+
+
+def unwrapped(above: str, below: str, known: Counter) -> str:
+    """Joins two lines of a print, which may cut a word in two. The words that stand whole in the
+    book tell whether a hyphen at the end of a line belongs to the word."""
+    if above.endswith("—"):
+        return above + below
+    end = re.search(r"-((?:</em>)?)$", above)
+    if not end:
+        return f"{above} {below}"
+    first = re.search(r"[^\W\d_]+(?:-[^\W\d_]+)*$", plain(above[: end.start()]))
+    then = re.match(r"[^\W\d_]+", plain(below))
+    if first and then:
+        cut, hyphened = first[0].lower() + then[0].lower(), f"{first[0]}-{then[0]}".lower()
+        is_compound = known[hyphened] > known[cut] or not known[cut] and (first[0].lower() == "self" or then[0][0].isupper())
+        if not is_compound:
+            return above[: end.start()] + end[1] + below
+    return above + below
+
+
+def dyde() -> Source:
+    """Dyde's translation as Batoche Books set it again, from McMaster University's Archive for the
+    History of Economic Thought. His preface and the dedication come before Hegel's preface and are
+    left out. The additions from Gans's edition follow their §§, and Hegel's notes and a few of
+    Dyde's are at the end of the book."""
+    data = fetch("https://socserv2.mcmaster.ca/~econ/ugcm/3ll3/hegel/right.pdf", "mcmaster/right.pdf", FOLDER)
+    lines = dyde_lines(data)
+    lines = lines[[plain(line[2]) for line in lines].index("Author’s Preface.") :]
+    known = Counter(word.lower() for line in lines for word in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", plain(line[2])))
+    known.update(DYDE_COMPOUNDS)
+    blocks: list[list] = []  # the kind and the body of each
+    notes: dict[str, list[str]] = {}
+    note, section = "", 0
+    for set_in, size, words in lines:
+        text = plain(words)
+        if note or size == 0 and text == "Notes":
+            if found := re.match(r"(\d+)\.? ", words) if set_in < 6 else None:
+                note = f"n{found[1]}"
+                notes[note] = [words[found.end() :]]
+            elif text == "Notes":
+                note = "Notes"
+            elif set_in > 24:
+                notes[note].append(words)
+            else:
+                notes[note][-1] = unwrapped(notes[note][-1], words, known)
+            continue
+        if text in {"The End.", "The Philosophy of Right."}:
+            continue
+        is_run_in = set_in < 6 and len(text) < 60 and re.fullmatch(
+            r"(\([abc]\)|[ABC]\.|I{1,2}\.) [A-Z].*\.|Division of the Work\.|Transition from Property to Contract\.", text
+        )
+        if size == 0 or is_run_in:
+            blocks.append(["h", text])
+        elif size == 10:  # a quotation on lines of its own
+            if blocks[-1][0] == "verse":
+                blocks[-1][1] += f"<br/>{words}"
+            else:
+                blocks.append(["verse", words])
+        else:
+            starts = set_in > 12 or blocks[-1][0] != "p"
+            # "1. The", "9 (b). In", "205 (c) The" and "258.—The" all start a §.
+            found = re.match(r"(\d+)(?: (\([a-z]\))\.?|\.—?)? *", words)
+            if found and int(found[1]) == section + 1 and (starts or blocks[-1][0] == "h"):
+                section, starts = section + 1, True
+                words = f"§ {section}. " + (f"{found[2]} " if found[2] else "") + words[found.end() :]
+            if starts:
+                blocks.append(["p", words])
+            else:
+                blocks[-1][1] = unwrapped(blocks[-1][1], words, known)
+    if section != 360:
+        raise SystemExit(f"Dyde: the §§ can be followed only to {section}")
+    misread = re.compile("|".join(rf"(?<!\w){re.escape(wrong)}(?!\w)" for wrong in sorted(DYDE_MISREAD, key=len, reverse=True)))
+    unused = set(DYDE_MISREAD)
+
+    def right(body: str) -> str:
+        def correct(wrong: re.Match) -> str:
+            unused.discard(wrong[0])
+            return DYDE_MISREAD[wrong[0]]
+
+        body = body.replace("</em> <em>", " ").replace("</em><em>", "")
+        # A compound that was cut at the end of a line in an earlier setting keeps a space.
+        return misread.sub(correct, re.sub(r"(?<=\w)- (?=\w)", "-", body))
+
+    source = []
+    for kind, body in blocks:
+        body = right(body)
+        source.append(Block(kind, body, plain(body), re.findall(r'href="#(n\d+)"', body)))
+    linked = [id for block in source for id in block.notes]
+    if sorted(linked) != sorted(notes):
+        raise SystemExit(f"Dyde: the text marks the notes {linked}, and the book has {sorted(notes)}")
+    bodies = {id: "".join(f"<p>{right(part)}</p>" for part in parts) for id, parts in notes.items()}
+    if unused:
+        raise SystemExit(f"Dyde: the file does not have {', '.join(sorted(unused))} to set right")
+    credits = "McMaster University, Archive for the History of Economic Thought, from Batoche Books (Kitchener, 2001)"
+    return Source(source, bodies, "Public domain", credits)
+
+
 def works() -> list[Work]:
     logic = tomllib.loads(LOGIC.read_text())["chapters"]
     return [
@@ -949,6 +1336,30 @@ def works() -> list[Work]:
                 Version("werke-1833", lambda: logic_german(logic), "1833–1841", first_printed="1812"),
                 Version("johnston-struthers-1929", lambda: logic_english(logic), "1929", "en", ["W. H. Johnston", "L. G. Struthers"]),
             ],
+        ),
+        Work(
+            "hegel-philosophy-of-right",
+            "Philosophy of Right",
+            "Grundlinien der Philosophie des Rechts",
+            "1818–1820",
+            # The preface, the introduction with its division, and the three parts, each with its
+            # sections and what is under them. Both versions are cut alike, and placed by the §§.
+            [1, 1, 2,
+             1, 2, 3, 3, 3, 3, 2, 2, 3, 3, 3, 3,
+             1, 2, 2, 2, 3,
+             1, 2, 3, 3, 3, 3, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3, 4, 4,
+             2, 3, 4, 5, 5, 5, 4, 3, 3],
+            [
+                # Dyde translated Gans's edition of 1833, which adds to Hegel's book of 1820 his
+                # pupils' notes of the lectures as Zusätze. The Werke of 1979 print both, with the
+                # spelling partly brought up to date.
+                Version(
+                    "suhrkamp-1979", grundlinien, "1979",
+                    editors=["Eduard Gans", "Eva Moldenhauer", "Karl Markus Michel"], addresses={0: "Preface"},
+                ),
+                Version("dyde-1896", dyde, "1896", "en", ["S. W. Dyde"], addresses={0: "Preface"}),
+            ],
+            levels=["Section"],
         ),
     ]  # fmt: skip
 
