@@ -49,9 +49,9 @@ pub(crate) struct Match {
 pub(crate) fn match_paragraphs(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<Match> {
     let stretches = shared_stretches(known, own, same_chapters);
     let (known_words, own_words) = (word_ids(known), word_ids(own));
-    let match_text = |k: Range<usize>, o: Range<usize>, lexicon: &Lexicon| -> Vec<Match> {
+    let match_part = |k: Range<usize>, o: Range<usize>, lexicon: &Lexicon| -> Vec<Match> {
         let (known, own) = (&known[k.clone()], &own[o.clone()]);
-        if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
+        if known.is_empty() || own.is_empty() {
             return vec![Match { known: k, own: o }];
         }
         let known = Side::new(known, &known_words[k.clone()]);
@@ -68,15 +68,15 @@ pub(crate) fn match_paragraphs(known: &[Block], own: &[Block], same_chapters: bo
         stretches
             .iter()
             .flat_map(|stretch| {
-                // The notes at the end of a chapter stand together, apart from its text, which
-                // their words would otherwise draw them to.
                 let (k, o) = (stretch.known.clone(), stretch.own.clone());
+                if has_only_notes(&known[k.clone()], &own[o.clone()]) {
+                    return vec![stretch.clone()];
+                }
+                // The notes at the end of a chapter are matched with each other, apart from its
+                // text, which their words would otherwise draw them to.
                 let (known_notes, own_notes) = (notes_at_end(known, &k), notes_at_end(own, &o));
-                let mut found = match_text(k.start..known_notes, o.start..own_notes, lexicon);
-                found.push(Match {
-                    known: known_notes..k.end,
-                    own: own_notes..o.end,
-                });
+                let mut found = match_part(k.start..known_notes, o.start..own_notes, lexicon);
+                found.extend(match_part(known_notes..k.end, own_notes..o.end, lexicon));
                 found.retain(|m| !m.known.is_empty() || !m.own.is_empty());
                 found
             })
@@ -120,10 +120,14 @@ fn shared_stretches(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<
         .collect()
 }
 
-/// Where the notes at the end of `at` begin, or its end if it has none there.
+/// Where the notes at the end of `at` begin, with any headings among them, such as one over a
+/// list of variant readings; or its end if it has none there.
 fn notes_at_end(blocks: &[Block], at: &Range<usize>) -> usize {
-    let text = blocks[at.clone()].iter().rposition(|b| b.kind != BlockKind::Footnote);
-    text.map_or(at.start, |last| at.start + last + 1)
+    let is_text = |b: &Block| !matches!(b.kind, BlockKind::Footnote | BlockKind::Heading);
+    let start = blocks[at.clone()].iter().rposition(is_text).map_or(at.start, |last| at.start + last + 1);
+    // A heading that only ends the text is no part of the notes.
+    let first_note = blocks[start..at.end].iter().position(|b| b.kind == BlockKind::Footnote);
+    first_note.map_or(at.end, |_| start)
 }
 
 /// Each edition has notes of its own, which do not match up.
@@ -268,6 +272,10 @@ impl<'a> Side<'a> {
         self.blocks[at.clone()].iter().any(|b| b.kind == BlockKind::Footnote)
     }
 
+    fn has_text(&self) -> bool {
+        self.blocks.iter().any(|b| !matches!(b.kind, BlockKind::Footnote | BlockKind::Heading))
+    }
+
     /// For each block, how surely it translates each word of `other`.
     fn translates(&self, other: &Side, pairs: &HashMap<u32, Vec<(u32, f32)>>) -> Vec<Vec<f32>> {
         let mut table = vec![vec![0.0f32; other.numbers.len()]; self.blocks.len()];
@@ -324,7 +332,12 @@ fn shapes() -> Vec<(usize, usize, f32)> {
 /// Finds the likeliest way to match every block of a stretch in order.
 fn match_stretch(known: &Side, own: &Side, lexicon: &Lexicon) -> Vec<Match> {
     let (n, m) = (known.blocks.len(), own.blocks.len());
-    let scale = own.text_letters.max(1.0) / known.text_letters.max(1.0);
+    // How much longer one version runs is told by its text; notes are compared as they are.
+    let scale = if known.has_text() && own.has_text() {
+        own.text_letters.max(1.0) / known.text_letters.max(1.0)
+    } else {
+        1.0
+    };
     let has_words = !lexicon.by_known.is_empty();
     let known_translates = known.translates(own, &lexicon.by_known);
     let own_translates = own.translates(known, &lexicon.by_own);
@@ -531,6 +544,20 @@ mod tests {
     }
 
     #[test]
+    fn the_notes_at_the_end_of_a_chapter_are_matched_one_by_one() {
+        // Words too short to be told apart, so that lengths alone decide.
+        let (short, long) = (format!("^ {}", "No, no. ".repeat(2)), format!("^ {}", "No, no. ".repeat(12)));
+        let (kurz, lang) = (format!("^ {}", "Да, да. ".repeat(2)), format!("^ {}", "Да, да. ".repeat(12)));
+        assert_eq!(
+            found(
+                &[("c1", &["# I", LONG, &short, &long])],
+                &[("c1", &["# I", LANG, &kurz, &lang, "# Варианты", &kurz])],
+            ),
+            [(0..1, 0..1), (1..2, 1..2), (2..3, 2..3), (3..4, 3..4), (4..4, 4..5), (4..4, 5..6)]
+        );
+    }
+
+    #[test]
     fn notes_that_one_version_adds_do_not_make_its_text_seem_longer() {
         // Words too short to be told apart, so that lengths alone decide.
         let (no, da) = ("No, no, no. ".repeat(12), "Да, да, да. ".repeat(12));
@@ -589,8 +616,7 @@ mod tests {
                 (7..8, 4..5),
                 (8..9, 5..6),
                 (9..10, 6..7),
-                (10..11, 7..8),
-                (11..12, 8..11),
+                (10..12, 7..11),
             ]
         );
     }
