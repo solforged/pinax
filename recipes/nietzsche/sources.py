@@ -64,9 +64,9 @@ def fetch(url: str, name: str, folder: Path = FOLDER) -> bytes:
     return path.read_bytes()
 
 
-def gutenberg(number: int) -> Source:
+def gutenberg(number: int, folder: Path = FOLDER) -> Source:
     """An EPUB of Project Gutenberg, whose chapters may start anywhere in its files."""
-    data = fetch(f"https://www.gutenberg.org/ebooks/{number}.epub.noimages", f"gutenberg-{number}.epub")
+    data = fetch(f"https://www.gutenberg.org/ebooks/{number}.epub.noimages", f"gutenberg-{number}.epub", folder)
     book = zipfile.ZipFile(io.BytesIO(data))
     package = next(name for name in book.namelist() if name.endswith(".opf"))
     folder = package.rpartition("/")[0]
