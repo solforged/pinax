@@ -218,6 +218,22 @@ def transcribed(title: str):
     raise SystemExit(f"neither Zeno.org's archived pages nor hegel-system.de have “{title}”")
 
 
+# Michelet's second edition, and so the translation, begins these chapters a paragraph or more before
+# or after the first does: each heading, and the words its chapter starts with there.
+ZENO_HEADINGS_MOVED = [
+    ("3. Der Prozess als allgemeiner und sein Verhältnis zum Bewußtsein", "Es ist nun noch übrig zu betrachten"),
+    ("1. Leukipp und Demokrit", "Von den Lebensumständen des Leukipp"),
+    ("a. Aristippos", "Bei Aristipp ist sein Charakter"),
+    ("b. Diogenes", "Diogenes von Sinope, der bekannteste Kyniker"),
+    ("2. Naturphilosophie", "Besondere Wissenschaften, die Aristoteles behandelt hat"),
+    ("A. Philosophie der Medabberim", "»Die Ismaeliten haben aber ihre Reden"),
+    ("c. Johannes Duns Scotus", "In Rücksicht der formellen Ausbildung der philosophischen Theologie"),
+    ("b. Albertus Magnus", "Unter denen, die sich durch das Kommentieren"),
+    ("1. Locke", "Gegen die Voraussetzung der inneren Unmittelbarkeit"),
+    ("2. Fichtes neu umgebildetes System", "Die Zeit hat nach Leben, nach Geist gerufen"),
+]
+
+
 def zeno_history() -> Source:
     """The history of philosophy as Zeno.org gives it, from the collected works in twenty volumes
     (Frankfurt, 1979), which follow Michelet's first edition and put Hegel's manuscript of 1816 for
@@ -236,6 +252,12 @@ def zeno_history() -> Source:
         unwanted = './/noscript | .//p[starts-with(normalize-space(), "[Ende der")] | h5[starts-with(., "[")]'
         for element in page.xpath(unwanted):
             element.drop_tree()
+        # The Greek letters that count some points are escaped twice.
+        for element in page.iter(etree.Element):
+            if "&#" in (element.text or ""):
+                element.text = html.unescape(element.text)
+            if "&#" in (element.tail or ""):
+                element.tail = html.unescape(element.tail)
         first, *rest = [element for element in page if element.tag in HEADINGS] or [None]
         for heading in rest:
             first.text = f"{first.text.rstrip('.')}. {heading.text}"
@@ -268,6 +290,12 @@ def zeno_history() -> Source:
     blocks[first:after] = blocks[second:after] + blocks[first:second]
     for block, title in [(blocks[first], "1. Leukipp und Demokrit"), (blocks[first + after - second], "2. Empedokles")]:
         block.body = block.text = title
+    for title, words in ZENO_HEADINGS_MOVED:
+        where = at(words)
+        # Several chapters have the same name; the one meant is beside the words.
+        near = min((i for i, block in enumerate(blocks) if block.kind == "h" and block.text == title), key=lambda i: abs(i - where))
+        heading = blocks.pop(near)
+        blocks.insert(where - (near < where), heading)
     return source
 
 
