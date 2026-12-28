@@ -33,7 +33,7 @@ from pathlib import Path
 from lxml import html as lxml_html
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nietzsche"))
-from sources import Block, Source, fetch, read
+from sources import Block, Source, fetch, gutenberg, read
 
 FOLDER = Path(__file__).resolve().parents[2] / ".local/hegel"
 AUTHOR = "Georg Wilhelm Friedrich Hegel"
@@ -181,6 +181,116 @@ def sibree() -> Source:
     return read(bodies, license, credits)
 
 
+def hegel_de(first: int, end: int, additions: bool = True) -> Source:
+    """The pages of hegel.de from number `first` up to number `end`, each found by the link on the
+    one before. They give the Theorie-Werkausgabe (Suhrkamp, 1970): Hegel's sections, his remarks, and
+    the additions from lecture notes that the editors of 1840 put after them, which `additions=False`
+    leaves out. The number of a section is set as a heading, and here starts its first paragraph. A
+    single line break starts a paragraph, except in verse. The page numbers of the edition and the
+    notes of its editors are dropped; Hegel's own notes start with an asterisk."""
+    pages = []
+    number = first
+    while number != end:
+        data = fetch(f"https://hegel.de/werke_frei/hw{number}.htm", f"hegel.de/hw{number}.htm", FOLDER)
+        # A Greek accent is often commented out, and some files go on after the page with stray bytes.
+        data = re.sub(rb"<!--(&#x[0-9A-F]+;)-->", rb"\1", data.partition(b"</body>")[0])
+        # A page number before a comma or a period takes the space before it along.
+        data = re.sub(rb'\s+(?=<em class="seite">[^<]*</em>[,.;:!?])', b"", data)
+        body = parsed(re.sub(rb'<em class="seite">[^<]*</em>', b"", data), "utf-8").find("body")
+        number = int(re.search(r"\d+", body.xpath('string(div/a[@class="navnextlink"]/@href)'))[0])
+        for element in body.xpath('div | h1 | h6[@class="u"]'):
+            element.drop_tree()
+        editorial = set()
+        for note in body.xpath('.//p[@class="fn"]'):
+            label, anchor = note.findall("a")[:2]
+            id = anchor.get("name")
+            label.drop_tree()
+            anchor.drop_tree()
+            if note.text_content().lstrip().startswith("*"):
+                note.set("class", "footnote")
+                note.set("id", id)
+            else:
+                editorial.add(id)
+                note.drop_tree()
+        for mark in body.xpath('.//a[@class="fnt"]'):
+            if mark.get("href")[1:] in editorial:
+                mark.drop_tree()
+            else:
+                mark.text = "*"
+        for anchor in body.xpath(".//a[@name]"):
+            anchor.drop_tree()
+        for line in body.xpath('.//br[not(ancestor::p[@class="vers"] or ancestor::span[@class="versinfn"] or ancestor::center)]'):
+            blank = lxml_html.Element("br")
+            blank.tail, line.tail = line.tail, None
+            line.addnext(blank)
+        # The source of the closing words from Aristotle is set as a heading.
+        for caption in body.xpath('h6[@class="a1"]'):
+            caption.tag = "p"
+        if not additions:
+            for addition in body.xpath('p[@class="pz"]'):
+                addition.drop_tree()
+        pages.append(body)
+    source = read(pages, "Private use only", "hegel.de, from G. W. F. Hegel, Werke in 20 Bänden (Suhrkamp, 1970)")
+    blocks: list[Block] = []
+    section = ""
+    for block in source.blocks:
+        if block.kind == "h" and re.fullmatch(r"§ \d+", block.text):
+            section = block.text
+            continue
+        # One section has a title of its own below its number, which stays a heading above it.
+        if section and block.kind != "h":
+            block.body, block.text, section = f"{section}. {block.body}", f"{section}. {block.text}", ""
+        blocks.append(block)
+    source.blocks = blocks
+    return source
+
+
+def wallace(book: int, first: str, end: str) -> Source:
+    """A translation by Wallace as Project Gutenberg gives it, from the heading `first` up to the
+    heading `end`."""
+    source = gutenberg(book, FOLDER)
+    headings = [block.text if block.kind == "h" else "" for block in source.blocks]
+    source.blocks = source.blocks[headings.index(first) : headings.index(end)]
+    return source
+
+
+# Numbers that the transcription of Wallace's Logic misreads, each with the one that belongs there.
+MISREAD_SECTIONS = {(84, 64), (88, 68), (146, 145), (196, 195)}
+
+
+def wallace_logic() -> Source:
+    """Wallace's Logic, without his account of the three editions before it and his notes after it.
+    The number of a chapter, its title and its subtitle are headings of their own, joined here. The
+    transcription sets the lesser headings, such as "(a) Being.", as paragraphs, has lost "C.—MEASURE."
+    before § 107 and reads beta as a sharp s and gamma as a y. A section opens "19.]", which becomes
+    "§ 19."."""
+    source = wallace(55108, "CHAPTER I.", "NOTES AND ILLUSTRATIONS")
+    blocks: list[Block] = []
+    number = 1
+    for block in source.blocks:
+        for wrong, right in (("(ß)", "(β)"), ("(y)", "(γ)")):
+            block.body, block.text = block.body.replace(wrong, right), block.text.replace(wrong, right)
+        if block.kind == "p" and len(block.text) < 60 and re.fullmatch(r"\([abcα-δ]\) [^.:;]+\.", block.text):
+            block.kind = "h"
+        above = blocks[-1] if blocks else None
+        is_title = block.kind == "h" and not re.match(r"[IVX]+\. ", block.text)
+        if is_title and above and above.kind == "h" and above.text.startswith("CHAPTER"):
+            above.body, above.text = f"{above.body} {block.body}", f"{above.text} {block.text}"
+            above.notes += block.notes
+            continue
+        if printed := re.match(r"(\d+)\.\]\s*", block.text):
+            if int(printed[1]) != number and (int(printed[1]), number) not in MISREAD_SECTIONS:
+                raise SystemExit(f"Wallace's Logic has § {printed[1]} where § {number} belongs")
+            if number == 107:
+                blocks.append(Block("h", "C.—MEASURE.", "C.—MEASURE."))
+            block.body = f"§ {number}. {block.body.removeprefix(printed[0])}"
+            block.text = f"§ {number}. {block.text[printed.end() :]}"
+            number += 1
+        blocks.append(block)
+    source.blocks = blocks
+    return source
+
+
 def works() -> list[Work]:
     return [
         Work(
@@ -204,6 +314,68 @@ def works() -> list[Work]:
                 ),
                 Version("sibree-1857", sibree, "1857", "en", ["John Sibree"]),
             ],
+        ),
+        Work(
+            "hegel-encyclopaedia-logic",
+            "Encyclopaedia Logic",
+            "Enzyklopädie der philosophischen Wissenschaften im Grundrisse. Erster Teil: Die Wissenschaft der Logik",
+            "1817–1830",
+            # The three prefaces and the introduction. Then the preliminary conception with the three
+            # attitudes of thought to objectivity, and the doctrines of being, essence and the notion.
+            [1, 1, 1, 1,
+             1, 2, 3, 3, 4, 4, 3, 3,
+             2, 3, 4, 4, 4, 3, 4, 4, 4, 3,
+             2, 3, 4, 5, 5, 5, 4, 4, 3, 4, 4, 4, 3, 4, 4, 4,
+             2, 3, 4, 4, 5, 5, 5, 5, 4, 5, 5, 5, 3, 4, 4, 4, 3, 4, 4, 5, 5, 4],
+            [
+                # Wallace translated the third edition of 1830 with the additions from lectures that
+                # Henning put into it in 1840. The Werkausgabe gives the same, in modern spelling.
+                Version(
+                    "suhrkamp-1970", lambda: hegel_de(108000, 108061), "1970",
+                    editors=["Eva Moldenhauer", "Karl Markus Michel"], first_printed="1840",
+                ),
+                # Wallace's chapters are his own, and he does not translate the prefaces.
+                Version(
+                    "wallace-1892", wallace_logic, "1892", "en", ["William Wallace"],
+                    outline=[1, 1, 1, 1, 2, 2, 1, 1,
+                             1, 2, 3, 3, 3, 2, 3, 3, 3, 2,
+                             1, 2, 3, 4, 4, 4, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3,
+                             1, 2, 3, 3, 4, 4, 4, 4, 3, 4, 4, 4, 2, 3, 3, 3, 2, 3, 3, 4, 4, 3],
+                ),
+            ],
+            levels=["Section"],
+        ),
+        Work(
+            "hegel-philosophy-of-mind",
+            "Philosophy of Mind",
+            "Enzyklopädie der philosophischen Wissenschaften im Grundrisse. Dritter Teil: Die Philosophie des Geistes",
+            "1817–1830",
+            # The introduction, then subjective, objective and absolute mind.
+            [1, 2, 3, 3,
+             2, 3, 4, 5, 5, 5, 4, 5, 5, 5, 4,
+             3, 4, 5, 5, 5, 4, 5, 5, 5, 4,
+             3, 4, 5, 5, 6, 6, 6, 5, 4, 5, 5, 5, 4,
+             2, 3, 3, 4, 4, 4, 3, 4, 4, 4, 3, 4, 4, 5, 5, 5, 4, 5, 5, 5,
+             2, 3, 3, 3],
+            [
+                # Wallace translated only Hegel's own sections and remarks, from the Collected Works
+                # compared with the editions of 1827 and 1830, and none of the additions that Boumann
+                # put into them in 1845. So those are left out of the Werkausgabe here.
+                Version(
+                    "suhrkamp-1970", lambda: hegel_de(108112, 108174, additions=False), "1970",
+                    editors=["Eva Moldenhauer", "Karl Markus Michel"],
+                ),
+                Version(
+                    "wallace-1894", lambda: wallace(39064, "Introduction.", "Index."), "1894", "en", ["William Wallace"],
+                    outline=[1, 2, 2,
+                             1, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3,
+                             2, 3, 4, 4, 4, 3, 4, 4, 4, 3,
+                             2, 3, 4, 4, 5, 5, 5, 4, 3, 4, 4, 4, 3,
+                             1, 2, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 4, 4, 4, 3, 4, 4, 4,
+                             1, 2, 2, 2],
+                ),
+            ],
+            levels=["Section"],
         ),
     ]  # fmt: skip
 
