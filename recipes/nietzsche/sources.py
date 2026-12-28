@@ -115,10 +115,10 @@ def marked_up(line: str) -> str:
     return re.sub(r"\[\^(\d+)\]", r'<a href="#n\1">\1</a>', line)
 
 
-def textgrid(name: str, has_whole_items: bool = True) -> Source:
+def textgrid(name: str, has_whole_items: bool = True, folder: Path = FOLDER) -> Source:
     """A TEI file of the TextGrid Repository. Most hold the HTML of Projekt Gutenberg-DE. Those of the
     notebooks split some items of a list in two, which cannot be numbered by their place then."""
-    data = fetch(f"https://textgridlab.org/1.0/tgcrud-public/rest/textgrid:{name}/data", f"textgrid-{name}.xml")
+    data = fetch(f"https://textgridlab.org/1.0/tgcrud-public/rest/textgrid:{name}/data", f"textgrid-{name}.xml", folder)
     tree = etree.fromstring(data)
     free = tree.find(".//{*}licence").get("target", "").startswith("http://creativecommons.org/publicdomain")
     for element in tree.iter(etree.Element):
@@ -210,8 +210,9 @@ def projekt_gutenberg(book: str, chapters: int) -> Source:
     return read(pages, "Private use only", f"Projekt Gutenberg-DE, projekt-gutenberg.org, {book}")
 
 
-def zeno(work: str) -> Source:
-    """A work on Zeno.org, one page for each chapter, in the order of its contents."""
+def zeno(work: str, author: str = "Nietzsche,+Friedrich", folder: Path = FOLDER) -> Source:
+    """A work on Zeno.org, one page for each chapter, in the order of its contents. `author` is as
+    the addresses of Zeno write it."""
     pages: list = []
     seen: set[str] = set()
 
@@ -219,7 +220,7 @@ def zeno(work: str) -> Source:
         if address in seen:
             return
         seen.add(address)
-        data = fetch(f"http://www.zeno.org{address}", f"zeno/{name}.html")
+        data = fetch(f"http://www.zeno.org{address}", f"zeno/{name}.html", folder)
         parser = lxml_html.HTMLParser(encoding="iso-8859-1")
         page = lxml_html.document_fromstring(data, parser=parser).find_class("zenoCOMain")[0]
         pages.append(join_lines(mark_notes(page, len(pages))))
@@ -227,7 +228,7 @@ def zeno(work: str) -> Source:
             if link.startswith(f"{address}/"):
                 visit(link, f"{name}/{urllib.parse.unquote_plus(link.rpartition('/')[2])}")
 
-    visit(f"/Philosophie/M/Nietzsche,+Friedrich/{urllib.parse.quote_plus(work)}", work)
+    visit(f"/Philosophie/M/{author}/{urllib.parse.quote_plus(work)}", work)
     credits = "Zeno.org, http://www.zeno.org – Henricus – Edition Deutsche Klassik GmbH"
     return read(pages, "Private, non-commercial use", credits)
 
