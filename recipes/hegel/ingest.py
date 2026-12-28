@@ -20,9 +20,11 @@ translators are left out.
 from __future__ import annotations
 
 import html
+import json
 import re
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,6 +50,10 @@ class Version:
     editors: list[str] = field(default_factory=list)
     # When the text it gives was first printed, where that was after the author's death.
     first_printed: str | None = None
+    # Its own chapters, where a numbered work's versions are not cut alike.
+    outline: list[int] | None = None
+    # Addresses of the chapters that stand outside the numbers, by their place in the outline.
+    addresses: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -60,6 +66,9 @@ class Work:
     # starting at a heading, so their sections line up one to one.
     outline: list[int]
     versions: list[Version]
+    # What the numbers printed in the text count, such as `Section` for the §§ of a compendium.
+    # The versions are then placed by these, and a work without them paragraph by paragraph.
+    levels: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -202,13 +211,14 @@ def works() -> list[Work]:
 # ---- Making an EPUB of a version
 
 
-def chapters_of(work: Work, source: Source) -> list[Chapter]:
+def chapters_of(work: Work, version: Version, source: Source) -> list[Chapter]:
+    outline = version.outline or work.outline
     starts = [at for at, block in enumerate(source.blocks) if block.kind == "h"]
-    if len(starts) != len(work.outline) or starts[0] != 0:
+    if len(starts) != len(outline) or starts[0] != 0:
         found = "; ".join(source.blocks[at].text for at in starts)
-        raise SystemExit(f"{work.id}: {len(starts)} headings for {len(work.outline)} chapters, from the start: {found}")
+        raise SystemExit(f"{work.id}/{version.id}: {len(starts)} headings for {len(outline)} chapters, from the start: {found}")
     chapters = []
-    for start, end, level in zip(starts, [*starts[1:], len(source.blocks)], work.outline, strict=True):
+    for start, end, level in zip(starts, [*starts[1:], len(source.blocks)], outline, strict=True):
         blocks = source.blocks[start:end]
         notes = {id: source.notes[id] for block in blocks for id in block.notes}
         chapters.append(Chapter(blocks[0].text.rstrip(".: "), level, blocks, notes))
@@ -303,15 +313,25 @@ def write_epub(path: Path, work: Work, version: Version, chapters: list[Chapter]
 def ingest(pinax: str, library: str, work: Work, version: Version) -> None:
     source = version.text()
     path = FOLDER / f"epubs/{work.id}-{version.id}.epub"
-    write_epub(path, work, version, chapters_of(work, source))
-    run = [pinax, "ingest", "--library", library, "--work-id", work.id, "--edition-id", version.id]
-    run += ["--license", source.license, "--credits", source.credits, "--published", version.published]
-    run += ["--title", work.title, "--original-title", work.original_title, "--written-in", "de", "--written", work.written]
+    write_epub(path, work, version, chapters_of(work, version, source))
+    run = [pinax, "ingest", "--work-id", work.id, "--edition-id", version.id]
+    options = ["--license", source.license, "--credits", source.credits, "--published", version.published]
+    options += ["--title", work.title, "--original-title", work.original_title, "--written-in", "de", "--written", work.written]
     if version.first_printed:
-        run += ["--first-printed", version.first_printed]
-    if version is not work.versions[0]:
-        run += ["--align-via", work.versions[0].id]
-    subprocess.run([*run, str(path)], check=True)
+        options += ["--first-printed", version.first_printed]
+    if work.levels:
+        for level in work.levels:
+            options += ["--numbered", level]
+    if version.addresses:
+        # Pinax names the sections, so it is asked for their names first.
+        with tempfile.TemporaryDirectory() as scratch:
+            subprocess.run([*run, "--library", scratch, str(path)], check=True, capture_output=True)
+            outline = json.loads(Path(scratch, "docs", work.id, version.id, "doc.json").read_text())["outline"]
+        for at, address in version.addresses.items():
+            options += ["--section-address", f"{outline[at]['id']}={address}"]
+    if not work.levels and version is not work.versions[0]:
+        options += ["--align-via", work.versions[0].id]
+    subprocess.run([*run, "--library", library, *options, str(path)], check=True)
 
 
 def main() -> None:
