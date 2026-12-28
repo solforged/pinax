@@ -20,6 +20,7 @@ translators are left out.
 from __future__ import annotations
 
 import html
+import io
 import json
 import re
 import subprocess
@@ -30,6 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lxml import etree
 from lxml import html as lxml_html
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nietzsche"))
@@ -181,6 +183,129 @@ def sibree() -> Source:
     return read(bodies, license, credits)
 
 
+def phenomenology_german() -> Source:
+    """The Phenomenology as Projekt Gutenberg-DE gives it. Its first chapter has the title of the book
+    and Hegel's own notice of it, which is not part of it. It puts the letter or figure of a lesser
+    heading after it, gives one heading in two lines, and sets the verses Hegel quotes as tables. The
+    titles of the parts, which the first edition prints in its contents only, are put in before the
+    chapters that open them."""
+    source = projekt_gutenberg("phaenomenologie-des-geistes")
+    parts = {
+        "I.": "A. Bewußtsein", "IV.": "B. Selbstbewußtsein", "V.": "C. (AA) Vernunft", "VI.": "(BB) Der Geist",
+        "VII.": "(CC) Die Religion", "VIII.": "(DD) Das absolute Wissen",
+    }  # fmt: skip
+    start = next(at for at, block in enumerate(source.blocks) if block.text == "Vorrede")
+    blocks: list[Block] = []
+    for block in source.blocks[start:]:
+        if block.kind == "table":
+            block.kind = "verse"
+            block.body = re.sub(r"</?t[rd]>", "", block.body)
+        elif block.kind == "h":
+            block.body = block.text = re.sub(r"^(.*?)\.? (a|b|c|I|II|III)$", r"\2. \1", block.text)
+            if block.text == "Die Moralität":
+                blocks[-1].body = blocks[-1].text = f"{blocks[-1].text} {block.text}"
+                continue
+            # The figure I comes again later, before a heading within chapter VI.
+            if part := parts.pop(block.text.split()[0], None):
+                blocks.append(Block("h", part, part))
+        blocks.append(block)
+    source.blocks = blocks
+    return source
+
+
+def set_right(texts: dict[str, str]) -> dict[str, str]:
+    """The files of Baillie's translation with what baillie-misreadings.md sets right."""
+    listed = (Path(__file__).parent / "baillie-misreadings.md").read_text()
+    for wrong, right in re.findall(r"^- p\. \d+: `(.*)` → `(.*)`$", listed, re.MULTILINE):
+        found = [name for name, text in texts.items() for _ in range(text.count(wrong))]
+        if len(found) != 1:
+            raise SystemExit(f"baillie-misreadings.md has {len(found)} places for “{wrong}”")
+        texts[found[0]] = texts[found[0]].replace(wrong, right)
+    return texts
+
+
+def baillie() -> Source:
+    """Baillie's translation as the Anamnesis Edition gives it, rebuilt from the scans of the first
+    edition of 1910, a file for each part and section. His introduction and the summaries he printed
+    in brackets before many sections are his own and are left out, as are the page numbers, the end
+    of the first volume and a printer's signature. Under a heading the print often repeats it, and
+    that line may hold the heading's note, which goes to the heading. The title of Part C is one
+    Baillie supplied, in brackets, so its note goes to the heading of (AA), which the German contents
+    give as one with C. And he heads the second half of the observation of nature apart, which the
+    first edition does not."""
+    release = "https://github.com/djstout/phenomenology-of-mind/releases/download/v1.1"
+    data = fetch(f"{release}/The.Phenomenology.of.Mind.epub", "github/phenomenology-of-mind-1.1.epub", FOLDER)
+    book = zipfile.ZipFile(io.BytesIO(data))
+    package = etree.fromstring(book.read("OEBPS/package.opf"))
+    files = {item.get("id"): item.get("href") for item in package.iter("{*}item")}
+    names = [files[item.get("idref")] for item in package.iter("{*}itemref")]
+    names = names[names.index("preface.xhtml") : names.index("about.xhtml")]
+    pages = []
+    supplied = None  # the note mark of the title Baillie supplied
+    for name, text in set_right({name: book.read(f"OEBPS/{name}").decode() for name in names}).items():
+        stem = name.removesuffix(".xhtml")
+        page = parsed(text.encode(), "utf-8").find("body")
+        leave_out = (
+            './/span[@class="pb" or @class="fn-page"] | .//a[@class="fn-back"] | .//h2[@class="footnotes-heading"]'
+            ' | .//p[starts-with(@class, "summary") or @class="volume-end" or @class="fn-cont"]'
+        )
+        for element in page.xpath(leave_out):
+            element.drop_tree()
+        for note in page.iter("aside"):
+            note.tag = "div"
+            note.set("id", f"{stem}-{note.get('id')}")
+        for mark in page.find_class("fn-ref"):
+            mark.set("href", f"#{stem}-{mark.get('href')[1:]}")
+        for group in page.find_class("hgroup"):
+            title = group.xpath("h1 | h2 | h3 | h4")[0]
+            kickers = [" ".join(p.text_content().split()) for p in group.findall("p")]
+            kickers = [kicker for kicker in kickers if kicker != "Phenomenology of Mind"]
+            if kickers == ["a (2)"]:
+                group.drop_tree()
+                continue
+            if stem == "c-free-concrete-mind":
+                supplied = title.find("a")
+                group.drop_tree()
+                continue
+            if stem == "dd-absolute-knowledge":
+                title.clear()
+                title.text = "(DD)"
+            elif kickers:
+                number = kickers[0].removesuffix(" (1)")
+                number = number.upper() if number.startswith("(") else f"{number}."
+                # A section within a part has its name above its title, as A and B of chapter IV do.
+                over = f"{kickers[1]}: " if len(kickers) > 1 else ""
+                title.text = f"{number} {over}{title.text or ''}"
+            if stem == "aa-reason":
+                supplied.tail = f" {title.text}"
+                title.text = "C."
+                title.insert(0, supplied)
+            group.addprevious(title)
+            title.tail, group.tail = group.tail, None
+            group.getparent().remove(group)
+        for line in page.find_class("repeat-heading"):
+            heading = line.getprevious()
+            for mark in line.findall("a"):
+                heading.append(mark)
+            line.drop_tree()
+        # Verse is in lines of its own, and some quoted lines are set as paragraphs.
+        for poem in page.find_class("verse"):
+            poem.set("class", "poem")
+        for line in page.xpath('.//p[@class="quotation"]'):
+            poem = line.getprevious()
+            if poem is None or poem.get("class") != "poem":
+                poem = lxml_html.Element("div", {"class": "poem"})
+                line.addprevious(poem)
+            poem.append(line)
+        for line in page.xpath('.//div[@class="poem"]/p'):
+            line.tag = "span"
+            line.set("class", "line")
+        pages.append(page)
+    license = "Public domain"
+    credits = "Anamnesis Edition 1.1, github.com/djstout/phenomenology-of-mind, from the scans of the Internet Archive"
+    return read(pages, license, credits)
+
+
 def hegel_de(first: int, end: int, additions: bool = True) -> Source:
     """The pages of hegel.de from number `first` up to number `end`, each found by the link on the
     one before. They give the Theorie-Werkausgabe (Suhrkamp, 1970): Hegel's sections, his remarks, and
@@ -313,6 +438,30 @@ def works() -> list[Work]:
                     "1924", editors=["Fritz Brunstäd"], first_printed="1837",
                 ),
                 Version("sibree-1857", sibree, "1857", "en", ["John Sibree"]),
+            ],
+        ),
+        Work(
+            "hegel-phenomenology-of-spirit",
+            "Phenomenology of Spirit",
+            "Phänomenologie des Geistes",
+            "1805–1807",
+            # The preface, the introduction and the parts: consciousness, self-consciousness, and then
+            # reason, spirit, religion and absolute knowledge, each with its chapter and the headings
+            # within it.
+            [1, 1,
+             1, 2, 2, 2,
+             1, 2, 3, 3,
+             1, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3, 4, 4, 4,
+             1, 2, 3, 4, 4, 4, 3, 4, 5, 5, 4, 5, 5, 4, 3, 4, 4, 4,
+             1, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3,
+             1, 2],
+            [
+                # Projekt Gutenberg-DE gives Reclam's text, which is that of the first edition of 1807
+                # in modern spelling. Baillie translated the text of the collected works (1832), which
+                # has what Hegel revised of the preface before he died, and used Lasson's edition of
+                # 1907 as well. The two German texts differ in a few words, not in their parts.
+                Version("reclam-1996", phenomenology_german, "1996"),
+                Version("baillie-1910", baillie, "1910", "en", ["J. B. Baillie"]),
             ],
         ),
         Work(

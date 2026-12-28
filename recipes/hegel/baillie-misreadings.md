@@ -1,0 +1,142 @@
+# Where Baillie's text is set right
+
+The Anamnesis Edition has a few hundred thousand words read from the scans of the print, and some
+it misreads: mostly quotation marks, stray specks taken for punctuation, and words broken at the end
+of a line. The print itself is damaged or plainly misprinted in a few places. Each line gives the page
+of the 1910 print, the text as the edition's files have it, with their markup, and as it should be.
+All were checked against the scans.
+
+- p. 4: `striving, (in the first` → `striving, in the first`
+- p. 5: `account of it and, a` → `account of it and a`
+- p. 9: `putting cil over` → `putting a veil over`
+- p. 16: `then. can` → `then, can`
+- p. 18: `The. beginning` → `The beginning`
+- p. 28: `process,: existence` → `process, existence`
+- p. 28: `to the life-<span` → `to the life <span`
+- p. 29: `so and so or not,</p>` → `so and so or not.</p>`
+- p. 32: `‘Hence nowadays` → `Hence nowadays`
+- p. 38: `-As to mathematical` → `As to mathematical`
+- p. 64: `restriction of. thought` → `restriction of thought`
+- p. 65: `“God.” because` → `“God,” because`
+- p. 66: `fordoing so` → `for doing so`
+- p. 83: `definite it, to begin` → `definite if, to begin`
+- p. 86: `be what ‘is` → `be what is`
+- p. 91: `is I—— nothing` → `is I—nothing`
+- p. 94: `which ‘is a` → `which is a`
+- p. 95: `in the, immediate` → `in the immediate`
+- p. 95: `Now’ and Here` → `Now and Here`
+- p. 96: `this</i> 1, see` → `this</i> I, see`
+- p. 113: `conscious. of its reflection` → `conscious of its reflection`
+- p. 114: `] of, the thing` → `] of the thing`
+- p. 118: `Itis, however` → `It is, however`
+- p. 125: `<i>Fiirsichseyn</i>); for` → `<i>Fürsichseyn</i>); for`
+- p. 126: `<i>Fiirsichseyn</i>), and` → `<i>Fürsichseyn</i>), and`
+- p. 134: `1 From this we see` → `From this we see`
+- p. 152: `unlike. to itself` → `unlike to itself`
+- p. 167: `“das Leben,”` → `“das Leben.”`
+- p. 179: `each, other` → `each other`
+- p. 179: `own life.,` → `own life.`
+- p. 180: `his ‘ife` → `his life`
+- p. 180: `as ‘a Person` → `as a Person`
+- p. 181: `being sublated,</p>` → `being sublated.</p>`
+- p. 183: `the naster` → `the master`
+- p. 187: `must ‘exist` → `must exist`
+- p. 188: `<i>perse</i>` → `<i>per se</i>`
+- p. 199: `says a when the other says B, and again B, when the other says a,` → `says A when the other says B, and again B, when the other says A,`
+- p. 205: `the es tial` → `the essential`
+- p. 206: `reality But this` → `reality. But this`
+- p. 213: `wilHng` → `willing`
+- p. 222: `actual mode. of` → `actual mode of`
+- p. 223: `it-seems` → `it seems`
+- p. 223: `the.. first` → `the first`
+- p. 223: `just is previously` → `just as previously`
+- p. 242: `Kant and Fichte, <span` → `Kant and Fichte. <span`
+- p. 246: `mode f motion` → `mode of motion`
+- p. 254: `a. substance` → `a substance`
+- p. 268: `for the law..` → `for the law.`
+- p. 272: `when, we were` → `when we were`
+- p. 276: `of ts specific` → `of its specific`
+- p. 276: `indifferent _ to` → `indifferent to`
+- p. 283: `‘The earth` → `“The earth`
+- p. 283: `an individual. Cp. also <i>Naturphilosophie` → `an individual.” Cp. also <i>Naturphilosophie`
+- p. 287: `without any truth, <span` → `without any truth. <span`
+- p. 310: `empty ‘fancying.’ ‘Again` → `empty “fancying.” Again`
+- p. 310: `so-called’ laws ‘discovered` → `so-called “laws” discovered`
+- p. 310: `a’ fancy ‘or’ opinion ‘of its own` → `a “fancy” or “opinion” of its own`
+- p. 310: `one’s’ opinion,’ ‘one’s’ fancy,’ ‘and` → `one’s “opinion,” one’s “fancy,” and`
+- p. 310: `a’ fancy of one’s own,’ ‘are` → `a “fancy of one’s own,” are`
+- p. 310: `these:’ It` → `these: “It`
+- p. 310: `fair,’ ‘says the dealer;’ And every time, too,’ ‘says the housewife,’ ‘when I am drying my washing.’` → `fair,” says the dealer; “And every time, too,” says the housewife, “when I am drying my washing.”`
+- p. 310: `what is ‘meant’ or ‘presumed` → `what is “meant” or “presumed`
+- p. 311: `> ‘to be. In` → `>” to be. In`
+- p. 311: `what is’ ‘presumed’ ‘or’ imagined ‘takes` → `what is “presumed” or “imagined” takes`
+- p. 311: `really’ means’` → `really “means”`
+- p. 311: `such’ meaning,’ ‘this` → `such “meaning,” this`
+- p. 311: `is’ meant ‘or’ presumed ‘to` → `is “meant” or “presumed” to`
+- p. 311: `he’ means ‘to` → `he “means” to`
+- p. 311: `might’ conjecture ‘he` → `might “conjecture” he`
+- p. 311: `and’ fancies,’ ‘when` → `and “fancies,” when`
+- p. 316: `the ‘skull` → `the skull`
+- p. 319: `way about, But` → `way about. But`
+- p. 324: `mankind “are` → `mankind” are`
+- p. 324: `likened to” the` → `likened to “the`
+- p. 343: `there-. fore` → `therefore`
+- p. 343: `of. them` → `of them`
+- p. 343: `realised.;` → `realised.`
+- p. 370: `jür sich selbst` → `für sich selbst`
+- p. 371: `this: means` → `this means`
+- p. 377: `Imaginaryidealities` → `Imaginary idealities`
+- p. 387: `Absolutereality` → `Absolute reality`
+- p. 390: `implicity is,` → `implicitly is,`
+- p. 390: `is implicity,` → `is implicitly,`
+- p. 412: `seen Ansich` → `sein Ansich`
+- p. 413: `‘Every one ought to speak the truth.’` → `“Every one ought to speak the truth.”`
+- p. 413: `‘each should speak the truth’` → `“each should speak the truth”`
+- p. 413: `‘he must speak the truth according to his knowledge and conviction.’` → `“he must speak the truth according to his knowledge and conviction.”`
+- p. 414: `‘That is to say, it spoke` → `That is to say, it spoke`
+- p. 414: `form:’ each` → `form: “each`
+- p. 414: `occasion.’ ‘Thereby` → `occasion.” Thereby`
+- p. 414: `too,’ <i>ought</i> ‘to` → `too, “<i>ought</i>” to`
+- p. 414: `it’ ought ‘to` → `it “ought” to`
+- p. 414: `we’ should ‘know` → `we “should” know`
+- p. 414: `general—‘we ought to <i>know</i>.’ ‘What` → `general—“we ought to <i>know</i>.” What`
+- p. 415: `<i>tür sich</i>` → `<i>für sich</i>`
+- p. 416: `it is. a specific` → `it is a specific`
+- p. 418: `specific consent is` → `specific content is`
+- p. 421: `fact on standard` → `fact no standard`
+- p. 448: `transition into one an-other` → `transition into one another`
+- p. 453: `, 1. 910` → `, l. 910`
+- p. 455: `‘pleasure’ of` → `“pleasure” of`
+- p. 455: `‘necessity’` → `“necessity”`
+- p. 455: `‘law of his own heart’` → `“law of his own heart”`
+- p. 455: `‘virtue,’` → `“virtue,”`
+- p. 455: `‘fact as such’` → `“fact as such”`
+- p. 455: `‘healthy ` → `“healthy `
+- p. 456: `human reason’` → `human reason”`
+- p. 456: `for’ testing,’ ‘not` → `for “testing,” not`
+- p. 464: `viz, divine` → `viz. divine`
+- p. 467: `of Edipus` → `of Œdipus`
+- p. 470: `Father dipus` → `Father Œdipus`
+- p. 527: `musician ‘who` → `musician “who`
+- p. 528: `by turns.’` → `by turns.”`
+- p. 528: `a’ fickle` → `a “fickle`
+- p. 528: `their nature’;` → `their nature”;`
+- p. 561: `anthro-morphoses` → `anthropomorphoses`
+- p. 620: `good-indeed` → `good—indeed`
+- p. 625: `‘perfect ` → `“perfect `
+- p. 626: `nest ‘of` → `nest” of`
+- p. 626: `‘shifts’` → `“shifts”`
+- p. 691: `religión` → `religion`
+- p. 705: `Indian religion, <span` → `Indian religion. <span`
+- p. 708: `per-ceive the content` → `perceive the content`
+- p. 711: `of consciousness, For` → `of consciousness. For`
+- p. 718: `I e.g. Athene` → `e.g. Athene`
+- p. 772: `Absolute Benig` → `Absolute Being`
+- p. 773: `c p. “He` → `cp. “He`
+- p. 796: `spiritualisa-tion` → `spiritualisation`
+- p. 812: `a notion-knowledge` → `a notion—knowledge`
+- p. 815: `“Light”-and` → `“Light”—and`
+- p. 820: `makes it appearance` → `makes its appearance`
+- p. 821: `by itself.;` → `by itself;`
+- p. 822: `self-relinguishment` → `self-relinquishment`
+- p. 822: `10716,` → `1071<i>b</i>,`
