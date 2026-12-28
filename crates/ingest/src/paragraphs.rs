@@ -8,7 +8,7 @@
 //! in two hundred is wrong.
 
 use pinax_protocol::{Block, BlockKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// The most paragraphs one may be split into. Garnett makes ten of some of Dostoevsky's.
@@ -32,10 +32,9 @@ const LONG_STRAY: usize = 50;
 /// Words are told apart by this much of them, which leaves most endings out.
 const STEM: usize = 6;
 /// How often two words must turn up together, and in what share of the places either does.
+/// Long passages hold so many words that unrelated ones often meet by chance, so the share is high.
 const MIN_TOGETHER: u32 = 2;
-const MIN_STRENGTH: f32 = 0.15;
-/// Longer pairs of passages say little about which word goes with which.
-const MAX_WORD_PAIRS: usize = 2500;
+const MIN_STRENGTH: f32 = 0.25;
 
 /// Neighboring blocks of two versions with the same text. Either side may be empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,37 +167,57 @@ struct Lexicon {
 }
 
 impl Lexicon {
+    /// Learns from every matched passage, however long: in Hegel, whose paragraphs run to hundreds
+    /// of words, most words are only ever met in long ones. There are too many pairs of words to
+    /// hold at once, so they are counted for one known word at a time.
     fn learn(matches: &[Match], known: &[Vec<u32>], own: &[Vec<u32>]) -> Self {
-        let mut known_in: HashMap<u32, u32> = HashMap::new();
-        let mut own_in: HashMap<u32, u32> = HashMap::new();
-        let mut together: HashMap<(u32, u32), u32> = HashMap::new();
+        let distinct = |blocks: &[Vec<u32>]| -> Vec<u32> {
+            let mut words: Vec<u32> = blocks.iter().flatten().copied().collect();
+            words.sort_unstable();
+            words.dedup();
+            words
+        };
+        let vocabulary = |blocks: &[Vec<u32>]| blocks.iter().flatten().max().map_or(0, |&word| word as usize + 1);
+        // The passages each known word is in, how many each word of the other version is in, and
+        // the latter's words in each passage.
+        let mut known_in: Vec<Vec<usize>> = vec![Vec::new(); vocabulary(known)];
+        let mut own_in = vec![0u32; vocabulary(own)];
+        let mut passages: Vec<Vec<u32>> = Vec::new();
         for Match { known: k, own: o } in matches {
             if k.is_empty() || o.is_empty() {
                 continue;
             }
-            let ours: HashSet<u32> = own[o.clone()].iter().flatten().copied().collect();
-            let theirs: HashSet<u32> = known[k.clone()].iter().flatten().copied().collect();
-            for word in &theirs {
-                *known_in.entry(*word).or_default() += 1;
+            for word in distinct(&known[k.clone()]) {
+                known_in[word as usize].push(passages.len());
             }
-            for word in &ours {
-                *own_in.entry(*word).or_default() += 1;
+            let ours = distinct(&own[o.clone()]);
+            for &word in &ours {
+                own_in[word as usize] += 1;
             }
-            if ours.len() * theirs.len() <= MAX_WORD_PAIRS {
-                for x in &theirs {
-                    for y in &ours {
-                        *together.entry((*x, *y)).or_default() += 1;
-                    }
-                }
-            }
+            passages.push(ours);
         }
 
         let mut lexicon = Self::default();
-        for ((x, y), count) in together {
-            let strength = 2.0 * count as f32 / (known_in[&x] + own_in[&y]) as f32;
-            if count >= MIN_TOGETHER && strength >= MIN_STRENGTH {
-                lexicon.by_known.entry(x).or_default().push((y, strength));
-                lexicon.by_own.entry(y).or_default().push((x, strength));
+        // Of the other version's words, how often each is beside the known one in hand.
+        let mut together = vec![0u32; own_in.len()];
+        let mut met: Vec<u32> = Vec::new();
+        for (x, at) in (0u32..).zip(&known_in) {
+            if at.len() < MIN_TOGETHER as usize {
+                continue;
+            }
+            for &y in at.iter().flat_map(|&passage| &passages[passage]) {
+                if together[y as usize] == 0 {
+                    met.push(y);
+                }
+                together[y as usize] += 1;
+            }
+            for y in met.drain(..) {
+                let count = std::mem::take(&mut together[y as usize]);
+                let strength = 2.0 * count as f32 / (at.len() as u32 + own_in[y as usize]) as f32;
+                if count >= MIN_TOGETHER && strength >= MIN_STRENGTH {
+                    lexicon.by_known.entry(x).or_default().push((y, strength));
+                    lexicon.by_own.entry(y).or_default().push((x, strength));
+                }
             }
         }
         lexicon
