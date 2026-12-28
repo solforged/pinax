@@ -49,24 +49,36 @@ pub(crate) struct Match {
 pub(crate) fn match_paragraphs(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<Match> {
     let stretches = shared_stretches(known, own, same_chapters);
     let (known_words, own_words) = (word_ids(known), word_ids(own));
+    let match_text = |k: Range<usize>, o: Range<usize>, lexicon: &Lexicon| -> Vec<Match> {
+        let (known, own) = (&known[k.clone()], &own[o.clone()]);
+        if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
+            return vec![Match { known: k, own: o }];
+        }
+        let known = Side::new(known, &known_words[k.clone()]);
+        let own = Side::new(own, &own_words[o.clone()]);
+        match_stretch(&known, &own, lexicon)
+            .into_iter()
+            .map(|m| Match {
+                known: k.start + m.known.start..k.start + m.known.end,
+                own: o.start + m.own.start..o.start + m.own.end,
+            })
+            .collect()
+    };
     let match_all = |lexicon: &Lexicon| -> Vec<Match> {
         stretches
             .iter()
             .flat_map(|stretch| {
+                // The notes at the end of a chapter stand together, apart from its text, which
+                // their words would otherwise draw them to.
                 let (k, o) = (stretch.known.clone(), stretch.own.clone());
-                let (known, own) = (&known[k.clone()], &own[o.clone()]);
-                if known.is_empty() || own.is_empty() || has_only_notes(known, own) {
-                    return vec![stretch.clone()];
-                }
-                let known = Side::new(known, &known_words[k.clone()]);
-                let own = Side::new(own, &own_words[o.clone()]);
-                match_stretch(&known, &own, lexicon)
-                    .into_iter()
-                    .map(|m| Match {
-                        known: k.start + m.known.start..k.start + m.known.end,
-                        own: o.start + m.own.start..o.start + m.own.end,
-                    })
-                    .collect()
+                let (known_notes, own_notes) = (notes_at_end(known, &k), notes_at_end(own, &o));
+                let mut found = match_text(k.start..known_notes, o.start..own_notes, lexicon);
+                found.push(Match {
+                    known: known_notes..k.end,
+                    own: own_notes..o.end,
+                });
+                found.retain(|m| !m.known.is_empty() || !m.own.is_empty());
+                found
             })
             .collect()
     };
@@ -106,6 +118,12 @@ fn shared_stretches(known: &[Block], own: &[Block], same_chapters: bool) -> Vec<
         })
         .filter(|m| !m.known.is_empty() || !m.own.is_empty())
         .collect()
+}
+
+/// Where the notes at the end of `at` begin, or its end if it has none there.
+fn notes_at_end(blocks: &[Block], at: &Range<usize>) -> usize {
+    let text = blocks[at.clone()].iter().rposition(|b| b.kind != BlockKind::Footnote);
+    text.map_or(at.start, |last| at.start + last + 1)
 }
 
 /// Each edition has notes of its own, which do not match up.
@@ -502,6 +520,17 @@ mod tests {
     }
 
     #[test]
+    fn a_paragraph_one_version_lacks_is_not_set_beside_the_others_notes() {
+        // The notes use the words of the text, as a translator's notes on it do.
+        let (long, lang, note) = (LONG.repeat(2), LANG.repeat(2), format!("^ {LANG}"));
+        let found = found(
+            &[("c1", &["# I", LONG, &long, LONG, &long, LONG])],
+            &[("c1", &["# I", LANG, &lang, LANG, &lang, &note, &note, &note])],
+        );
+        assert!(found.iter().all(|(known, own)| own.end <= 5 || known.is_empty()), "{found:?}");
+    }
+
+    #[test]
     fn notes_that_one_version_adds_do_not_make_its_text_seem_longer() {
         // Words too short to be told apart, so that lengths alone decide.
         let (no, da) = ("No, no, no. ".repeat(12), "Да, да, да. ".repeat(12));
@@ -560,7 +589,8 @@ mod tests {
                 (7..8, 4..5),
                 (8..9, 5..6),
                 (9..10, 6..7),
-                (10..12, 7..11),
+                (10..11, 7..8),
+                (11..12, 8..11),
             ]
         );
     }
