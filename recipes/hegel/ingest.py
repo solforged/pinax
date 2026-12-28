@@ -19,23 +19,29 @@ translators are left out.
 
 from __future__ import annotations
 
+import gzip
 import html
 import io
 import json
 import re
+import statistics
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from difflib import SequenceMatcher
+from itertools import groupby, pairwise
 from pathlib import Path
 
 from lxml import etree
 from lxml import html as lxml_html
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nietzsche"))
-from sources import Block, Source, fetch, gutenberg, read
+from sources import Block, Source, fetch, gutenberg, plain, read, tidy
 
 FOLDER = Path(__file__).resolve().parents[2] / ".local/hegel"
 AUTHOR = "Georg Wilhelm Friedrich Hegel"
@@ -416,7 +422,410 @@ def wallace_logic() -> Source:
     return source
 
 
+# ---- Hegel's Science of Logic
+
+# Its chapters, and what the text recognition of the scans of the English misread.
+LOGIC = Path(__file__).with_name("science-of-logic.toml")
+# The two volumes of Johnston and Struthers: the scan that is read, a second scan of the same print,
+# from which the italics come, and the leaves of the first that have Hegel's text.
+LOGIC_SCANS = [
+    ("hegelsscienceofl0001whjo_u3a4", "dli.bengal.10689.2758", [*range(43, 62), *range(63, 86), 87, *range(89, 415)]),
+    ("hegelsscienceofl0002whjo", "dli.bengal.10689.2763", [*range(23, 214), *range(217, 494)]),
+]
+# What a note at the foot of a page begins with, as the text recognition reads its mark.
+NOTE_LABEL = re.compile(r"(?:[1-9*†tı«»™°:!]|['‘’])\s+(?=\x03?[\"“‘(\[A-Z])")
+# Lines that are set small and are no notes: the date under a preface.
+DATE_LINE = re.compile(r"(?:N[ÜU]RNBERG|BERLIN),?|\d+(?:st|nd|rd|th) \w+ \d{4}\.")
+# The marks of the gatherings, which the printer sets at the foot of some pages.
+SIGNATURE = re.compile(r"VOL\..{0,8}|\S{1,2}\*|\*|Ge")
+
+
+@dataclass
+class ScanLine:
+    text: str
+    left: float
+    top: int
+    right: int
+    bottom: int
+    size: float
+
+
+def letters_of(text: str) -> str:
+    return "".join(filter(str.isalnum, text.lower()))
+
+
+def logic_remark() -> str:
+    """The long Remark on the figures of the syllogism, as the Deutsches Textarchiv has it from the
+    first printing of Book Three, in a copy of the TextGrid Repository. Its old letters are given the
+    new ones, and the words cut at the ends of lines are joined."""
+    url = "https://textgridlab.org/1.0/tgcrud-public/rest/textgrid:4bjkw.0/data"
+    tei = etree.fromstring(fetch(url, "textgrid/hegel-logik-1816.xml", FOLDER), etree.XMLParser(huge_tree=True))
+    first = next(p for p in tei.iter("{*}p") if "".join(p.itertext()).startswith("In der hier gegebenen"))
+
+    def marked_up(element) -> str:
+        name = etree.QName(element).localname
+        if name in {"fw", "pb"}:
+            return ""
+        if name == "lb":
+            return "\n"
+        inner = html.escape(element.text or "", quote=False)
+        inner += "".join(marked_up(child) + html.escape(child.tail or "", quote=False) for child in element)
+        return f"<em>{inner}</em>" if element.get("rendition") == "#g" else inner
+
+    paragraphs = []
+    for element in [first, *first.itersiblings()]:
+        name = etree.QName(element).localname
+        if name == "head":
+            break
+        if name == "p":
+            text = re.sub(r"\n\s*", "\n", marked_up(element))
+            text = re.sub(r"-\n(?=[a-zäöüſ])(?!und\b|oder\b)", "", text).replace("-\n", "-")
+            text = text.replace("ſ", "s").replace("ꝛ", "r").replace("aͤ", "ä").replace("oͤ", "ö").replace("uͤ", "ü")
+            paragraphs.append(f"<p>{text}</p>")
+    return f"<div><h4>Anmerkung.</h4>{''.join(paragraphs)}</div>"
+
+
+def logic_german(chapters: list[list]) -> Source:
+    """The Logic on Projekt Gutenberg-DE, as the edition of Hegel's works of 1833–1841 gives it: one
+    book there holds Book One, in the second edition of 1832, and Book Two, and another Book Three,
+    all of it on its first page. Only the larger headings are marked up as such, and some stand in
+    the run of the text. A part that has no heading is named in the list of the pages. Exponents and
+    section signs are written out as notes of the transcriber, a θ in the formulas has come out as
+    ë, and the long Remark on the figures of the syllogism is missing."""
+    books = ["wissenschaft-der-logik", "georg-wilhelm-friedrich-hegel-wissenschaft-der-logik"]
+
+    def page(book: str, number: int):
+        url = f"https://projekt-gutenberg.org/authors/georg-wilhelm-friedrich-hegel/books/{book}/chapter/{number}"
+        data = fetch(url, f"projekt-gutenberg/{book}-{number}.html", FOLDER)
+        data = re.sub(rb"\[hoch ?([^][]*)\]", rb"<sup>\1</sup>", data).replace(b"_.", "§".encode())
+        data = re.sub(rb" ?\[&#39;[^]]*Henning/A\.R\.\]", b"", data)
+        for name, letter in [("alpha", "α"), ("beta", "β"), ("gamma", "γ")]:
+            data = data.replace(f"[{name}]".encode(), letter.encode())
+        data = data.replace("ë".encode(), "θ".encode())
+        return parsed(data, "utf-8")
+
+    first = page(books[0], 1)
+    names = [
+        " ".join(option.text_content().split()).partition(". ")[2]
+        for option in first.iter("option")
+        if f"/{books[0]}/chapter/" in (option.get("value") or "")
+    ]
+    pages = [page(books[0], number) for number in range(2, len(names) + 1)] + [page(books[1], 1)]
+    texts = [page.find_class("book-reader__chapter-text")[0] for page in pages]
+    for text, name in zip(texts, names[1:]):
+        if next(text.iter(*HEADINGS), None) is None:
+            heading = lxml_html.Element("h4")
+            heading.text = name
+            text.insert(0, heading)
+    third = texts[-1]
+    title = next(h for h in third.iter("h2") if h.text_content().startswith("Die subjektive Logik"))
+    for before in list(title.itersiblings(preceding=True)):
+        before.drop_tree()
+    for text in texts:
+        for element in list(text.iter("p")):
+            if element.get("class") == "centerbig":
+                element.tag = "h4"
+            elif element.text_content().lstrip().startswith("Anmerkung."):
+                heading = lxml_html.Element("h4")
+                heading.text = "Anmerkung."
+                element.addprevious(heading)
+                first = element if (element.text or "").strip() else element[0]
+                first.text = first.text.lstrip().removeprefix("Anmerkung.")
+    reflection = next(h for h in third.iter("h2") if h.text_content().startswith("B. Der Schluß der Reflexion"))
+    for element in lxml_html.fragment_fromstring(logic_remark()):
+        reflection.addprevious(element)
+
+    license = "Private use only"
+    credits = f"Projekt Gutenberg-DE, projekt-gutenberg.org, {' and '.join(books)}; the Remark on the figures of the syllogism from the Deutsches Textarchiv by way of textgridrep.org (CC BY-NC)"
+    source = read(texts, license, credits)
+    at = 0
+    starts = set()
+    for _, heading, *_ in chapters:
+        at = next((i for i in range(at, len(source.blocks)) if source.blocks[i].kind == "h" and letters_of(source.blocks[i].text) == letters_of(heading)), None)
+        if at is None:
+            raise SystemExit(f"the German Logic has no heading “{heading}” in its place")
+        starts.add(at)
+        at += 1
+    for i, block in enumerate(source.blocks):
+        if block.kind == "h" and i not in starts:
+            block.kind = "p"
+    return source
+
+
+def hocr_pages(item: str) -> list[list[ScanLine]]:
+    """The lines of every leaf of a scan of the Internet Archive, from the top. What the text
+    recognition took apart on one line is put together again, and specks it took for words are left out."""
+    data = fetch(f"https://archive.org/download/{item}/{item}_hocr.html", f"scans/{item}_hocr.html", FOLDER)
+    pages = []
+    for page in parsed(data, "utf-8").find_class("ocr_page"):
+        lines: list[ScanLine] = []
+        found = []
+        for element in page.iter("span"):
+            if element.get("class") in {"ocr_line", "ocr_caption", "ocr_header", "ocr_textfloat"}:
+                title = element.get("title")
+                words = [word for word in element if word.get("class") == "ocrx_word"]
+                text = " ".join("".join(word.itertext()).strip() for word in words).strip()
+                # A speck has few letters, and the recognition doubts them all.
+                unsure = all(int(re.search(r"x_wconf (\d+)", word.get("title"))[1]) < 30 for word in words)
+                if not text or unsure and sum(map(str.isalpha, text)) < 4:
+                    continue
+                left, top, right, bottom = map(int, title.split(";")[0].split()[1:5])
+                found.append(ScanLine(text, left, top, right, bottom, float(re.search(r"x_size ([\d.]+)", title)[1])))
+        for line in sorted(found, key=lambda line: line.top):
+            above = lines[-1] if lines else None
+            if above and above.bottom - line.top > (line.bottom - line.top) / 2:
+                left, right = sorted([above, line], key=lambda part: part.left)
+                lines[-1] = ScanLine(f"{left.text} {right.text}", left.left, above.top, right.right, max(above.bottom, line.bottom), max(above.size, line.size))
+            else:
+                lines.append(line)
+        pages.append(lines)
+    return pages
+
+
+def italic_pages(item: str) -> list[list[tuple[str, bool]]]:
+    """The words of every page of a second scan, and which of them it found set in italics. The
+    newer text recognition, which reads the letters far better, does not tell."""
+    name = item.removeprefix("dli.bengal.")
+    data = gzip.decompress(fetch(f"https://archive.org/download/{item}/{name}_abbyy.gz", f"scans/{item}_abbyy.gz", FOLDER))
+    pages = []
+    for _, page in etree.iterparse(io.BytesIO(data), tag="{*}page", huge_tree=True):
+        words = []
+        for line in page.iter("{*}line"):
+            letters = [
+                (char.text or " ", formatting.get("italic") in ("1", "true"))
+                for formatting in line.iter("{*}formatting")
+                for char in formatting.iter("{*}charParams")
+            ]
+            for is_space, group in groupby(letters, key=lambda letter: letter[0].isspace()):
+                if not is_space:
+                    word = list(group)
+                    words.append((letters_of("".join(char for char, _ in word)), sum(italic for _, italic in word) * 2 > len(word)))
+        pages.append(words)
+        page.clear()
+    return pages
+
+
+def set_italics(lines: list[ScanLine], second: list[tuple[str, bool]]) -> None:
+    """Marks the words of a page that the second scan has in italics."""
+    words = [line.text.split(" ") for line in lines]
+    places = [(i, k) for i, line in enumerate(words) for k in range(len(line))]
+    mine = [letters_of(re.sub(r"\x01\d+\x02", "", words[i][k])) for i, k in places]
+    for a, b, size in SequenceMatcher(None, mine, [word for word, _ in second], autojunk=False).get_matching_blocks():
+        for offset in range(size):
+            i, k = places[a + offset]
+            if second[b + offset][1] and (letters := re.search(r"[^\W\d_](?:.*[^\W\d_])?", words[i][k])):
+                start, end = letters.span()
+                words[i][k] = f"{words[i][k][:start]}\x03{words[i][k][start:end]}\x04{words[i][k][end:]}"
+    for line, parts in zip(lines, words):
+        line.text = " ".join(parts)
+
+
+def correct(lines: list[ScanLine], corrections: dict[str, str], first_note: int, where: str) -> list[ScanLine]:
+    """Puts right what was misread on a leaf. What is wrong stands between `^` and `$` where it is a
+    whole line. In what is put in its place, `[^1]` marks the first note of the leaf, `*word*` sets a
+    word in italics, and a new line ends one."""
+    for wrong, right in corrections.items():
+        right = re.sub(r"\[\^(\d+)\]", lambda mark: f"\x01{first_note + int(mark[1]) - 1}\x02", right)
+        right = re.sub(r"(?<![\w*])\*(?=\w)([^*]+?)(?<=[^\s*])\*(?![\w*])", "\x03\\1\x04", right)
+        if wrong.startswith("^") and wrong.endswith("$"):
+            pattern = re.compile(f"^{re.escape(wrong[1:-1])}$")
+        else:
+            start = r"(?<!\w)" if wrong[0].isalnum() else ""
+            end = r"(?!\w)" if wrong[-1].isalnum() else ""
+            pattern = re.compile(start + re.escape(wrong) + end)
+        hits = 0
+        for line in lines:
+            line.text, found = pattern.subn(lambda _, right=right: right, line.text)
+            hits += found
+        if not hits:
+            raise SystemExit(f"{LOGIC.name}: leaf {where} has no “{wrong}” to correct")
+    return [replace(line, text=part.strip()) for line in lines for part in line.text.split("\n") if part.strip()]
+
+
+def unhyphenate(above: str, below: str, known: Counter) -> str:
+    """Puts a line after the one above it. A word cut at the end of the line is made whole, unless the
+    book writes it with its hyphen elsewhere, or both its halves are words and the whole is not."""
+    plain_above = re.sub(r"[\x03\x04]|\x01\d+\x02", "", above)
+    if plain_above.endswith("—"):
+        return above + below
+    cut = re.search(r"([^\W\d_]+)-$", plain_above)
+    if not cut or not above.endswith("-"):
+        return above + below if plain_above.endswith("-") else f"{above} {below}"
+    first = cut[1].lower()
+    second = re.match(r"[^\W\d_]*", re.sub(r"[\x03\x04]", "", below))[0]
+    whole, hyphenated = first + second.lower(), f"{first}-{second.lower()}"
+    if not second or known[hyphenated] > known[whole]:
+        return above + below
+    if known[whole] or second.islower() and not (known[first] and known[second]):
+        return above[:-1] + below
+    return above + below
+
+
+def words_of_the_book(volumes: list[list[list[ScanLine]]]) -> Counter:
+    """How often each word, and each hyphenated pair, stands whole within a line."""
+    known: Counter = Counter()
+    for pages in volumes:
+        cut = False
+        for line in (line for page in pages for line in page):
+            tokens = re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)*", line.text.lower())[cut:]
+            cut = line.text.endswith("-")
+            for token in tokens[: len(tokens) - cut]:
+                parts = token.split("-")
+                known.update(parts)
+                known.update(f"{a}-{b}" for a, b in pairwise(parts))
+    return known
+
+
+def heading_lines(lines: list[ScanLine], printed: str, start: int) -> range | None:
+    """The lines from `start` on that are most like a heading."""
+    wanted = letters_of(printed)
+    best, found = 0.6, None
+    for i in range(start, len(lines)):
+        # The first line of a page with its number is the running head.
+        if i == 0 and re.search(r"^\W*\d\d|\d\d\W*$|LOG", lines[0].text):
+            continue
+        run = ""
+        for j in range(i, min(i + 4, len(lines))):
+            run += letters_of(lines[j].text)
+            if len(run) > 1.5 * len(wanted) + 4:
+                break
+            score = SequenceMatcher(None, run, wanted, autojunk=False).ratio()
+            # A list in the text that names the headings to come punctuates them, and no heading is.
+            if score > best and not lines[j].text.endswith((".", ",", ";", ":")):
+                best, found = score, range(i, j + 1)
+    return found
+
+
+def logic_english(chapters: list[list]) -> Source:
+    """The Logic of W. H. Johnston and L. G. Struthers, 1929, from the scans of its two volumes. Running
+    heads and the printer's marks are left out, the notes at the foot of a page go to their marks, and
+    the headings are found by the list of chapters. A line set in starts a paragraph, and one set in
+    the middle is a formula or a verse."""
+    corrections = tomllib.loads(LOGIC.read_text())
+    used = {"chapters"}
+    volumes = [hocr_pages(item) for item, _, _ in LOGIC_SCANS]
+    known = words_of_the_book(volumes)
+    blocks: list[Block] = []
+    notes: list[str] = []
+    state = None  # whether the last block is a paragraph or a display that may go on
+    for volume, (pages, (_, second, leaves)) in enumerate(zip(volumes, LOGIC_SCANS), 1):
+        italics = italic_pages(second)
+        vocabulary = [{word for word, _ in page} for page in italics]
+        # How high the type of the text stands, to tell the smaller type of the notes by.
+        size = statistics.median(line.size for leaf in leaves for line in pages[leaf] if len(line.text) > 40)
+        for leaf in leaves:
+            lines = pages[leaf]
+            where = f"{volume}.{leaf}"
+            full = [line for line in lines if len(line.text) > 40]
+            foot: list[ScanLine] = []
+            while lines and not DATE_LINE.fullmatch(lines[-1].text) and (lines[-1].size < 0.85 * size or SIGNATURE.fullmatch(lines[-1].text)):
+                line = lines.pop()
+                if not SIGNATURE.fullmatch(line.text):
+                    foot.insert(0, line)
+            # A line of the text that was measured too small is no note.
+            if len(foot) == 1 and not NOTE_LABEL.match(foot[0].text):
+                lines.append(foot.pop())
+            used.add(where)
+            together = correct(lines + foot, corrections.get(where, {}), len(notes) + 1, where)
+            # Where a correction adds a line, it is in the text unless it follows a note's label.
+            split = next((i for i, line in enumerate(together) if foot and line.top >= foot[0].top), len(together))
+            lines, foot = together[:split], together[split:]
+            if together:
+                mine = {letters_of(word) for line in together for word in line.text.split()}
+                near = range(max(leaf - 12, 0), min(leaf + 13, len(italics)))
+                set_italics(together, italics[max(near, key=lambda i: len(mine & vocabulary[i]))])
+
+            headings: dict[int, tuple[int, str]] = {}
+            end = 0
+            for _, _, title, of_volume, of_leaf, *printed in chapters:
+                if (of_volume, of_leaf) == (volume, leaf):
+                    run = heading_lines(lines, printed[0] if printed else title, end)
+                    if run is None:
+                        raise SystemExit(f"leaf {where} has no heading like “{title}”")
+                    marks = re.findall(r"\x01\d+\x02", " ".join(line.text for line in lines[run.start : run.stop]))
+                    headings[run.start] = (len(run), title + "".join(marks))
+                    end = run.stop
+            head = lines[0].text if lines else ""
+            capitals = sum(map(str.isupper, head)) > 0.6 * sum(map(str.isalpha, head))
+            start = 1 if lines and 0 not in headings and capitals else 0
+
+            margin = statistics.median_low(line.left for line in full) if full else 0
+            edge = statistics.median_high(line.right for line in full) if full else 0
+            # A page may lie askew on the scanner.
+            slopes = [(b.left - a.left) / (b.top - a.top) for a, b in pairwise(full) if b.top > a.top and abs(b.left - a.left) < 20]
+            slope = statistics.median(slopes) if slopes else 0
+            middle = full[len(full) // 2].top if full else 0
+            i = start
+            while i < len(lines):
+                line = lines[i]
+                if i in headings:
+                    count, title = headings[i]
+                    blocks.append(Block("h", "", title))
+                    state = None
+                    i += count
+                    continue
+                set_in = line.left - margin - slope * (line.top - middle)
+                if set_in > 100 and edge - line.right > 40:
+                    if state == "display":
+                        blocks[-1].text += f"\n{line.text}"
+                    else:
+                        blocks.append(Block("verse", "", line.text))
+                        state = "display"
+                elif set_in > 28 or state != "p":
+                    blocks.append(Block("p", "", line.text))
+                    state = "p"
+                else:
+                    blocks[-1].text = unhyphenate(blocks[-1].text, line.text, known)
+                i += 1
+
+            noted = len(notes)
+            for line in foot:
+                label = NOTE_LABEL.match(line.text.lstrip("\x03"))
+                if label and (len(notes) == noted or re.search(r"[.)’”\x04]$", notes[-1])):
+                    notes.append(line.text.lstrip("\x03")[label.end() :])
+                elif notes:
+                    notes[-1] = unhyphenate(notes[-1], line.text, known)
+                else:
+                    raise SystemExit(f"leaf {where} goes on with a note that no page begins: {line.text}")
+    if unused := set(corrections) - used:
+        raise SystemExit(f"{LOGIC.name} corrects leaves that are not read: {', '.join(sorted(unused))}")
+
+    def marked_up(text: str) -> str:
+        body = html.escape(text, quote=False).replace("\n", "<br/>")
+        body = re.sub(r"\x01(\d+)\x02", r'<a href="#n\1">*</a>', body)
+        body = body.replace("\x03", "<em>").replace("\x04", "</em>")
+        # Specks on the paper, double quotes read as single ones, and the print's thin space before
+        # its stops; a ratio such as "a : b" keeps its spaces.
+        body = re.sub(r"(?<= )[_|~]+ ?", "", body)
+        body = re.sub("[“‘]*(?:‘‘|“‘|‘“)[“‘]*", "“", body).replace("’’", "”")
+        body = re.sub(r"([^\W\d_]{2}|[”’)\]]|</em>) (?=[;:?!](?:[\s—”’<]|$))", r"\1", body)
+        # Sloping letters are read as figures and as z or t: "1s" and "zs" for "is", and "(6)" for
+        # "(b)", told from a numbered list by the lack of a "(3)".
+        body = re.sub(r"(?<![\w.])1(?=[snt]\b)|\bz(?=(?:s|n|t|ts|mm\w+)\b)|\bt(?=s\b(?!’))", "i", body)
+        body = re.sub(r"\bo1\b", "or", body).replace("cf course", "of course")
+        if "(3)" not in text:
+            body = re.sub(r"\([456]\)", "(b)", body)
+        # A dash read as a hyphen, a speck after the last stop or before a word, and stray marks
+        # about the stops and quotes.
+        body = re.sub(r"(?<=[.?!]) ['`ly7.]$", "", body.replace(" - ", "—"))
+        body = re.sub(r"(?<= )-(?=[a-z])", "", body).replace(",:", ",").replace(",’?", ",”").replace("”’", "”")
+        body = re.sub(r"(\[[^][|]{0,40})\|", r"\1]", body)
+        return tidy(body)
+
+    for block in blocks:
+        block.body = marked_up(block.text)
+        block.text = plain(block.body)
+        block.notes = re.findall(r'href="#(n\d+)"', block.body)
+    marked = {id for block in blocks for id in block.notes}
+    texts = {f"n{number}": f"<p>{marked_up(note)}</p>" for number, note in enumerate(notes, 1)}
+    if unmarked := [f"{id}: {plain(texts[id])[:60]}" for id in texts if id not in marked]:
+        raise SystemExit(f"{LOGIC.name}: no mark in the text for the notes {'; '.join(unmarked)}")
+    items = " and ".join(item for item, _, _ in LOGIC_SCANS)
+    return Source([block for block in blocks if block.text], texts, "Public domain in the USA", f"Internet Archive, archive.org/details/{items}")
+
+
 def works() -> list[Work]:
+    logic = tomllib.loads(LOGIC.read_text())["chapters"]
     return [
         Work(
             "hegel-philosophy-of-history",
@@ -525,6 +934,21 @@ def works() -> list[Work]:
                 ),
             ],
             levels=["Section"],
+        ),
+        Work(
+            "hegel-science-of-logic",
+            "Science of Logic",
+            "Wissenschaft der Logik",
+            "1812–1831",
+            [chapter[0] for chapter in logic],
+            [
+                # Johnston and Struthers translated Lasson's edition of 1923, which has Book One as Hegel
+                # revised it for the second edition of 1832, and Books Two and Three as he printed them
+                # in 1813 and 1816. The edition of his works that Projekt Gutenberg-DE copies has the
+                # same texts. The first edition of Book One, of 1812, is much another book.
+                Version("werke-1833", lambda: logic_german(logic), "1833–1841", first_printed="1812"),
+                Version("johnston-struthers-1929", lambda: logic_english(logic), "1929", "en", ["W. H. Johnston", "L. G. Struthers"]),
+            ],
         ),
     ]  # fmt: skip
 

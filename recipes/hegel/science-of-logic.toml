@@ -1,0 +1,1023 @@
+# Hegel's Science of Logic: its chapters, and what the text recognition of the scans misread.
+
+# Each chapter has its level, its heading as Projekt Gutenberg-DE prints it, its title in Johnston and
+# Struthers, and the volume and leaf of the scan where they print it. The print of the fifth number
+# gives what to look for where the title is not what stands on the page.
+chapters = [
+  [1, "Vorrede zur ersten Ausgabe.", "Preface to the First Edition", 1, 43],
+  [1, "Vorrede zur zweiten Auflage.", "Preface to the Second Edition", 1, 49],
+  [1, "Einleitung", "Introduction", 1, 63],
+  [2, "Allgemeiner Begriff der Logik", "General Concept of Logic", 1, 63],
+  [2, "Allgemeine Eintheilung der Logik", "General Classification of Logic", 1, 80],
+  [1, "Erstes Buch. Die Lehre vom Seyn.", "Book One. The Doctrine of Being", 1, 87],
+  [2, "Womit muß der Anfang der Wissenschaft gemacht werden?", "With What Must the Science Begin?", 1, 89],
+  [2, "Allgemeine Eintheilung des Seyns", "General Classification of Being", 1, 101],
+  [2, "Erster Abschnitt. Bestimmtheit (Qualität).", "Section One. Determinateness (Quality)", 1, 103],
+  [3, "Erstes Kapitel", "Chapter I. Being", 1, 104],
+  [4, "A. Seyn.", "A. Being", 1, 104],
+  [4, "B. Nichts.", "B. Nothing", 1, 104],
+  [4, "C. Werden.", "C. Becoming", 1, 105],
+  [5, "1. Einheit des Seyns und Nichts.", "1. Unity of Being and Nothing", 1, 105],
+  [6, "Anmerkung 1.", "Observation 1", 1, 105],
+  [6, "Anmerkung 2.", "Observation 2", 1, 112],
+  [6, "Anmerkung 3.", "Observation 3", 1, 116],
+  [6, "Anmerkung 4.", "Observation 4", 1, 126],
+  [5, "2. Momente des Werdens.", "2. Moments of Becoming: Arising and Passing Away", 1, 128],
+  [5, "3. Aufheben des Werdens.", "3. Transcendence of Becoming", 1, 128],
+  [6, "Anmerkung.", "Observation", 1, 129],
+  [3, "Zweites Kapitel. Das Daseyn", "Chapter II. Determinate Being", 1, 131],
+  [4, "A. Daseyn als solches.", "A. Determinate Being as Such", 1, 131],
+  [5, "a. Daseyn überhaupt.", "(a) Determinate Being in General", 1, 131],
+  [5, "b. Qualität.", "(b) Quality", 1, 133],
+  [6, "Anmerkung.", "Observation", 1, 134],
+  [5, "c. Etwas.", "(c) Something", 1, 137],
+  [4, "B. Die Endlichkeit.", "B. Finitude", 1, 139],
+  [5, "a. Etwas und ein Anderes.", "(a) Something and an Other", 1, 139],
+  [5, "b. Bestimmung, Beschaffenheit und Grenze.", "(b) Determination, Modification, and Limit", 1, 145],
+  [5, "c. Die Endlichkeit.", "(c) Finitude", 1, 151],
+  [6, "α. Die Unmittelbarkeit der Endlichkeit.", "(α) The Immediacy of Finitude", 1, 152],
+  [6, "β. Die Schranke und das Sollen.", "(β) Barrier and Ought", 1, 154],
+  [7, "Anmerkung.", "Observation", 1, 156],
+  [6, "γ. Uebergang des Endlichen in das Unendliche.", "(γ) Transition of Finite into Infinite", 1, 159],
+  [4, "C. Die Unendlichkeit", "C. Infinity", 1, 160],
+  [5, "a. Das Unendliche überhaupt.", "(a) The Infinite in General", 1, 160],
+  [5, "b. Wechselbestimmung des Endlichen und Unendlichen.", "(b) Reciprocal Determination of Finite and Infinite", 1, 161],
+  [5, "c. Die affirmative Unendlichkeit.", "(c) Affirmative Infinity", 1, 166],
+  [5, "Der Uebergang.", "Transition", 1, 173],
+  [6, "Anmerkung 1.", "Observation 1", 1, 174],
+  [6, "Anmerkung 2.", "Observation 2", 1, 178],
+  [3, "Drittes Kapitel. Das Fürsichseyn.", "Chapter III. Being for Self", 1, 180],
+  [4, "A. Das Fürsichseyn als solches.", "A. Being for Self as Such", 1, 180],
+  [5, "a. Daseyn und Fürsichseyn.", "(a) Being-Determinate and Being-for-Self", 1, 181],
+  [5, "b. Seyn-für-eines.", "(b) Being-for-One", 1, 182],
+  [6, "Anmerkung.", "Observation", 1, 183],
+  [5, "c. Eins.", "(c) One", 1, 186],
+  [4, "B. Eins und Vieles.", "B. The One and the Many", 1, 187],
+  [5, "a. Das Eins an ihm selbst.", "(a) The One in Itself", 1, 188],
+  [5, "b. Das Eins und das Leere.", "(b) The One and the Void", 1, 188],
+  [6, "Anmerkung.", "Observation", 1, 189],
+  [5, "c. Viele Eins. Repulsion.", "(c) Many Ones. Repulsion", 1, 190],
+  [6, "Anmerkung.", "Observation", 1, 192],
+  [4, "C. Repulsion und Attraktion.", "C. Repulsion and Attraction", 1, 193],
+  [5, "a. Ausschließen des Eins.", "(a) Exclusion of the One", 1, 193],
+  [6, "Anmerkung", "Observation", 1, 195],
+  [5, "b. Das Eine Eins der Attraktion.", "(b) The One One of Attraction", 1, 196],
+  [5, "c. Die Beziehung der Repulsion und Attraktion.", "(c) The Relation of Repulsion and Attraction", 1, 197],
+  [6, "Anmerkung.", "Observation", 1, 202],
+  [2, "Zweiter Abschnitt. Die Größe (Quantität)", "Section Two. Magnitude (Quantity)", 1, 208],
+  [3, "Anmerkung.", "Observation", 1, 209],
+  [3, "Erstes Kapitel. Die Quantität.", "Chapter I. Quantity", 1, 211],
+  [4, "A. Die reine Quantität.", "A. Pure Quantity", 1, 211],
+  [5, "Anmerkung 1.", "Observation 1", 1, 212],
+  [5, "Anmerkung 2.", "Observation 2", 1, 214],
+  [4, "B. Kontinuirliche und diskrete Größe.", "B. Continuous and Discrete Magnitude", 1, 223],
+  [5, "Anmerkung.", "Observation", 1, 224],
+  [4, "C. Begrenzung der Quantität", "C. Limitation of Quantity", 1, 225],
+  [3, "Zweites Kapitel. Quantum", "Chapter II. Quantum", 1, 227],
+  [4, "A. Die Zahl.", "A. Number", 1, 227],
+  [5, "Anmerkung 1.", "Observation 1", 1, 229],
+  [5, "Anmerkung 2.", "Observation 2", 1, 237],
+  [4, "B. Extensives und intensives Quantum", "B. Extensive and Intensive Quantum", 1, 242],
+  [5, "a. Unterschied derselben.", "(a) Their Difference", 1, 242],
+  [5, "b. Identität der extensiven und intensiven Größe.", "(b) Identity of Extensive and Intensive Magnitude", 1, 245],
+  [6, "Anmerkung 1.", "Observation 1", 1, 246],
+  [6, "Anmerkung 2.", "Observation 2", 1, 249],
+  [5, "c. Die Veränderung des Quantums.", "(c) The Alteration of Quantum", 1, 250],
+  [4, "C. Die quantitative Unendlichkeit", "C. The Quantitative Infinity", 1, 251],
+  [5, "a. Begriff derselben.", "(a) Its Notion", 1, 251],
+  [5, "b. Der quantitative unendliche Progreß.", "(b) The Quantitative Infinite Progress", 1, 252],
+  [6, "Anmerkung 1.", "Observation 1", 1, 254],
+  [6, "Anmerkung 2.", "Observation 2", 1, 259],
+  [5, "c. Die Unendlichkeit des Quantums.", "(c) The Infinity of Quantum", 1, 263],
+  [6, "Anmerkung 1. Die Begriffsbestimmtheit des mathematischen Unendlichen.", "Observation 1. The Conceptual Determinateness of the Mathematical Infinite", 1, 266],
+  [6, "Anmerkung 2. Der Zweck des Differentialkalkuls aus seiner Anwendung abgeleitet.", "Observation 2. The Purpose of the Differential Calculus Deduced from Its Application", 1, 301],
+  [6, "Anmerkung 3. Noch andere mit der qualitativen Größenbestimmtheit zusammenhängende Formen.", "Observation 3. Further Forms Connected with the Qualitative Determinateness of Magnitude", 1, 331],
+  [3, "Drittes Kapitel. Das quantitative Verhältniß.", "Chapter III. The Quantitative Ratio", 1, 343],
+  [4, "A. Das direkte Verhältniß.", "A. The Direct Ratio", 1, 344],
+  [4, "B. Das umgekehrte Verhältniß.", "B. The Inverse Ratio", 1, 346],
+  [4, "C. Potenzverhältniß.", "C. The Ratio of Powers", 1, 350],
+  [5, "Anmerkung.", "Observation", 1, 353],
+  [2, "Dritter Abschnitt. Das Maaß.", "Section Three. Measure", 1, 355],
+  [3, "Erstes Kapitel. Die specifische Quanitität.", "Chapter I. The Specific Quantity", 1, 361],
+  [4, "A. Das specifische Quantum.", "A. The Specific Quantum", 1, 361],
+  [4, "B. Specificirendes Maaß.", "B. Specifying Measure", 1, 365],
+  [5, "a. Die Regel.", "(a) The Rule", 1, 365],
+  [5, "b. Das specificirende Maaß.", "(b) The Specifying Measure", 1, 365],
+  [6, "Anmerkung.", "Observation", 1, 367],
+  [5, "c. Verhältniß beider Seiten als Qualitäten.", "(c) Relation of Both Sides as Qualities", 1, 367],
+  [6, "Anmerkung.", "Observation", 1, 370],
+  [4, "C. Das Fürsichseyn im Maaße.", "C. Being-for-Self in Measure", 1, 372],
+  [3, "Zweites Kapitel. Das reale Maaß", "Chapter II. Real Measure", 1, 377],
+  [4, "A. Das Verhältniß selbstständiger Maaße.", "A. The Relation of Stable Measures", 1, 378],
+  [5, "a. Verbindung zweier Maaße.", "(a) Union of Two Measures", 1, 378],
+  [5, "b. Das Maaß als Reihe von Maaßverhältnissen.", "(b) Measure as a Series of Measure-Relations", 1, 381],
+  [5, "c. Wahlverwandtschaft.", "(c) Elective Affinity", 1, 384],
+  [6, "Anmerkung.", "Observation", 1, 386],
+  [4, "B. Knotenlinie von Maaßverhältnissen.", "B. Nodal Line of Measure Relations", 1, 396],
+  [5, "Anmerkung.", "Observation", 1, 398],
+  [4, "C. Das Maaßlose", "C. The Measureless", 1, 401],
+  [3, "Drittes Kapitel. Das Werden des Wesens.", "Chapter III. The Becoming of Essence", 1, 404],
+  [4, "A. Die absolute Indifferenz.", "A. Absolute Indifference", 1, 404],
+  [4, "B. Die Indifferenz als umgekehrtes Verhältniß ihrer Faktoren.", "B. Indifference as Inverse Relation of Its Factors", 1, 405],
+  [5, "Anmerkung.", "Observation", 1, 409],
+  [4, "C. Uebergang in das Wesen.", "C. Transition to Essence", 1, 413],
+  [1, "Zweites Buch. Das Wesen.", "Book Two. The Doctrine of Essence", 2, 23],
+  [2, "Erster Abschnitt. Das Wesen als Reflexion in ihm selbst.", "Section One. Essence as Reflection into Self", 2, 27],
+  [3, "Erstes Kapitel. Der Schein.", "Chapter I. Show", 2, 28],
+  [4, "A. Das Wesentliche und das Unwesentliche.", "A. The Essential and the Unessential", 2, 28],
+  [4, "B. Der Schein.", "B. Show", 2, 29],
+  [4, "C. Die Reflexion.", "C. Reflection", 2, 33],
+  [5, "1. Die setzende Reflexion.", "(a) Positing Reflection", 2, 34],
+  [5, "2. Die äußere Reflexion.", "(b) External Reflection", 2, 37],
+  [6, "Anmerkung.", "Observation", 2, 38],
+  [5, "3. Bestimmende Reflexion.", "(c) Determining Reflection", 2, 40],
+  [3, "Zweites Kapitel. Die Wesenheiten oder die Reflexions-Bestimmungen.", "Chapter II. The Essentialities or Determinations of Reflection", 2, 43],
+  [4, "Anmerkung.", "Observation", 2, 43],
+  [4, "A. Die Identität.", "A. Identity", 2, 45],
+  [5, "Anmerkung 1.", "Observation 1", 2, 46],
+  [5, "Anmerkung 2.", "Observation 2", 2, 47],
+  [4, "B. Der Unterschied.", "B. Difference", 2, 51],
+  [5, "1. Der absolute Unterschied.", "(a) Absolute Difference", 2, 51],
+  [5, "2. Die Verschiedenheit.", "(b) Variety", 2, 52],
+  [6, "Anmerkung.", "Observation", 2, 56],
+  [5, "3. Der Gegensatz.", "(c) Opposition", 2, 58],
+  [6, "Anmerkung.", "Observation", 2, 62],
+  [4, "C. Der Widerspruch.", "C. Contradiction", 2, 66],
+  [5, "Anmerkung 1.", "Observation 1", 2, 71],
+  [5, "Anmerkung 2.", "Observation 2", 2, 73],
+  [5, "Anmerkung 3.", "Observation 3", 2, 74],
+  [3, "Drittes Kapitel. Der Grund.", "Chapter III. Ground", 2, 79],
+  [4, "Anmerkung.", "Observation", 2, 81],
+  [4, "A. Der absolute Grund.", "A. Absolute Ground", 2, 82],
+  [5, "a. Form und Wesen.", "(a) Form and Essence", 2, 82],
+  [5, "b. Form und Materie.", "(b) Form and Matter", 2, 86],
+  [5, "c. Form und Inhalt.", "(c) Form and Content", 2, 90],
+  [4, "B. Der bestimmte Grund.", "B. Determined Ground", 2, 92],
+  [5, "a. Der formelle Grund.", "(a) Formal Ground", 2, 92],
+  [6, "Anmerkung.", "Observation", 2, 93],
+  [5, "b. Der reale Grund.", "(b) Real Ground", 2, 97],
+  [6, "Anmerkung.", "Observation", 2, 99],
+  [5, "c. Der vollständige Grund.", "(c) Complete Ground", 2, 102],
+  [4, "C. Die Bedingung.", "C. Condition", 2, 106],
+  [5, "a. Das relativ Unbedingte.", "(a) The Relatively Unconditioned", 2, 106],
+  [5, "b. Das absolute Unbedingte.", "(b) The Absolutely Unconditioned", 2, 108],
+  [5, "c. Hervorgang der Sache in die Existenz.", "(c) Transition of the Fact into Existence", 2, 111],
+  [2, "Zweiter Abschnitt. Die Erscheinung.", "Section Two. Appearance", 2, 115],
+  [3, "Erstes Kapitel. Die Existenz.", "Chapter I. Existence", 2, 117],
+  [4, "A. Das Ding und seine Eigenschaften.", "A. The Thing and Its Properties", 2, 120],
+  [5, "a. Ding an sich und Existenz.", "(a) Thing-in-Itself and Existence", 2, 120],
+  [5, "b. Die Eigenschaft.", "(b) Property", 2, 123],
+  [6, "Anmerkung.", "Observation", 2, 125],
+  [5, "c. Die Wechselwirkung der Dinge.", "(c) The Reciprocal Action of Things", 2, 126],
+  [4, "B. Das Bestehen des Dings aus Materien.", "B. The Constitution of the Thing out of Matters", 2, 128],
+  [4, "C. Die Auflösung des Dinges.", "C. The Dissolution of the Thing", 2, 131],
+  [5, "Anmerkung.", "Observation", 2, 132],
+  [3, "Zweites Kapitel. Die Erscheinung.", "Chapter II. Appearance", 2, 136],
+  [4, "A. Das Gesetz der Erscheinung.", "A. The Law of Appearance", 2, 138],
+  [4, "B. Die erscheinende und die an-sich-seynede Welt.", "B. The World of Appearance and the World in Itself", 2, 143],
+  [4, "C. Auflösung der Erscheinung.", "C. Dissolution of Appearance", 2, 147],
+  [3, "Drittes Kapitel. Das wesentliche Verhältniß.", "Chapter III. Essential Relation", 2, 150],
+  [4, "A. Das Verhältniß des Ganzen und der Theile.", "A. The Relation of Whole and Parts", 2, 151],
+  [5, "Anmerkung.", "Observation", 2, 155],
+  [4, "B. Das Verhältniß der Kraft und ihrer Aeußerung.", "B. The Relation of Force and Its Manifestation", 2, 157],
+  [5, "a. Das Bedingtseyn der Kraft.", "(a) The Conditionedness of Force", 2, 157],
+  [5, "b. Die Sollicitation der Kraft.", "(b) The Solicitation of Force", 2, 159],
+  [5, "c. Die Unendlichkeit der Kraft.", "(c) The Infinity of Force", 2, 162],
+  [4, "C. Verhältniß des Aeußern und Innern.", "C. The Relation of Outer and Inner", 2, 162],
+  [5, "Anmerkung.", "Observation", 2, 165],
+  [2, "Dritter Abschnitt. Die Wirklichkeit.", "Section Three. Actuality", 2, 168],
+  [3, "Erstes Kapitel. Das Absolute.", "Chapter I. The Absolute", 2, 169],
+  [4, "A. Die Auslegung des Absoluten.", "A. The Exposition of the Absolute", 2, 169],
+  [4, "B. Das absolute Attribut.", "B. The Absolute Attribute", 2, 172],
+  [4, "C. Der Modus des Absoluten.", "C. The Modus of the Absolute", 2, 174],
+  [5, "Anmerkung.", "Observation", 2, 175],
+  [3, "Zweites Kapitel. Die Wirklichkeit.", "Chapter II. Actuality", 2, 181],
+  [4, "A. Zufälligkeit oder formelle Wirklichkeit, Möglichkeit und Nothwendigkeit.", "A. Contingency, or Formal Actuality, Possibility, and Necessity", 2, 182],
+  [4, "B. Relative Nothwendigkeit oder reale Wirklichkeit, Möglichkeit und Nothwendigkeit.", "B. Relative Necessity, or Real Actuality, Possibility, and Necessity", 2, 186],
+  [4, "C. Absolute Nothwendigkeit.", "C. Absolute Necessity", 2, 191],
+  [3, "Drittes Kapitel. Das absolute Verhältniß.", "Chapter III. The Absolute Relation", 2, 195],
+  [4, "A. Das Verhältniß der Substantialität.-", "A. The Relation of Substantiality", 2, 196],
+  [4, "B. Das Kausalitäts-Verhältniß.", "B. The Relation of Causality", 2, 199],
+  [5, "a. Die formelle Kausalität.", "(a) Formal Causality", 2, 199],
+  [5, "b. Das bestimmte Kausalitätsverhältniß.", "(b) The Determinate Relation of Causality", 2, 201],
+  [5, "c. Wirkung und Gegenwirkung.", "(c) Action and Reaction", 2, 208],
+  [4, "C. Die Wechselwirkung.", "C. Reciprocity", 2, 211],
+  [1, "Die subjektive Logik, oder: Die Lehre vom Begriff.", "The Subjective Logic, or the Doctrine of the Notion", 2, 217, "Advertisement"],
+  [2, "Vom Begriff im Allgemeinen.", "On the Notion in General", 2, 219],
+  [2, "Eintheilung.", "Division", 2, 238],
+  [2, "Erster Abschnitt. Die Subjektivität.", "Section One. Subjectivity", 2, 241],
+  [3, "Erstes Kapitel. Der Begriff.", "Chapter I. The Notion", 2, 242],
+  [4, "A. Der allgemeine Begriff.", "A. The Universal Notion", 2, 243],
+  [4, "B. Der besondere Begriff.", "B. The Particular Notion", 2, 247],
+  [5, "Anmerkung.", "Observation", 2, 255],
+  [4, "C. Das Einzelne.", "C. The Individual", 2, 261],
+  [3, "Zweites Kapitel. Das Urtheil.", "Chapter II. The Judgment", 2, 266],
+  [4, "A. Das Urtheil des Daseyns.", "A. The Judgment of Inherence", 2, 274],
+  [5, "a. Das positive Urtheil.", "(a) The Positive Judgment", 2, 274],
+  [5, "b. Negatives Urtheil.", "(b) Negative Judgment", 2, 279],
+  [5, "c. Unendliches Urtheil.", "(c) Infinite Judgment", 2, 285],
+  [4, "B. Das Urtheil der Reflexion.", "B. The Judgment of Subsumption", 2, 287],
+  [5, "a. Das singulare Urtheil.", "(a) The Singular Judgment", 2, 288],
+  [5, "b. Das partikulare Urtheil.", "(b) The Particular Judgment", 2, 289],
+  [5, "c. Das universelle Urtheil.", "(c) The Universal Judgment", 2, 291],
+  [4, "C. Das Urtheil der Nowthwendigkeit.", "C. The Judgment of Necessity", 2, 294],
+  [5, "a. Das kategorische Urtheil.", "(a) The Categorical Judgment", 2, 295],
+  [5, "b. Das hypothetische Urtheil.", "(b) The Hypothetical Judgment", 2, 296],
+  [5, "c. Das disjunktive Urtheil.", "(c) The Disjunctive Judgment", 2, 298],
+  [4, "D. Das Urtheil des Begriffs.", "D. The Judgment of the Notion", 2, 302],
+  [5, "a. Das assertorische Urtheil.", "(a) The Assertoric Judgment", 2, 303],
+  [5, "b. Das problematische Urtheil.", "(b) The Problematic Judgment", 2, 305],
+  [5, "c. Das apodiktische Urtheil.", "(c) The Apodeictic Judgment", 2, 306],
+  [3, "Drittes Kapitel. Der Schluß.", "Chapter III. The Syllogism", 2, 309],
+  [4, "A. Der Schluß des Daseyns.", "A. The Qualitative Syllogism", 2, 311],
+  [5, "a. Erste Figur des Schlusses.", "(a) First Figure of the Syllogism", 2, 312],
+  [5, "b. Die zweite Figur: B-E-A.", "(b) The Second Figure: P—I—U", 2, 320],
+  [5, "c. Die dritte Figur: E-A-B.", "(c) The Third Figure: I—U—P", 2, 323],
+  [5, "d. Die vierte Figur: A-A-A, oder der mathematische Schluß.", "(d) The Fourth Figure: U—U—U, or the Mathematical Syllogism", 2, 325],
+  [6, "Anmerkung.", "Observation", 2, 327],
+  [4, "B. Der Schluß der Reflexion.", "B. The Syllogism of Reflection", 2, 332],
+  [5, "a. Schluß der Allheit.", "(a) The Syllogism of Allness", 2, 333],
+  [5, "b. Schluß der Induktion.", "(b) The Syllogism of Induction", 2, 335],
+  [5, "c. Der Schluß der Analogie.", "(c) The Syllogism of Analogy", 2, 338],
+  [4, "C. Der Schluß der Nothwendigkeit.", "C. The Syllogism of Necessity", 2, 341],
+  [5, "a. Der kategorische Schluß.", "(a) The Categorical Syllogism", 2, 342],
+  [5, "b. Der hypothetische Schluß.", "(b) The Hypothetical Syllogism", 2, 345],
+  [5, "c. Der disjunktive Schluß.", "(c) The Disjunctive Syllogism", 2, 347],
+  [2, "Zweiter Abschnitt. Die Objektivität.", "Section Two. Objectivity", 2, 351],
+  [3, "Erstes Kapitel. Der Mechanismus.", "Chapter I. Mechanism", 2, 358],
+  [4, "A. Das mechanische Objekt.", "A. The Mechanical Object", 2, 358],
+  [4, "B. Der mechanische Proceß.", "B. The Mechanical Process", 2, 361],
+  [5, "a. Der formale mechanische Proceß.", "(a) The Formal Mechanical Process", 2, 363],
+  [5, "b. Der reale mechanische Proceß.", "(b) The Real Mechanical Process", 2, 366],
+  [5, "c. Das Produkt des mechanischen Processes.", "(c) The Product of the Mechanical Process", 2, 368],
+  [4, "C. Der absolute Mechanismus.", "C. Absolute Mechanism", 2, 369],
+  [5, "a. Das Centrum.", "(a) The Centre", 2, 369],
+  [5, "b. Das Gesetz.", "(b) Law", 2, 372],
+  [5, "c. Uebergang des Mechanismus.", "(c) Transition of Mechanism", 2, 373],
+  [3, "Zweites Kapitel. Der Chemismus.", "Chapter II. Chemism", 2, 375],
+  [4, "A. Das chemische Objekt.", "A. The Chemical Object", 2, 375],
+  [4, "B. Der Proceß.", "B. The Process", 2, 376],
+  [4, "C. Uebergang des Chemismus.", "C. Transition of Chemism", 2, 379],
+  [3, "Drittes Kapitel. Teleologie.", "Chapter III. Teleology", 2, 382],
+  [4, "A. Der subjektive Zweck.", "A. The Subjective End", 2, 389],
+  [4, "B. Das Mittel.", "B. The Means", 2, 391],
+  [4, "C. Der ausgeführte Zweck.", "C. The Realized End", 2, 394],
+  [2, "Dritter Abschnitt. Die Idee.", "Section Three. The Idea", 2, 403],
+  [3, "Erstes Kapitel. Das Leben.", "Chapter I. Life", 2, 409],
+  [4, "A. Das lebendige Individuum.", "A. The Living Individual", 2, 412],
+  [4, "B. Der Lebens-Proceß.", "B. The Life-Process", 2, 418],
+  [4, "C. Die Gattung.", "C. The Kind", 2, 421],
+  [3, "Zweites Kapitel. Die Idee des Erkennens.", "Chapter II. The Idea of Cognition", 2, 424],
+  [4, "A. Die Idee des Wahren.", "A. The Idea of the True", 2, 433],
+  [5, "a. Das analytische Erkennen.", "(a) Analytic Cognition", 2, 436],
+  [5, "b. Das synthetische Erkennen.", "(b) Synthetic Cognition", 2, 443],
+  [6, "1. Die Definition.", "1. Definition", 2, 444],
+  [6, "2. Die Eintheilung", "2. Classification", 2, 450],
+  [6, "3. Der Lehrsatz.", "3. The Proposition", 2, 456],
+  [4, "B. Die Idee des Guten.", "B. The Idea of the Good", 2, 468],
+  [3, "Drittes Kapitel. Die absolute Idee.", "Chapter III. The Absolute Idea", 2, 474],
+]
+
+# Misreadings by volume and leaf: what the text recognition made, and what the page prints. `[^1]`
+# marks the place of the first note of the leaf, `*word*` sets a word in italics, a new line ends
+# the line there, and a line made empty is left out.
+
+["1.43"]
+"five-and-twenty years!" = "five-and-twenty years[^1]"
+"THE complete" = "The complete"
+["1.45"]
+"sayit" = "say it"
+["1.46"]
+"recalled * Philosophy" = "recalled[^1] Philosophy"
+["1.47"]
+"of Knowledge: which" = "of Knowledge[^1] which"
+["1.49"]
+"bath of the" = "both of the"
+"inits" = "in its"
+"I HAvE" = "I Have"
+["1.52"]
+"knowledge.”:" = "knowledge.”[^1]"
+"to make leisure possible.”" = "to make leisure possible.”[^2]"
+"wholly human.’’3" = "wholly human.”[^3]"
+"982b. 2" = "982b.\n2"
+"981. 3" = "981.\n3"
+"9826." = "982b."
+["1.60"]
+"Legic," = "Logic,"
+["1.63"]
+"Tue need" = "The need"
+["1.64"]
+"itselfin" = "itself in"
+["1.68"]
+"tnem" = "them"
+["1.69"]
+"Wiirzburg" = "Würzburg"
+["1.73"]
+"his Logic. !" = "his Logic.[^1]"
+"ofjudgment" = "of judgment"
+["1.74"]
+"to Consciousness. We" = "to Consciousness.[^1] We"
+"processof" = "process of"
+["1.76"]
+"rts business" = "its business"
+["1.77"]
+"mcre" = "mere"
+["1.81"]
+"significant classification:" = "significant classification[^1]"
+["1.83"]
+"Kant! has" = "Kant[^1] has"
+["1.84"]
+"as such.t" = "as such.[^1]"
+["1.89"]
+"Ir has only" = "It has only"
+["1.90"]
+"Vorbegrif, 8 61" = "Vorbegriff, § 61"
+["1.96"]
+"isin" = "is in"
+["1.101"]
+"thesecond" = "the second"
+["1.103"]
+"Berg is indeterminate" = "Being is indeterminate"
+["1.104"]
+"BEıng," = "Being,"
+["1.109"]
+"a thing.:—" = "a thing.[^1]—"
+"concept.” _" = "concept.”"
+["1.110"]
+"ofidentity" = "of identity"
+["1.111"]
+"ferient ruine" = "ferient *ruinae*"
+["1.117"]
+"fundamcntal" = "fundamental"
+["1.119"]
+"tö assert" = "to assert"
+"multinlicity" = "multiplicity"
+["1.131"]
+"THE determinateness" = "The determinateness"
+["1.134"]
+"Ifit" = "If it"
+["1.137"]
+"^ality, since it is imagined as variable and not identical with ng.$" = "Quality, since it is imagined as variable and not identical with Being."
+"^itseli. r by means of a struggle that it produces and maintains$" = "only by means of a struggle that it produces and maintains\nitself."
+["1.140"]
+"alier" = "alter"
+"itselt" = "itself"
+"rò črepov" = "τὸ ἕτερον"
+["1.142"]
+"Selfis" = "Self is"
+["1.143"]
+"on “‘in’’!)" = "on “in”[^1])"
+"“ım”" = "“in”"
+["1.154"]
+"turther" = "further"
+["1.156"]
+"bebini" = "begins."
+["1.158"]
+"Ifit" = "If it"
+["1.159"]
+"{n itself" = "In itself"
+["1.161"]
+"finit to" = "finite to"
+["1.162"]
+"Selfis" = "Self is"
+["1.170"]
+"aegation" = "negation"
+["1.173"]
+"(das Ideelle)!" = "(das Ideelle)[^1]"
+["1.177"]
+"itselfand" = "itself and"
+["1.179"]
+"itselfis" = "itself is"
+["1.183"]
+"for a thing is this?” In" = "for a thing is this?”[^1] In"
+"The equivalents" = "1 The equivalents"
+["1.184"]
+"Verite," = "Vérité,"
+["1.188"]
+"pcsited" = "posited"
+["1.189"]
+"(rò drouov or ra drona Kal TO Kevdv)." = "(τὸ ἄτομον or τὰ ἄτομα καὶ τὸ κενόν)."
+["1.192"]
+"the Oae" = "the One"
+["1.193"]
+"theretore" = "therefore"
+["1.196"]
+"Attractizn" = "Attraction"
+["1.198"]
+"yetindeterminate" = "yet indeterminate"
+["1.199"]
+"cxistence" = "existence"
+["1.200"]
+"itseif" = "itself"
+["1.203"]
+"Anfangsgriinde" = "Anfangsgründe"
+["1.217"]
+"of the substances,:" = "of the substances,[^1]"
+"thereiore" = "therefore"
+["1.223"]
+"^=~ QUANTITY | 213$" = ""
+"^“ J r Le te$" = ""
+["1.229"]
+"so forth. 3" = "so forth."
+["1.230"]
+"itoperates" = "it operates"
+["1.238"]
+"Moderatus?" = "Moderatus[^1]"
+["1.248"]
+"roth," = "10th,"
+"2oth" = "20th"
+["1.252"]
+"Quali-," = "Quali-"
+["1.266"]
+"tmathematical" = "the mathematical"
+["1.269"]
+"tion :: he" = "tion:[^1] he"
+"about this dena" = "about this determina-"
+["1.270"]
+"DA Quantum" = "A Quantum"
+["1.271"]
+"like ı," = "like 1,"
+"ofa" = "of a"
+"^; 3 a: ;$" = ""
+"for instance 7’ is not" = "for instance 2/7, is not"
+["1.272"]
+"^; RER.$" = ""
+"^Ka See$" = ""
+"therefore the fraction 5 seems" = "therefore the fraction a/b seems"
+"The fraction 2 may be expressed as 0:285714 ..." = "The fraction 2/7 may be expressed as 0·285714 . . . ., 1/(1 − a)"
+"as 1 +a +a? +a + ...." = "as 1 + a + a² + a³ + . . . ."
+["1.276"]
+"imert," = "inert,"
+["1.277"]
+"thé whole" = "the whole"
+"0:285714... or Ita+a+a+...is" = "0·285714 . . . or 1 + a + a² + a³ + . . . is"
+"while : or ee the" = "while 2/7 or 1/(1 − a) is the"
+"^2 . : i ; f$" = ""
+"- or is also" = "2/7 or 1/(1 − a) is also"
+"^sie ° 2 ;$" = ""
+"in the fraction - the" = "in the fraction 2/7 the"
+"in = any" = "in a/b any"
+"^b$" = ""
+["1.278"]
+"In 2 or P 2 and 7" = "In 2/7 or a/b, 2 and 7"
+"^2 a$" = ""
+"^2$" = ""
+"the function = =p," = "the function y²/x = p,"
+"x and y? which" = "x and y² which"
+"— ais" = "y/x = a is"
+"^x$" = ""
+["1.279"]
+"^dta - i$" = ""
+"are in fe that" = "are in a/b; that"
+"^N ; i dx$" = ""
+"differential coefficient G" = "differential coefficient dx/dy."
+["1.281"]
+"Cavalierit" = "Cavalieri[^1]"
+"divistbilia" = "divisibilia"
+["1.282"]
+"guacum" = "quacum"
+["1.283"]
+"in Carnot," = "in Carnot,[^1]"
+["1.285"]
+"Euler’s: idea" = "Euler’s[^1] idea"
+["1.286"]
+"Lagrange? (Theorie" = "Lagrange[^1] (*Théorie"
+"fitst" = "first"
+["1.287"]
+"n.o = 0; and therefore n : 1 = 0: 0." = "n · 0 = 0; and therefore n : 1 = 0 : 0."
+"orn : 1" = "or n : 1"
+["1.288"]
+"Landen,:" = "Landen,[^1]"
+"Fermat,? Barrow,3" = "Fermat,[^2] Barrow,[^3]"
+["1.289"]
+"xy — xdy ydx + KAG but" = "xy − (x dy)/2 − (y dx)/2 + (dx dy)/4; but"
+"^2 2$" = ""
+"^. , xd x ydx dxdy$" = ""
+"over into xy + — fr 2 4" = "over into xy + (x dy)/2 + (y dx)/2 + (dx dy)/4."
+"over _ydx" = "over ydx"
+["1.290"]
+"(2+5) (2+2) — (=) ae d d d 2 2 2 2" = "(x + dx/2)(y + dy/2) − (x − dx/2)(y − dy/2)"
+["1.291"]
+"smallness.: The" = "smallness.[^1] The"
+"gme P." = "3me P."
+"^g2$" = ""
+"as f (t+ 0) gives: ft+ A ce riot BLE ol" = "as f(t + θ) gives: ft + θf′t + (θ²/2) f″t + . . ."
+"Thus aA space ag alee in" = "Thus the space passed through in"
+"=6f’t+— Sge En itt ." = "= θf′t + (θ²/2) f″t + (θ³/(2 × 3)) f‴t + . . ."
+"passage TEEN this" = "passage through this"
+"plurality of Peru)" = "plurality of terms)"
+"0+ 47" = ""
+"will be Of’, zf bos f” t, etc." = "will be θf′t, (θ²/2) f″t, (θ³/(2 × 3)) f‴t, etc."
+"is pae uniform" = "is formally uniform"
+"f t, the second" = "f′t, the second"
+"to f’’ t." = "to f″t."
+"x=at+ bi," = "x = at + bt²,"
+"ain s=at?," = "a in s = at²,"
+["1.292"]
+"(x + dx)”" = "(x + dx)ⁿ"
+"of x”." = "of xⁿ."
+["1.293"]
+"sA and 2 itself" = "dy/dx, and dx/dy itself"
+["1.294"]
+"metkods" = "methods"
+"fx+phigh+rh4+...," = "fx + ph + qh² + rh³ + . . .,"
+"k=ph+qh?+..., and ep+ghtrk+..." = "k = ph + qh² + . . ., and k/h = p + qh + rh² + . . ."
+"if k and A vanish" = "if k and h vanish"
+"Clearly A (as Quantum) is equated with o, while : is neverthe-" = "Clearly h (as Quantum) is equated with 0, while k/h is neverthe-"
+"^o : !$" = ""
+"to equal 3 but" = "to equal 0/0, but"
+"which would be =°), o" = "which would be = 0/0),"
+["1.295"]
+"magnitude,!" = "magnitude,[^1]"
+"BR and thus" = "difference; and thus"
+"= = =. If, on the other hand, z is assumed" = "dy/dx = 0/0. If, on the other hand, dy/dx is assumed"
+"to f, that is," = "to p, that is,"
+"^k . >$" = ""
+"hs $ is found. Again, grant that =0;—and when h=o," = "k/h = p is found. Again, grant that k/h = 0;—and when h = 0,"
+"k = o;" = "k = 0;"
+"increment be A." = "increment be h."
+["1.297"]
+"to dx, dx?" = "to dx, dx²"
+["1.300"]
+"Schubert’s!" = "Schubert’s[^1]"
+"Populdre" = "Populäre"
+["1.301"]
+"a(x\") =nx\"-* dx, a ee = P," = "d(xⁿ) = nxⁿ⁻¹ dx, or (f(x + i) − fx)/i = P,"
+["1.305"]
+"^2$" = ""
+"the function” ;" = "the function y²/x ;"
+["1.306"]
+"all ofthem" = "all of them"
+"or s=ct (the" = "or s = ct (the"
+"^} d$" = ""
+"y = ax, or y= ax + b, becomes a= =, or s= ci x" = "y = ax, or y = ax + b, becomes a = dy/dx, or s = ct"
+"^ds RAS S Pe$" = ""
+"becomes chet then, equally, a = z5 the determination of" = "becomes ds/dt = c, then, equally, a = y/x is the determination of"
+"^5 DRG : i$" = ""
+"the tangents, or ie the determination" = "the tangents, or s/t = c the determination"
+"The latter, as en is" = "The latter, as dy/dx, is"
+["1.307"]
+"process.“" = "process.[^1]"
+["1.308"]
+"binomjal;" = "binomial;"
+"\"= (y+ z)* = (9 4+ ny\" 2+.--)." = "xⁿ = (y + z)ⁿ = (yⁿ + nyⁿ⁻¹z + . . .)."
+["1.309"]
+"(y” = ax”)" = "(yᵐ = axⁿ)"
+["1.313"]
+"termint" = "termini"
+["1.314"]
+"Roberval’s and" = "Roberval’s[^1] and"
+"for px = y? we have p: 29, or for 2ax — x? =»?" = "for px = y² we have p : 2y, or for 2ax − x² = y²"
+"we have a—x : y," = "we have a − x : y,"
+"= The equation is" = "dy/dx. The equation is"
+"p:2y or a—x: y" = "p : 2y or a − x : y"
+["1.316"]
+"^p$" = ""
+"the ratio ~ falls" = "the ratio p/q falls"
+"p= aq," = "p = aq,"
+"made only for _" = "made only for"
+"only as a= Pe as" = "only as a = p/q,—being, as"
+"p= Fq," = "p = Fq,"
+"fx= Fq, therefore f’x = F’g." = "fx = Fq, therefore f′x = F′q."
+["1.319"]
+"of course only A (a" = "of course only dy/dx (a"
+"x? —ax—b=o" = "x² − ax − b = 0"
+"equation 2x — a = 0; or, again, 3x —p=o results" = "equation 2x − a = 0; or, again, 3x² − p = 0 results"
+"x8 — px — q = 0." = "x³ − px − q = 0."
+"equation & = P expresses" = "equation dy/dx = P expresses"
+"^: ‘ d Fates:$" = ""
+"ascribed to = And" = "ascribed to dy/dx. And"
+["1.321"]
+"of s = a, the" = "of s = at², the"
+"analysis = = 2at is" = "analysis ds/dt = 2at is"
+"that fs = 2at;" = "that fs = 2at;"
+"for since 4 = P" = "for since a = s/t²,"
+"^SI 3 ; i$" = ""
+"then 2 at = F universally" = "then 2at = 2s/t universally"
+"^; S A S$" = ""
+["1.322"]
+"whole s =a? is" = "whole s = at² is"
+"^ds F : i$" = ""
+"eign t," = "ds/dt = 2at,"
+"s = a tł? is" = "s = at² is"
+"s = ¢ i, but" = "s = ct³, but"
+"coefficient ¢ could" = "coefficient c could"
+"s* = a #," = "s³ = at²,"
+["1.327"]
+"Developpons" = "Développons"
+["1.328"]
+"Valerius,!" = "Valerius,[^1]"
+"Archimcdes" = "Archimedes"
+"dz? = dx? + dy’." = "dz² = dx² + dy²."
+["1.330"]
+"is nat the form of the series." = "is not the form of the series.[^1]"
+"* Spehr, Friedrich" = "[* Spehr, Friedrich"
+"Kombinationslehre, 1824." = "Kombinationslehre, 1824.]"
+"whicn" = "which"
+"removal ot" = "removal of"
+["1.332"]
+"thät" = "that"
+["1.333"]
+"yec" = "yet"
+["1.334"]
+"ductus plant" = "ductus plani"
+"3 x 3, when" = "3 × 3, when"
+"is 3x 3 x3 x 3;" = "is 3 × 3 × 3 × 3;"
+["1.335"]
+"witk" = "with"
+["1.336"]
+"as = I in" = "as = 1 in"
+["1.340"]
+"Tacquet,' an" = "Tacquet,[^1] an"
+["1.342"]
+"a: a? or d. a? =" = "a : a² or d. a² ="
+"2a :a*== 2 : a," = "2a : a² = 2 : a,"
+"gravitation, ?:a??)," = "gravitation, t : at²),"
+["1.343"]
+"Tue Infinity" = "The Infinity"
+["1.344"]
+"deterniinations" = "determinations"
+["1.353"]
+"affırmative" = "affirmative"
+"dvvayis" = "δύναμις"
+["1.355"]
+"ABSTRACTLY" = "Abstractly"
+["1.356"]
+"afections" = "affections"
+["1.357"]
+"abstract Leing" = "abstract Being"
+["1.358"]
+"mankiad" = "mankind"
+["1.361"]
+"QUALITATIVE Quantity" = "Qualitative Quantity"
+["1.363"]
+"éAcyxoi" = "ἔλεγχοι"
+["1.366"]
+"ofimmediate" = "of immediate"
+["1.370"]
+"^3 ; ; : Bar 5$" = ""
+"(as in s = a #*)" = "(as in s = at²)"
+["1.371"]
+"Philosophty" = "Philosophy"
+["1.372"]
+"expression,!" = "expression,[^1]"
+": See E Ri tees 3 Po" = ""
+"Kepler’s A into 2 (which is Newton’s), the part p being" = "Kepler’s s³/t² into (s²×s)/t² (which is Newton’s), the part s/t² being"
+["1.374"]
+"(s = a t?)" = "(s = at²)"
+["1.377"]
+"MEASURE is determined" = "Measure is determined"
+["1.378"]
+"aptogress" = "a progress"
+["1.380"]
+"have’its" = "have its"
+["1.384"]
+"belung" = "belong"
+["1.386"]
+"the stability:" = "the stability[^1]"
+["1.387"]
+"Fischert first" = "Fischer[^1] first"
+"Richter :2 see" = "Richter:[^2] see"
+"Berthollet’s3" = "Berthollet’s[^3]"
+["1.388"]
+"Berzelius! is" = "Berzelius[^1] is"
+["1.393"]
+"Ritter\")" = "Ritter[^1])"
+["1.396"]
+"exelusive:" = "exclusive:"
+["1.398"]
+"a'specific" = "a specific"
+["1.401"]
+"Qualttative" = "Qualitative"
+["1.409"]
+"waxes. But" = "waxes.[^1] But"
+["2.23"]
+"THE truth" = "The truth"
+["2.27"]
+"EssENCE comes" = "Essence comes"
+["2.28"]
+"EssENCE comes" = "Essence comes"
+["2.29"]
+"scendcd" = "scended"
+"aarrows" = "narrows"
+["2.31"]
+"WNot" = "Not"
+["2.33"]
+"selfmovement" = "self-movement"
+["2.37"]
+"immsdiate" = "immediate"
+"ex ernal" = "external"
+["2.38"]
+"xxill" = "xxiii"
+["2.40"]
+"Refiection" = "Reflection"
+"converseiy" = "conversely"
+["2.41"]
+"elation to other" = "relation to other"
+"Positedness’is" = "Positedness is"
+["2.43"]
+"REFLECTION is" = "Reflection is"
+"CAD dtodd" = "CHAPTER II"
+["2.47"]
+"so fart" = "so far"
+["2.50"]
+"movernent" = "movement"
+"couid" = "could"
+["2.51"]
+"oth¢r" = "other"
+["2.54"]
+"not m and" = "not in and"
+["2.55"]
+"itsclf" = "itself"
+"rclation" = "relation"
+["2.58"]
+"ex hypothest" = "ex hypothesi"
+"^other. vai aaa one unity as transcended and related to each$" = "positedness—in one unity as transcended and related to each\nother."
+["2.65"]
+"^—ax-+aand+a x-— aisthatin the first + ais Unit and — a$" = "—*a* × +*a* and +*a* × —*a* is that in the first +*a* is Unit and —*a*"
+["2.68"]
+"sedf" = "self"
+["2.70"]
+"itselt" = "itself"
+["2.73"]
+"sometning 1s" = "something is"
+["2.77"]
+"diffe~-atiation" = "differentiation"
+["2.78"]
+"becornes" = "becomes"
+"refiected" = "reflected"
+["2.79"]
+"ekewhere" = "elsewhere"
+"EssENcE determines" = "Essence determines"
+["2.80"]
+"mediaticn" = "mediation"
+["2.87"]
+"zn zéself" = "in itself"
+["2.88"]
+"independenceand" = "independence and"
+"itsel*" = "itself"
+"indepencence" = "independence"
+["2.91"]
+"relaiion" = "relation"
+["2.95"]
+"usea" = "used"
+"explanation’no" = "explanation no"
+["2.101"]
+"essenual" = "essential"
+["2.102"]
+"Uy In" = "1. In"
+["2.103"]
+"‘econd" = "second"
+["2.109"]
+"Cor-" = "Con-"
+["2.115"]
+"EssENCE must" = "Essence must"
+["2.117"]
+"Opbjectivity" = "Objectivity"
+"THE proposition" = "The proposition"
+"Cia tok" = "CHAPTER I"
+["2.120"]
+"thereby is immediacy. Ee" = "thereby is immediacy."
+["2.136"]
+"essentzal" = "essential"
+"on/y" = "only"
+"ExisTENcE" = "Existence"
+["2.146"]
+"cach" = "each"
+"is zts" = "is its"
+["2.147"]
+"hut" = "but"
+"^’ sistence in an Other; but this Other is likewise reflected ‘nco$" = "sistence in an Other; but this Other is likewise reflected into"
+["2.149"]
+"mercly" = "merely"
+["2.150"]
+"Tue truth" = "The truth"
+["2.154"]
+"jozntly." = "jointly."
+["2.155"]
+"bezg" = "being"
+["2.160"]
+"arm activity" = "an activity"
+["2.168"]
+"ActuaLirty" = "Actuality"
+"poszted" = "posited"
+["2.169"]
+"TuE simple" = "The simple"
+["2.171"]
+"uf the" = "of the"
+["2.175"]
+"4ctualzty." = "Actuality."
+["2.177"]
+"aeternt" = "aeterni"
+["2.181"]
+"Tue Absolute" = "The Absolute"
+["2.182"]
+"zéself" = "itself"
+"equaily" = "equally"
+["2.184"]
+"becayse" = "because"
+"^j$" = ""
+["2.187"]
+"thesReal." = "the Real"
+["2.188"]
+"iz itself" = "in itself"
+["2.195"]
+"ABSOLUTE Necessity" = "Absolute Necessity"
+["2.200"]
+"im itself" = "in itself"
+"Necessty" = "Necessity"
+["2.201"]
+"zts" = "its"
+["2.205"]
+"thing’is" = "thing is"
+["2.217"]
+"gravity.” This" = "gravity.”[^1] This"
+"Tuts part" = "This part"
+["2.218"]
+"NURNBERG" = "NÜRNBERG"
+["2.219"]
+"im itself" = "in itself"
+"Tue nature" = "The nature"
+["2.222"]
+"bpposed" = "opposed"
+["2.227"]
+"2m and" = "in and"
+["2.231"]
+"a priort" = "a priori"
+["2.242"]
+"Tue capacity" = "The capacity"
+["2.244"]
+"say ve it" = "say of it"
+["2.247"]
+"Reing" = "Being"
+["2.248"]
+"iéself" = "itself"
+["2.256"]
+"s¢mple" = "simple"
+["2.266"]
+"Tue Judgment" = "The Judgment"
+["2.268"]
+"urspriingliche" = "ursprüngliche"
+"subzectum" = "subjectum"
+"oxeiwevov" = "ὑποκείμενον"
+["2.274"]
+"immedi cy" = "immediacy"
+["2.277"]
+"itselfiIn" = "itself. In"
+["2.281"]
+"Judgment js" = "Judgment is"
+["2.284"]
+"and tor itself" = "and for itself"
+["2.285"]
+"Fudgment" = "Judgment"
+["2.286"]
+"untversal 1s" = "universal is"
+["2.289"]
+"copulan" = "copula."
+["2.290"]
+"“‘some Gaii,”’" = "“some Gaii,”"
+["2.292"]
+"“fought”" = "“ought”"
+["2.295"]
+"“4t" = "“it"
+["2.296"]
+"that tf" = "that if"
+["2.297"]
+"postted" = "posited"
+"s¢mple" = "simple"
+["2.298"]
+"distinctionm" = "distinction"
+"well Cas B;" = "well *C* as *B*;"
+"“as well as’?" = "“as well as”"
+["2.304"]
+"anda," = "and,"
+"zm ztself" = "in itself"
+["2.306"]
+"céntinues" = "continues"
+["2.307"]
+"rclation" = "relation"
+["2.309"]
+"Ir has" = "It has"
+"ce Ack Ee ite bot," = "CHAPTER III"
+["2.312"]
+"wouid" = "would"
+["2.314"]
+"detached oe" = "detached premisses"
+["2.320"]
+"THe Seconp? Ficure" = "The Second[^1] Figure"
+"ofits" = "of its"
+["2.324"]
+"determinatencss" = "determinateness"
+["2.325"]
+"Jf two" = "If two"
+["2.327"]
+"dcterminateness" = "determinateness"
+["2.330"]
+". gisms" = "gisms"
+["2.331"]
+"Lullus:" = "Lullus[^1]"
+"Ploucquet’s?" = "Ploucquet’s[^2]"
+["2.333"]
+"—lIt" = "—It"
+["2.344"]
+"Syilo-" = "Syllo-"
+["2.355"]
+"money is metal.’" = "money is metal.”[^1]"
+["2.356"]
+".Teleolog y." = "Teleology."
+["2.359"]
+"szdes" = "sides"
+["2.361"]
+"fositedness" = "positedness"
+["2.365"]
+"the End.t The" = "the End.[^1] The"
+["2.367"]
+"reiating" = "relating"
+["2.375"]
+"cther" = "other"
+["2.376"]
+"ofits" = "of its"
+["2.380"]
+"relate itsel." = "relate itself."
+["2.382"]
+"WuHEN" = "When"
+"Lleploays" = "Teleology"
+"they hee" = "they have"
+"and eee attempted" = "and have attempted"
+["2.383"]
+"they ave," = "they are,"
+["2.386"]
+"a@ priort" = "a priori"
+"^because it contradicts the thesis. the assumption which is opposed to the thesis is contradict$" = "the assumption which is opposed to the thesis is contradictory\nbecause it contradicts the thesis."
+["2.388"]
+"benefitof" = "benefit of"
+["2.389"]
+"itselfin" = "itself in"
+["2.399"]
+"isstill" = "is still"
+["2.403"]
+"tdea yet" = "idea yet"
+"Tue Idea" = "The Idea"
+["2.406"]
+"Idea kas" = "Idea has"
+["2.409"]
+"Tue Idea" = "The Idea"
+["2.415"]
+"equai" = "equal"
+["2.416"]
+"zrritability" = "irritability"
+["2.417"]
+"veal totality" = "real totality"
+"Refiection" = "Reflection"
+["2.419"]
+"zrritant" = "irritant"
+"itself tc" = "itself to"
+"negation of thi" = "negation of this"
+["2.422"]
+"in which ali" = "in which all"
+["2.424"]
+"Lire is" = "Life is"
+["2.431"]
+"sirce" = "since"
+"zm itself" = "in itself"
+["2.432"]
+"mzddle" = "middle"
+["2.436"]
+"much iess" = "much less"
+["2.437"]
+"Notionas anemptyiden-" = "Notion as an empty iden-"
+["2.444"]
+"geven" = "given"
+["2.448"]
+"Blumenbach,*" = "Blumenbach,[^1]"
+["2.450"]
+"wethout" = "without"
+["2.454"]
+"obiects" = "objects"
+["2.458"]
+"logicai" = "logical"
+["2.464"]
+"conclustons" = "conclusions"
+["2.465"]
+"such an application." = "such an application.[^1]"
+["2.469"]
+"seif" = "self"
+["2.470"]
+"inmsuperably" = "insuperably"
+["2.474"]
+"Tue Absolute" = "The Absolute"
+["2.475"]
+"sgiven" = "given"
+["2.476"]
+"recogni" = "recognized"
+["2.478"]
+"imner" = "inner"
+["2.479"]
+"madc" = "made"
+"2m itself" = "in itself"
+["2.482"]
+"againsi" = "against"
+["2.490"]
+"absclute" = "absolute"
+["2.493"]
+"^Being, as which the Idea has determined itself, remains per-$" = "Being, as which the Idea has determined itself, remains per-\nfectly transparent to it, and is the Notion which in its deter-\nmination stands fast by itself. The transition here therefore\nmust rather be taken to mean that the Idea freely releases\nitself in absolute self-security and self-repose. By reason of this\nfreedom the form of its determinateness also is utterly free—the\nexternality of space and time which is absolutely for itself and\nwithout subjectivity.—In so far as this externality is only in\naccordance with the abstract immediacy of Being, and is com-\nprehended by consciousness, it exists as mere objectivity and\nexternal life; but in the Idea it remains, in and for itself, the\ntotality of the Notion, and Philosophy related to Nature as\ndivine knowledge. But this next resolution of the pure Idea—\nto determine itself as external Idea—thereby only posits for\nitself the mediation out of which the Notion arises as free\nexistence that out of externality has passed into itself; arises\nto perfect its self-liberation in *the Philosophy of Spirit*, and to\ndiscover the highest Notion of itself in that logical science as\nthe pure Notion which forms a Notion of itself."
