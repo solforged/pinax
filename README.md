@@ -42,7 +42,9 @@ cargo run -p pinax -- --library .local/library ingest /path/to/book.epub --work-
 recipes/beyond-good-and-evil.sh target/release/pinax .local/library
 # The other works of Nietzsche, his lectures, notebooks and letters, in German and in the free English translations.
 uv run recipes/nietzsche/ingest.py target/release/pinax .local/library
-# Hegel's Lectures on the Philosophy of History in German, with Sibree's English beside it paragraph by paragraph.
+# Hegel's main works in German, each with a free English translation beside it: the Philosophy of History,
+# the Phenomenology, the History of Philosophy, the Science of Logic, the Philosophy of Right, and the Logic
+# and Philosophy of Mind of the Encyclopaedia. Name a work's id after the library to take that one alone.
 uv run recipes/hegel/ingest.py target/release/pinax .local/library
 cargo run -p pinax -- --library .local/library --wiki ~/wiki serve --bind 127.0.0.1:4324 --web-dir web/dist
 ```

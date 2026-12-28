@@ -6,14 +6,18 @@
 
     uv run recipes/hegel/ingest.py PINAX LIBRARY [WORK ...]
 
-Without a WORK it takes them all. Each version is read from the pages of its site, cut into the
-chapters of the work at its headings, and made into an EPUB in .local/hegel/epubs. The German is
-the base, and `pinax ingest --align-via` lines the English up with it paragraph by paragraph.
+Without a WORK it takes them all. Each version is read from the pages, files or scans of its site,
+cut into the chapters of the work at its headings, and made into an EPUB in .local/hegel/epubs. The
+German is the base. Where Hegel numbered his paragraphs, as in the Encyclopaedia and the Philosophy
+of Right, every version is placed by those numbers; elsewhere `pinax ingest --align-via` lines the
+English up with the German paragraph by paragraph.
 
-The pages are downloaded once and kept in .local/hegel. Projekt Gutenberg-DE allows its texts to be
-used in private only, and the Marxists Internet Archive its transcriptions for personal and
-educational use, so they stay out of the repository. They are read into paragraphs and notes the
-way the recipe for Nietzsche reads its sites. Introductions and prefaces by the editors and
+Everything is downloaded once and kept in .local/hegel. Projekt Gutenberg-DE, Zeno.org, hegel.de and
+hegel-system.de allow their texts to be used in private only, and the Marxists Internet Archive its
+transcriptions for personal and educational use, so they stay out of the repository. The English
+translations are in the public domain; what the recipe sets right in them, or puts back where a
+copy lost it, is in the files beside it. Texts are read into paragraphs and notes the way the recipe
+for Nietzsche reads its sites. Introductions, prefaces, summaries and indexes by the editors and
 translators are left out.
 """
 
@@ -130,6 +134,235 @@ def projekt_gutenberg(book: str) -> Source:
         heading.text = ". ".join(line for line in lines if line)
         pages.append(text)
     return read(pages, "Private use only", f"Projekt Gutenberg-DE, projekt-gutenberg.org, {book}")
+
+
+def archived(url: str, name: str) -> bytes:
+    """A page as the Wayback Machine keeps it, as the site sent it, which may be compressed, or
+    nothing if it has no copy. A copy may be of an error page of the site, and then that of another
+    year is taken. The archive turns away those who ask too often."""
+    path = FOLDER / name
+    new = not path.exists()
+    years = [2024, 2022, 2020, 2016]
+    refusals = 0
+    while True:
+        try:
+            data = fetch(f"https://web.archive.org/web/{years[0]}id_/{url}", name, FOLDER)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data := b"")
+                break
+            del years[0]
+            if not years:
+                raise
+            time.sleep(5)
+        except OSError:
+            refusals += 1
+            if refusals > 4:
+                raise
+            time.sleep(60 * refusals)
+    if new:
+        time.sleep(5)
+    return gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data
+
+
+def zeno_pages(work: str) -> list:
+    """The pages of a work on Zeno.org, one for each entry of its contents and in their order, as the
+    Wayback Machine keeps them: Zeno.org itself does not answer."""
+    pages: list = []
+    seen: set[str] = set()
+
+    def visit(address: str, name: str) -> None:
+        if address in seen:
+            return
+        seen.add(address)
+        data = archived(f"http://www.zeno.org{address}", f"zeno/{name}.html")
+        if not data:
+            # The contents above name what is under it.
+            pages.append(transcribed(name.rpartition("/")[2]))
+            return
+        page = parsed(data, "iso-8859-1").find_class("zenoCOMain")[0]
+        pages.append(mark_notes(page, len(pages)))
+        for link in dict.fromkeys(page.xpath('.//div[@class="zenoTRNavBottom"]//a/@href')):
+            if link.startswith(f"{address}/"):
+                visit(link, f"{name}/{urllib.parse.unquote_plus(link.rpartition('/')[2])}")
+
+    visit(f"/Philosophie/M/Hegel,+Georg+Wilhelm+Friedrich/{urllib.parse.quote_plus(work)}", work)
+    return pages
+
+
+def transcribed(title: str):
+    """A section of the history of philosophy as hegel-system.de has it, from the same edition as
+    Zeno.org but without its notes and emphasis, as a page for a section that the archive lacks."""
+    for volume in (18, 19, 20):
+        url = f"https://hegel-system.de/de/werke/{volume}/{volume}-01.htm"
+        tree = parsed(fetch(url, f"hegel-system/{volume}.html", FOLDER), "utf-8")
+        for heading in tree.iter(*HEADINGS):
+            # Its headings may number what a link of Zeno.org does not, as α. Ethik, and differ in capitals.
+            if heading.text_content().casefold() not in (title.casefold(), f"α. {title}".casefold(), f"β. {title}".casefold()):
+                continue
+            page = lxml_html.Element("div")
+            etree.SubElement(page, "h5").text = title
+            for element in heading.itersiblings():
+                if element.tag in HEADINGS:
+                    break
+                for number in element.find_class("werkseite"):
+                    number.drop_tree()
+                for text in element.iter():
+                    # The marks of the notes it lacks.
+                    text.text = text.text and re.sub(r"\d{1,4}\)\xa0 ?", "", text.text)
+                    text.tail = text.tail and re.sub(r"\d{1,4}\)\xa0 ?", "", text.tail)
+                page.append(element)
+            return page
+    raise SystemExit(f"neither Zeno.org's archived pages nor hegel-system.de have “{title}”")
+
+
+def zeno_history() -> Source:
+    """The history of philosophy as Zeno.org gives it, from the collected works in twenty volumes
+    (Frankfurt, 1979), which follow Michelet's first edition and put Hegel's manuscript of 1816 for
+    the start of its introduction, with what he wrote on its margins in notes. A part or section
+    gives its number and its name as two headings, and each line of a poem is a paragraph. Left out
+    are the title page, the advertisements, the subtitle of the first chapter and the line that ends
+    the manuscript. The translation is of Michelet's second edition, which begins the chapter on
+    what the history is where its argument does, and puts Leucippus and Democritus before
+    Empedocles."""
+    pages = zeno_pages("Vorlesungen über die Geschichte der Philosophie")[1:]
+    # The contents that the archive kept do not name the last two nominalists.
+    after = next(at for at, page in enumerate(pages) if page.findtext("h5") == "b. Walter von Montagne") + 1
+    named = {page.findtext("h5") for page in pages}
+    pages[after:after] = [transcribed(title) for title in ("c. William Occam", "d. Buridan") if title not in named]
+    for page in pages:
+        unwanted = './/noscript | .//p[starts-with(normalize-space(), "[Ende der")] | h5[starts-with(., "[")]'
+        for element in page.xpath(unwanted):
+            element.drop_tree()
+        first, *rest = [element for element in page if element.tag in HEADINGS] or [None]
+        for heading in rest:
+            first.text = f"{first.text.rstrip('.')}. {heading.text}"
+            heading.drop_tree()
+        for line in page.findall('p[@class="zenoPLm8n12"]'):
+            above = line.getprevious()
+            if above is not None and above.get("class") == "poem":
+                etree.SubElement(above, "br").tail = line.text
+                above.extend(line)
+                line.drop_tree()
+            else:
+                line.set("class", "poem")
+    credits = "Zeno.org, http://www.zeno.org – Henricus – Edition Deutsche Klassik GmbH, as kept by the Wayback Machine, web.archive.org"
+    source = read(pages, "Private, non-commercial use", credits)
+    blocks = source.blocks
+
+    def at(start: str) -> int:
+        return next(i for i, block in enumerate(blocks) if block.text.startswith(start))
+
+    heading = blocks.pop(at("A. Bestimmung der Geschichte der Philosophie"))
+    words = "Der Gedanke, der uns bei einer Geschichte der Philosophie zunächst"
+    where = next(i for i, block in enumerate(blocks) if words in block.body)
+    before, _, after = blocks[where].body.partition(words)
+    refs = blocks[where].notes
+    blocks[where : where + 1] = [
+        Block("p", tidy(body), plain(body), [ref for ref in refs if f'"#{ref}"' in body]) for body in (before, words + after)
+    ]
+    blocks.insert(where + 1, heading)
+    first, second, after = at("1. Empedokles"), at("2. Leukipp und Demokrit"), at("F. Anaxagoras")
+    blocks[first:after] = blocks[second:after] + blocks[first:second]
+    for block, title in [(blocks[first], "1. Leukipp und Demokrit"), (blocks[first + after - second], "2. Empedokles")]:
+        block.body = block.text = title
+    return source
+
+
+def epub_pages(number: int) -> list:
+    """The pages of an EPUB of Project Gutenberg, in their order."""
+    data = fetch(f"https://www.gutenberg.org/ebooks/{number}.epub.noimages", f"gutenberg-{number}.epub", FOLDER)
+    book = zipfile.ZipFile(io.BytesIO(data))
+    package = next(name for name in book.namelist() if name.endswith(".opf"))
+    folder = package.rpartition("/")[0]
+    tree = etree.fromstring(book.read(package))
+    files = {item.get("id"): item.get("href") for item in tree.iter("{*}item")}
+    return [parsed(book.read(f"{folder}/{files[item.get('idref')]}"), "utf-8") for item in tree.iter("{*}itemref")]
+
+
+def headed(block: Block, words: str) -> list[Block]:
+    """A heading that a paragraph starts with, and the rest of the paragraph."""
+    # Emphasis may begin or end anywhere in the words.
+    start = "".join(r"(?:<[^>]+>|\s)+" if c == " " else r"(?:<[^>]+>)*" + re.escape(c) for c in words)
+    found = re.match(start + r"(?:</[^>]+>)*", block.body)
+    rest = tidy(block.body[found.end() :])
+    heading = Block("h", html.escape(words, quote=False), words)
+    return [heading, Block(block.kind, rest, block.text[len(words) :].strip(), block.notes)] if rest else [heading]
+
+
+# What Haldane and Simson print as headings but Zeno.org does not, and the headings they print only
+# as the start of a paragraph or as a plain line, in their order.
+HALDANE_UNHEADED = {"INAUGURAL ADDRESS", "PREFATORY NOTE", "a. The Logical Principle", "b. The Constitution of the World", "c. The Soul", "b. Montesquieu."}
+HALDANE_RUN_IN = [
+    "a. The History of Philosophy as an accumulation of Opinions.", "b. Proof of the futility of Philosophical Knowledge obtained through the History of Philosophy itself.",
+    "c. Explanatory remarks on the diversity in Philosophies.", "a. The Notion of Development.",
+    "b. The Notion of the Concrete.", "c. Philosophy as the apprehension of the development of the Concrete.", "a. The development in Time of the various Philosophies.",
+    "b. The application of the foregoing to the treatment of Philosophy.", "c. Further comparison between the History of Philosophy and Philosophy itself.", "a. Outward and historical conditions imposed upon Philosophy.",
+    "b. The commencement in History of an intellectual necessity for Philosophy.", "c. Philosophy as the thought of its time.", "a. Relation of Philosophy to Scientific Knowledge.",
+    "b. Relation of Philosophy to Religion.", "c. Philosophy proper distinguished from Popular Philosophy.", "a. Freedom of Thought as a first condition.",
+    "b. Separation of the East and its Philosophy.", "c. Beginnings of Philosophy in Greece.", "1. The Sanc’hya Philosophy of Capila.",
+    "2. The Philosophy of Gotama and Canade.", "PART ONE", "The Seven Sages.", "Division of the Subject.", "SECTION ONE",
+    "1. The System of Numbers.", "2. Application of the System to the Universe.", "3. Practical Philosophy.", "1. The Logical Principle.",
+    "2. Natural Philosophy.", "3. Relation of the Principle to Consciousness.", "1. The Universal Principle.", "2. The Homœomeriæ.",
+    "3. The Relation of the Two.", "1. The Socratic Method.", "2. The Principle of the Good.", "3. The Fate of Socrates.",
+    "1. Dialectic.",
+    "PART TWO", "SECTION ONE", "SECTION TWO", "SECTION THREE", "PART THREE", "SECTION ONE", "SECTION TWO",
+    "SECTION THREE",
+]  # fmt: skip
+
+
+def haldane() -> Source:
+    """Haldane and Simson's translation of Michelet's second edition, in three volumes of Project
+    Gutenberg, each of which numbers its notes from one. The title pages, the translator's note, the
+    contents, the index and the list of corrections are left out. Many headings stand as the start of
+    a paragraph or as a plain line, and the title of a part or section as two lines."""
+    license = "Public domain in the USA"
+    credits = "Project Gutenberg, gutenberg.org/ebooks/51635, 51636 and 58169"
+    blocks: list[Block] = []
+    notes: dict[str, str] = {}
+    # The first line of each volume's text.
+    for volume, (number, first) in enumerate([(51635, "INAUGURAL ADDRESS"), (51636, "CHAPTER III"), (58169, "PART TWO")], 1):
+        pages = epub_pages(number)
+        for page in pages:
+            for note in page.find_class("pfn4"):
+                note.tag = "div"
+                note.set("class", "footnote")
+            for element in page.iter(etree.Element):
+                if (element.get("id") or "").startswith("Footnote_"):
+                    element.set("id", f"{volume}-{element.get('id')}")
+                if "#Footnote_" in (element.get("href") or ""):
+                    element.set("href", f"#{volume}-{element.get('href').rpartition('#')[2]}")
+        source = read(pages, license, credits)
+        # The contents name the same parts as the text does.
+        start = [at for at, block in enumerate(source.blocks) if block.text.startswith(first)][-1 if volume == 3 else 0]
+        end = next(at for at, block in enumerate(source.blocks) if block.text.startswith(("TRANSCRIBER’S NOTES", "INDEX")))
+        blocks += source.blocks[start:end]
+        notes |= source.notes
+
+    wanted = iter(HALDANE_RUN_IN)
+    words = next(wanted)
+    text: list[Block] = []
+    for block in blocks:
+        if block.kind == "p" and words and block.text.startswith(words):
+            text += headed(block, words)
+            words = next(wanted, None)
+        elif block.kind == "h" and block.text in HALDANE_UNHEADED:
+            text.append(Block("p", block.body, block.text, block.notes))
+        else:
+            text.append(block)
+    if words:
+        raise SystemExit(f"Haldane has no paragraph that starts “{words}”")
+    # The title of a part or section goes on in the next line.
+    for at, block in reversed(list(enumerate(text))):
+        if block.kind == "h" and re.fullmatch(r"(PART|SECTION) [A-Z]+", block.text):
+            name = text.pop(at + 1)
+            text[at] = Block("h", f"{block.body}. {name.body}", f"{block.text}. {name.text}")
+    # The first chapter is the introduction, whose heading stands after the address and the note.
+    at = next(at for at, block in enumerate(text) if block.text == "INTRODUCTION")
+    text.insert(0, text.pop(at))
+    return Source(text, notes, license, credits)
 
 
 def lost_pages() -> tuple[dict[str, list[tuple[str, str]]], dict[str, str]]:
@@ -895,28 +1128,6 @@ def gans_additions() -> tuple[dict[int, tuple[str, bool]], str]:
     return {section: (text, section in before_remark) for section, text in joined.items()}, note
 
 
-WAYBACK = "https://web.archive.org/web/2023id_/http://www.zeno.org"
-
-
-def archived(address: str, name: str) -> bytes:
-    """A page of Zeno.org as the Wayback Machine keeps it. The machine refuses for some minutes to
-    answer who has asked too fast, so the pages are asked for slowly, and again after a wait."""
-    is_new = not (FOLDER / name).exists()
-    for wait in (60, 120, 240, None):
-        try:
-            data = fetch(f"{WAYBACK}{address}", name, FOLDER)
-            break
-        except urllib.error.URLError as error:
-            if wait is None or not isinstance(error.reason, ConnectionRefusedError):
-                raise
-            print(f"the Wayback Machine refused; waiting {wait} seconds", flush=True)
-            time.sleep(wait)
-    if is_new:
-        time.sleep(5)
-    # It sends a page packed as it was stored.
-    return gzip.decompress(data) if data.startswith(b"\x1f\x8b") else data
-
-
 def grundlinien() -> Source:
     """The *Grundlinien* as the Werke of 1979 print them, one page of Zeno.org for each part of the
     contents. Zeno has Hegel's paragraphs and his remarks on them, but leaves out the Zusätze, which
@@ -994,7 +1205,7 @@ def grundlinien() -> Source:
         if address in seen:
             return
         seen.add(address)
-        page = parsed(archived(address, f"zeno/{name}.html"), "iso-8859-1").find_class("zenoCOMain")[0]
+        page = parsed(archived(f"http://www.zeno.org{address}", f"zeno/{name}.html"), "iso-8859-1").find_class("zenoCOMain")[0]
         links = dict.fromkeys(page.xpath('.//div[@class="zenoTRNavBottom"]//a/@href'))
         if name != top:  # the title page
             pages.append(arranged(page, name.rpartition("/")[2]))
@@ -1360,6 +1571,40 @@ def works() -> list[Work]:
                 Version("dyde-1896", dyde, "1896", "en", ["S. W. Dyde"], addresses={0: "Preface"}),
             ],
             levels=["Section"],
+        ),
+        Work(
+            "hegel-history-of-philosophy",
+            "Lectures on the History of Philosophy",
+            "Vorlesungen über die Geschichte der Philosophie",
+            "1805–1831",
+            # The introduction and the oriental philosophy. Then Greek philosophy: up to the Socratics,
+            # Plato and Aristotle, the dogmatists, sceptics and Neoplatonists. Then the Middle Ages with
+            # the revival of learning, and modern philosophy: Bacon and Boehme, the metaphysicians, the
+            # time of transition and the latest German philosophy.
+            [1, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3, 4, 4, 4, 2, 3, 4, 4, 4, 3, 4, 4, 4, 3, 4, 4, 4, 2, 3, 3, 3,
+             1, 2, 2, 3, 3,
+             1, 2, 3, 3, 2, 3, 4, 5, 5, 5, 4, 5, 5, 5, 4, 5, 5, 5, 5, 4, 5, 5, 5, 4, 5, 5, 4, 5, 5, 5,
+             3, 4, 5, 5, 4, 5, 5, 5, 4, 5, 6, 6, 6, 5, 6, 6, 6, 6, 5, 6, 6, 6,
+             3, 4, 5, 5, 5, 4, 5, 5, 5, 6, 6, 7, 7, 5,
+             2, 3, 4, 4, 4, 3, 4, 4, 4, 4, 3, 4, 4, 3, 4, 4, 2, 3, 3, 4, 4, 3, 4, 4, 4, 4, 4,
+             1, 2, 2, 3, 3, 3, 2, 3, 3, 4, 5, 5, 4, 5, 5, 5, 4, 5, 5, 4, 5, 5, 5, 5, 4, 5, 5, 4, 5, 5, 5, 5, 3,
+             2, 3, 4, 4, 4, 4, 3, 4, 4, 4, 4, 4, 3,
+             1, 2, 2, 3, 3,
+             2, 3, 4, 5, 5, 5, 4, 5, 5, 5, 5, 5, 5, 4, 5, 5, 5,
+             3, 4, 5, 5, 4, 5, 5, 5, 5, 4, 5, 5, 6, 6, 5, 6, 6, 6, 4,
+             2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 5, 3, 3],
+            [
+                # Haldane and Simson translated Michelet's second edition (Werke XIII–XV, 1840–1844).
+                # The one clean German text to be had is that of the Werke of 1979, which Zeno.org
+                # gives: it follows Michelet's first edition (1833–1836), so passages differ, and puts
+                # Hegel's manuscript of 1816 at the start of the introduction. The scans of the second
+                # edition have only poor text recognition of its middle volume.
+                Version(
+                    "suhrkamp-1979", zeno_history, "1979", first_printed="1833",
+                    editors=["Karl Ludwig Michelet", "Eva Moldenhauer", "Karl Markus Michel"],
+                ),
+                Version("haldane-1892", haldane, "1892", "en", ["E. S. Haldane", "Frances H. Simson"]),
+            ],
         ),
     ]  # fmt: skip
 
